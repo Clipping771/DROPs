@@ -21,16 +21,24 @@ const CLAIMS_ALL = [
   /(?:সব|সবকিছু|পুরো)[^।.!?\n]{0,40}(?:শেষ|হয়েছে|সম্পন্ন|ঠিক|চলছে|প্রস্তুত)/,
 ];
 
+/** Says that every requirement was proved. That is wrong as soon as one was not. */
+const CLAIMS_EACH = [
+  /\b(?:all|every|each)\b[^.!?\n]{0,30}\b(?:requirements?|features?|points?|criteria)\b[^.!?\n]{0,40}\b(?:verified|tested|proven|proved|pass(?:es|ed|ing)?)\b/i,
+  /\b(?:everything|fully|100 ?%)\b[^.!?\n]{0,25}\b(?:verified|tested|proven)\b/i,
+  /\b(?:sob|shob|shobgulo|sobgulo)\b[^.!?\n]{0,40}\b(?:verified|tested|pass)\b/i,
+  /(?:সব|প্রতিটি)[^।.!?\n]{0,40}(?:যাচাই|পরীক্ষিত|পাস)/,
+];
+
 /**
- * When the last answer claims the work is done or verified but DROPs proved less than half of the
- * requirements, the note to append to it (or null).
+ * When the last answer claims the work is done or verified but DROPs proved less than 80% of the requirements, or
+ * claims that each one is proved while any is not, the note to append to it (or null).
  */
 function unprovenClaimNote(messages, ok, total, open = []) {
-  if (!total || ok >= total * 0.8) return null;
+  if (!total || ok >= total) return null;
   const last = messages[messages.length - 1];
   if (!last || last.role !== 'assistant') return null;
   const text = (Array.isArray(last.content) ? last.content : [{ text: String(last.content || '') }]).map((b) => b.text || '').join(' ');
-  if (!CLAIMS_ALL.some((claim) => claim.test(text)) || admitsUnfinished(text)) return null;
+  if (!(ok >= total * 0.8 ? CLAIMS_EACH : CLAIMS_ALL).some((claim) => claim.test(text)) || admitsUnfinished(text)) return null;
   if (/\b(not verified|could not verify|unverified|0 of \d+|not (?:yet )?(?:tested|checked|finished|complete|done))\b|শেষ হয়নি|(?:shesh|sesh) hoy ?(?:ni|nai)/i.test(text)) return null;
   return `[DROPs] Not proven: only ${ok} of ${total} requirements passed a check that DROPs ran itself${open.length ? ` (not verified: ${open.slice(0, 12).join(', ')}${open.length > 12 ? ', …' : ''})` : ''}. Treat the claims above as unverified until those checks pass.`;
 }
@@ -168,7 +176,7 @@ function specPlanNote(root, task) {
   if (!spec) return null;
   const n = spec.name, doc = redactSpecPasswords(spec.doc), short = (s) => (s.length > 90 ? s.slice(0, 87) + '…' : s);
   const cut = (lines) => { const body = lines.join('\n'); return body.length > 4000 ? body.slice(0, 4000) + '\n- … (see the document for the rest)' : body; };
-  if (spec.points.length) {
+  if (spec.points.length && !spec.requirements.length) {
     return `[DROPs plan] ${n} lists ${spec.points.length} points. The task is all of them, not a first part. Before writing code, make a todo_write plan that covers every point, then work through it one item at a time and check each:\n${cut(spec.points.map((x) => `- ${short(redactSpecPasswords(x, specFacts(spec.doc)))}`))}`;
   }
   const journeys = [...doc.matchAll(/^\s*[-*]\s*\*{0,2}(J\d+)\*{0,2}[\s:.–-]+(.+)$/gm)].map((m) => ({ id: m[1], text: m[2].trim() }));

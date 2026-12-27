@@ -114,6 +114,8 @@ async function buildUserBlocks(session, t, images) {
     userBlocks.push({ type: 'text', text: `[DROPs bug report] The user reports this is broken or wrong right now. Previous passing builds or QA counts do NOT prove this behavior works. Inspect every relevant code path (including secondary modes/controllers), fix the root cause, and verify the exact reported behavior.` });
   }
   if (mentioned) userBlocks.push({ type: 'text', text: mentioned });
+  const moreSkills = session.skillHint?.(text);
+  if (moreSkills) userBlocks.push({ type: 'text', text: moreSkills });
   t.lookWork = !s.hostedReview && !session.data.bitGuardrails && !isReviewMode(t.opts.mode) && !images.length && require('./design-idea').isLookWork(text);
   if (t.lookWork) session.data.lookWork = true;
   if (t.lookWork) userBlocks.push({ type: 'text', text: require('./design-idea').brief(session.data, text, { taste: s.lessons !== false }) });

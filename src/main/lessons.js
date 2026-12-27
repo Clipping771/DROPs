@@ -52,7 +52,7 @@ function polarityOf(text) {
 
 function keyOf(text) {
   const stop = new Set(['the', 'a', 'an', 'to', 'of', 'in', 'and', 'or', 'is', 'are', 'it', 'for', 'on', 'with', 'use', 'do', 'not', 'be', 'when', 'before', 'instead', 'that', 'this', 'never', 'avoid', 'always']);
-  return [...new Set(String(text).toLowerCase().replace(/[^a-z0-9_\-\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !stop.has(w)))].sort();
+  return [...new Set(String(text).toLowerCase().replace(/[^\p{L}\p{M}\p{N}_\-\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 2 && !stop.has(w)))].sort();
 }
 
 function overlapRatio(a, b) {

@@ -62,9 +62,10 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   const current = requirements.filter((r) => r.evidence?.at >= turn.at);
   const verified = requirements.filter((r) => r.status === 'verified').length;
   const failed = list.some((c) => !c.ok) || current.some((r) => r.status === 'failed') || !!run?.diagErrors?.size;
-  // A clean lint says nothing about whether the program does what was asked.
-  const lintOnly = list.length > 0 && list.every((c) => c.name === 'Lint') && !current.some((r) => r.status === 'verified');
-  const proven = fresh && !lintOnly && (list.some((c) => c.ok) || current.some((r) => r.status === 'verified'));
+  // A clean lint, type check or build says nothing about whether the program does what was asked. Having looked at the page does.
+  const looked = !!(run?.ranBehaviorCheck && run.lookedInBrowser);
+  const shallow = list.length > 0 && !looked && list.every((c) => ['Lint', 'Type check', 'Build'].includes(c.name)) && !current.some((r) => r.status === 'verified');
+  const proven = fresh && !shallow && (list.some((c) => c.ok) || current.some((r) => r.status === 'verified'));
   const state = stopped ? 'stopped' : failed ? 'failed'
     : error || run?.uiIssue || run?.noChangeLabeled || run?.planLabeled ? 'unfinished'
       : proven && !open.length && ((!current.length && !run?.specAsked) || verified === requirements.length) ? 'verified' : 'untested';
@@ -80,7 +81,7 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
       // What is still open comes first; the list is for reading, so a very long one is cut.
       items: [...requirements].sort((a, b) => Number(a.status === 'verified') - Number(b.status === 'verified')).slice(0, 30)
         .map((r) => ({ text: short(r.text || r.id, 160), status: ['verified', 'failed'].includes(r.status) ? r.status : 'open' })) } } : {}),
-    ...(files && run?.ranBehaviorCheck && run.lookedInBrowser ? { looked: true } : {}),
+    ...(files && looked ? { looked: true } : {}),
     ...(findings ? { findings } : {}),
     ...(left ? { left } : {}),
     ...(error && state === 'unfinished' ? { error: true } : {}),

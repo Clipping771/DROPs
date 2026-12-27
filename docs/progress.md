@@ -70,6 +70,8 @@ Read this first in every new session.
   - Evidence: `tests/own-skills.test.js` (two whole-agent jobs with a scripted model) and a window test in `tests/ui.test.js`.
   - Limit: whether a small model does better with such a skill is not measured.
 
+- Same branch: findings 64 to 79 from an audit the owner brought, each seen first and then fixed, see `audit.md`. Evidence: `tests/audit-brain.test.js`.
+
 ## In progress
 - Nothing.
 

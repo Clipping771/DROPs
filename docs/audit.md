@@ -80,6 +80,22 @@ How to read the marks:
 | 61 | Working functions had no door in the window | Partly fixed: timeline, security check, share by link, taking a link back, pin, switch off, save and read lessons. Debugger, SSH, the Chrome bridge and internal functions still have none | Test: `audit-rest.test.js` |
 | 62 | `hono` 4.13.18 has a known weakness | Fixed in the lock file: 4.13.28, `npm audit` finds 0 | `npm audit` |
 | 63 | 7 files that nothing uses, and scattered CSS | Open. Deleting files is the owner's decision; the CSS has fewer colours in the frame but the old layers stay | |
+| 64 | The end of a skill over 40,000 characters was cut off | Seen. Fixed in `commands.js`: up to 400,000, read in parts | Test: `audit-brain.test.js` |
+| 65 | Trust in a project skill looked at SKILL.md only; a changed script stayed trusted | Seen. Fixed: the hash covers the whole folder. A skill with more files asks for trust once more | Test: `audit-brain.test.js` |
+| 66 | An untrusted project skill hid the user's own skill of that name | Seen. Fixed: only a trusted one goes first | Test: `audit-brain.test.js` |
+| 67 | Skills after the 200th were not found | Seen. Fixed: 2,000 | Test: `audit-brain.test.js` |
+| 68 | Skills after the 60th were never named to the model | Seen. Fixed: those that share words with the request are named beside it. By words, not by meaning | Test: `audit-brain.test.js` |
+| 69 | A passing billing test proved the authentication step | Seen. Fixed in `step-proof.js`: only the same command, or a run of everything, counts | Test: `audit-brain.test.js` |
+| 70 | "All verified" passed without a note from 80% on | Seen. Fixed: such a claim needs every requirement | Test: `audit-brain.test.js` |
+| 71 | A build or type check alone gave "verified" | Seen. Fixed in `turn-result.js`: a test, a proved requirement or a look at the page is needed | Test: `audit-brain.test.js` |
+| 72 | Forbidden text after 512 KiB of an answer was missed | Seen. Fixed: the whole answer is read | Test: `audit-brain.test.js` |
+| 73 | A document with one numbered requirement gave none | Seen. Fixed in `spec-file.js` | Test: `audit-brain.test.js` |
+| 74 | Only the first of several requirement documents was read | Seen in the code. Fixed: read as one list, up to 8 documents; a number used twice gets a new one | Test: `audit-brain.test.js` |
+| 75 | A limit in the middle of a very long request was lost for helpers | Seen. Fixed: listed points and limits of the middle stay | Test: `audit-brain.test.js` |
+| 76 | A message typed during the work was cut at 1,000 characters | Seen. Fixed: 4,000, and limits after that stay | Test: `audit-brain.test.js` |
+| 77 | The word index of `memory-hybrid.js` kept old text | Seen. Fixed. Nothing in the app calls this search yet | Test: `audit-brain.test.js` |
+| 78 | That search dropped every Bangla word | Seen. Fixed | Test: `audit-brain.test.js` |
+| 79 | Lessons in Bangla were never matched with a request | Seen. Fixed in `lessons.js`. A Bangla lesson and an English request still share no words | Test: `audit-brain.test.js` |
 
 ## Part 3: subsystem by subsystem
 

@@ -53,6 +53,7 @@ function frontMatterValue(front, key) {
   const m = front.match(new RegExp(`^${key}:[ \\t]*(.*(?:\\r?\\n[ \\t]+.*)*)`, 'm'));
   return (m?.[1] || '').replace(/^[|>][+-]?\d?[ \t]*(?=\r?\n|$)/, '').replace(/\s+/g, ' ').trim().replace(/^["']|["']$/g, '');
 }
+const MAX_SKILL = 400_000; // the most a file of a skill may hold; the model reads a long one in parts
 function parseSkill(text, fallbackName) {
   let body = String(text || '').replace(/^\uFEFF/, '');
   let name = '', description = '';
@@ -67,25 +68,48 @@ function parseSkill(text, fallbackName) {
   name = (name || fallbackName || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
   if (!name) return null;
   if (!description) description = body.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '').slice(0, 160) || name;
-  return { name, description: description.slice(0, 300), body: body.slice(0, 40000) };
+  return { name, description: description.slice(0, 300), body: body.slice(0, MAX_SKILL) };
 }
 
 function skillIntegrityHash(rawText) {
   return require('crypto').createHash('sha256').update(String(rawText || ''), 'utf8').digest('hex');
 }
 
+/**
+ * What the user trusts is the whole folder: a script or template that changes later is a change of the skill. A skill
+ * that is only its SKILL.md keeps the plain hash of that file. '' when the folder is too large to check.
+ */
+function skillFolderHash(dir, file, raw) {
+  const hash = require('crypto').createHash('sha256').update(raw);
+  let count = 0, bytes = 0;
+  const walk = (at) => {
+    for (const e of fs.readdirSync(at, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const full = path.join(at, e.name);
+      if (full === file) continue;
+      if (e.isDirectory()) { walk(full); continue; }
+      count++;
+      const link = e.isSymbolicLink(), body = link ? Buffer.from(fs.readlinkSync(full)) : fs.readFileSync(full);
+      bytes += body.length;
+      if (count > 500 || bytes > 16 * 1024 * 1024) throw new Error('too large');
+      hash.update(JSON.stringify([path.relative(dir, full).replace(/\\/g, '/'), link ? 'link' : 'file', skillIntegrityHash(body.toString('base64'))]));
+    }
+  };
+  try { walk(dir); } catch { return ''; }
+  return count ? hash.digest('hex') : skillIntegrityHash(raw);
+}
+
 function readSkillDir(dir, source) {
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
   const out = [];
-  for (const e of entries.slice(0, 200)) {
+  for (const e of entries.slice(0, 2000)) {
     try {
       if (e.isDirectory()) {
         const file = ['SKILL.md', 'skill.md'].map((n) => path.join(dir, e.name, n)).find((p) => fs.existsSync(p));
         if (!file) continue;
         const raw = fs.readFileSync(file, 'utf8');
         const sk = parseSkill(raw, e.name);
-        if (sk) out.push({ ...sk, dir: path.join(dir, e.name), file, source, sha256: skillIntegrityHash(raw) });
+        if (sk) out.push({ ...sk, dir: path.join(dir, e.name), file, source, sha256: source === 'project' ? skillFolderHash(path.join(dir, e.name), file, raw) : skillIntegrityHash(raw) });
       } else if (e.isFile() && e.name.toLowerCase().endsWith('.md')) {
         const file = path.join(dir, e.name);
         const raw = fs.readFileSync(file, 'utf8');
@@ -97,20 +121,22 @@ function readSkillDir(dir, source) {
   return out;
 }
 
-/** Project skills win over the user's skills of the same name. */
-function listSkills(projectDir, userDir, trustedHashes = {}) {
+/**
+ * Project skills win over the user's skills of the same name, once the user trusts them: until then one must not hide
+ * a skill the user has. Without `trustedHashes` nobody asked about trust.
+ */
+function listSkills(projectDir, userDir, trustedHashes = undefined) {
   const dirs = [...require('./brand').PROJECT_DIRS, '.claude'];
   const project = projectDir ? dirs.flatMap((d) => readSkillDir(path.join(projectDir, d, 'skills'), 'project')) : [];
   const user = userDir ? readSkillDir(userDir, 'user').filter((k) => !require('./own-skills').isOff(k.dir)) : [];
   const seen = new Set();
-  return [...project, ...user]
-    .filter((c) => (seen.has(c.name) ? false : seen.add(c.name)))
-    .map((c) => {
-      if (c.source === 'user') return { ...c, integrity: 'user' };
-      const expected = trustedHashes && trustedHashes[path.resolve(c.file)];
-      const integrity = !expected ? 'untrusted' : expected === c.sha256 ? 'trusted' : 'modified';
-      return { ...c, integrity };
-    });
+  const all = [...project, ...user].map((c) => {
+    if (c.source === 'user') return { ...c, integrity: 'user' };
+    const expected = trustedHashes && trustedHashes[path.resolve(c.file)];
+    return { ...c, integrity: !expected ? 'untrusted' : c.sha256 && expected === c.sha256 ? 'trusted' : 'modified' };
+  });
+  const usable = (c) => !trustedHashes || c.integrity === 'user' || c.integrity === 'trusted';
+  return [...all.filter(usable), ...all.filter((c) => !usable(c))].filter((c) => (seen.has(c.name) ? false : seen.add(c.name)));
 }
 
 /** A skill's own file (a template, a script) by a path inside its folder. */
@@ -126,4 +152,4 @@ function readSkillFile(skill, rel) {
   return fs.readFileSync(real, 'utf8');
 }
 
-module.exports = { parseCommandFile, readCommandDir, listCommands, skillIntegrityHash, parseSkill, readSkillDir, listSkills, readSkillFile };
+module.exports = { parseCommandFile, readCommandDir, listCommands, skillIntegrityHash, skillFolderHash, parseSkill, readSkillDir, listSkills, readSkillFile };

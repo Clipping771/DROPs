@@ -64,7 +64,7 @@ async function writeAdversarialChecks(session, specText, model, facts) {
 }
 
 async function reviseQaCheck(session, req, dispute, model) {
-  const specText = /** @type {any} */ (specRequirements(session.data.projectDir, session.data.qaSpecFile || 'SPEC.md')).doc || '';
+  const specText = /** @type {any} */ (specRequirements(session.data.projectDir, `Follow ${session.data.qaSpecFile || 'SPEC.md'}`)).doc || '';
   const facts = specFacts(specText);
   const system = 'You are the independent QA engineer who wrote this acceptance check. The developer disputes it. You have NOT seen the code and you do not trust the developer: change the check only if it contradicts the specification (an account, route, test id, label or text the specification does not name, or a wrong order of steps). Never weaken it to accept behaviour the specification does not describe. Reply with JSON only: {"decision":"keep"|"revise","reason":"...","check":{...same shape as before...}}.';
   const prompt = redactSpecPasswords(`Specification:\n${specText.slice(0, 20000)}\n\n${factsText(facts)}\n\nRequirement ${req.id}: ${req.text}\nYour check: ${JSON.stringify(req.qa)}\nLast result: ${req.evidence?.summary || 'not run'}\nDeveloper's dispute: ${dispute}`, facts);
@@ -183,7 +183,7 @@ async function runOneCheck(session, c, reqId, ctx, run) {
     if (typeof value !== 'string' || !value.match(DEMO_REFERENCE)) return value;
     if (!ctx.allowSpecCredentials || !session.data.qaSpecFile) throw new Error('A demo credential reference needs its original QA specification.');
     if (!demoFacts) {
-      const spec = specRequirements(session.data.projectDir, session.data.qaSpecFile);
+      const spec = specRequirements(session.data.projectDir, `Follow ${session.data.qaSpecFile}`);
       if (!spec.length) throw new Error('The demo credential specification is unavailable.');
       demoFacts = specFacts(/** @type {any} */ (spec).doc);
     }
@@ -279,12 +279,11 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       const bodyWithCredentials = fillDemoCredentials(raw, url, true);
       const res = await fetch(url, { method: (c.method || 'GET').toUpperCase(), headers: c.body ? { 'content-type': 'application/json' } : {}, body: bodyWithCredentials, redirect: 'manual', signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30000)]) });
       const rawBody = await res.text();
-      const body = rawBody.length > 524_288 ? rawBody.slice(0, 524_288) : rawBody;
-      const okText = !expect || body.includes(expect);
+      const okText = !expect || rawBody.includes(expect);
       const okStatus = wantStatus ? res.status === wantStatus : (res.ok || (c.negative && res.status >= 300));
-      const okForbid = !forbid || !body.includes(forbid);
+      const okForbid = !forbid || !rawBody.includes(forbid);
       passed = okText && okStatus && okForbid;
-      detail = `HTTP ${res.status}${wantStatus ? ` (expected ${wantStatus})` : ''}${expect ? `, expected text ${okText ? 'found' : 'NOT found'}` : ''}${forbid ? `, forbidden text ${okForbid ? 'absent' : 'SHOWN'}` : ''}\n${body.slice(0, 1200)}`;
+      detail = `HTTP ${res.status}${wantStatus ? ` (expected ${wantStatus})` : ''}${expect ? `, expected text ${okText ? 'found' : 'NOT found'}` : ''}${forbid ? `, forbidden text ${okForbid ? 'absent' : 'SHOWN'}` : ''}\n${rawBody.slice(0, 1200)}`;
     }
   } catch (e) {
     passed = false; detail = `the check could not run: ${String(e.message || e).split('\n')[0]}`;

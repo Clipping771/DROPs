@@ -1161,7 +1161,8 @@ const { isBitInstalledIn, feedBitRuntimeError, startBitWatch, stopBitWatch } = b
 handle('heal:runDrills', (root) => require('./heal').runSyntheticDrills(projectRoot(root || currentProject)));
 handle('heal:metrics', (root) => require('./heal').getHealMetrics(projectRoot(root || currentProject)));
 handle('skills:trust', async (filePath, sha256) => {
-  if (!filePath || !sha256) return { error: 'filePath and sha256 are required.' };
+  if (filePath && !sha256) return { error: 'That skill folder is too large to check, so it cannot be trusted.' };
+  if (!filePath) return { error: 'filePath and sha256 are required.' };
   const resolved = path.resolve(String(filePath));
   // Trust only a skill of the open project, and only the content it has now.
   let skill = null;

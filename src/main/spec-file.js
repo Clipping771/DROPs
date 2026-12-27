@@ -41,26 +41,41 @@ function bullets(doc) {
   return [...new Set(out)];
 }
 
+/** The requirements of several documents as one list. A number used twice for different things gets the next free one. */
+function together(specs) {
+  const out = new Map();
+  for (const spec of specs) for (const r of spec.requirements) {
+    const same = out.get(r.id);
+    if (!same) { out.set(r.id, r); continue; }
+    if (same.text === r.text) continue;
+    const kind = r.id.replace(/\d+$/, ''), taken = specs.flatMap((s) => s.requirements).concat([...out.values()]).filter((x) => x.id.startsWith(kind)).map((x) => Number(x.id.slice(kind.length)));
+    const id = `${kind}${Math.max(...taken) + 1}`;
+    out.set(id, { ...r, id, text: `${r.text} (${r.id} in ${spec.name})` });
+  }
+  return [...out.values()];
+}
+
 /**
- * The first requirements document named in the task.
+ * The requirements documents named in the task, read as one.
  * @returns {null | { name: string, doc: string, requirements: { id: string, text: string, soft?: boolean }[], points: string[] }}
- *   points: the bullet points of a document without numbers
+ *   points: the bullet points of documents without numbers, or with a single one
  */
 function readSpec(root, task) {
-  const names = [...new Set(String(task).match(/[\w./-]+\.(?:md|txt)\b/gi) || [])].slice(0, 3);
+  const names = [...new Set(String(task).match(/[\w./-]+\.(?:md|txt)\b/gi) || [])].slice(0, 8);
+  const builds = BUILDS.test(String(task)), specs = [];
   for (const name of names) {
     let doc;
     try { doc = fs.readFileSync(tools.resolveInRoot(root, name), 'utf8'); } catch { continue; }
-    const builds = BUILDS.test(String(task));
     const requirements = numbered(doc).map((r) => (isSoft(r.id) ? { ...r, soft: true } : r));
     const firm = requirements.filter((r) => !r.soft).length;
     // Four or more are a specification whatever the task says; a short one only when the task is to build it.
-    if (firm >= 4 || (builds && requirements.length >= 2)) return { name, doc, requirements, points: [] };
+    if (firm >= 4 || (builds && requirements.length >= 2)) { specs.push({ name, doc, requirements, points: [] }); continue; }
     if (!builds || !(SPEC_NAME.test(name) || SPEC_HEADING.test(doc))) continue;
-    const points = bullets(doc);
-    if (points.length >= 2) return { name, doc, requirements: [], points };
+    const points = bullets(doc).filter((p) => !new RegExp(`^\\W*${ID}`).test(p));
+    if (requirements.length || points.length >= 2) specs.push({ name, doc, requirements, points: points.length >= 2 ? points : [] });
   }
-  return null;
+  if (specs.length < 2) return specs[0] || null;
+  return { name: specs.map((s) => s.name).join(', '), doc: specs.map((s) => s.doc).join('\n\n'), requirements: together(specs), points: [...new Set(specs.flatMap((s) => s.points))] };
 }
 
 module.exports = { readSpec, isRequirementId };

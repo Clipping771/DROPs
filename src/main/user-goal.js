@@ -3,7 +3,7 @@
 // only the first message sends finished work back to undo the user's own correction.
 
 const MAX_MESSAGES = 20;
-const MAX_CHARS = 1000;
+const MAX_CHARS = 4000;
 const REPLACES = 'A later message replaces whatever it contradicts in the task or in an earlier message; everything else still stands. '
   + 'What the user changed or withdrew is not missing.';
 
@@ -12,7 +12,7 @@ function noteLater(data, text) {
   const said = require('./shell').redact(String(text || '').trim()).text;
   if (said.length <= 4) return; // "ok", "yes": an answer, not a change to the task
   const goal = data.lastUserGoal ||= { text: '', at: Date.now() };
-  goal.later = [...(goal.later || []), said.slice(0, MAX_CHARS)].slice(-MAX_MESSAGES);
+  goal.later = [...(goal.later || []), pinRequest(said, MAX_CHARS)].slice(-MAX_MESSAGES);
 }
 
 const laterMessages = (data) => data?.lastUserGoal?.later || [];
@@ -39,10 +39,10 @@ function goalText(data, max = 1500) {
   return `${first.slice(0, Math.max(0, max - added.length - joiner.length - 1))}${joiner}${added})`;
 }
 
-/** The request as it is kept for helpers: the whole of it, or both ends of a very long one. */
+/** The request as it is kept for helpers: the whole of it, or both ends of a very long one with the points and limits between them. */
 function fullRequest(text) {
   const said = require('./shell').redact(String(text || '').trim()).text;
-  return said.length > 6000 ? `${said.slice(0, 4500)}\n[…]\n${said.slice(-1500)}` : said;
+  return pinRequest(said, 6000);
 }
 
 /**
