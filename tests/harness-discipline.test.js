@@ -627,3 +627,16 @@ test('a plan that names the step before by its number is understood', () => {
   assert.deepEqual(plan[1].dependsOn, ['step-1']);
   assert.ok(plannedTodos(plan));
 });
+
+test('a plan step that names the data file of the program is not "never changed"', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-data-step-'));
+  try {
+    fs.writeFileSync(path.join(root, 'tally.js'), "require('fs').writeFileSync('tally.json', '[]');\n");
+    const step = (content) => [{ id: 'a', content, status: 'in_progress' }], run = { editedFiles: new Set(['tally.js']) };
+    const said = (content) => { const r = /** @type {any} */ ({ ...run }); discipline.notePlan(r, [], step(content)); r.work = (r.work || 0) + 1; discipline.notePlan(r, [], step(content).map((t) => ({ ...t, status: 'completed' }))); return discipline.planProblems(r, root).unbacked.length; };
+    assert.equal(said('Make add store the expense in tally.json'), 0);
+    assert.equal(said('Add the limits to limits.json'), 1, 'a file nothing mentions was to be edited');
+    assert.equal(said('Add the export to report.js'), 1, 'code is edited, not written by the program');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

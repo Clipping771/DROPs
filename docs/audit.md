@@ -114,6 +114,8 @@ How to read the marks:
 | 95 | The page was read wrongly: "Cancel" not found when CSS shows CANCEL, words of two table cells, anything after 3000 characters | Seen in the code, reproduced. Fixed | Test: `qa-app.test.js` |
 | 96 | A form body was sent as JSON, a right refusal by HTTP counted as failed, and the reply shown was the style sheet | Seen. Fixed | Test: `qa-app.test.js` |
 | 97 | A form sent twice with the same answer was "clicking changed nothing" | Seen. Fixed: the server was asked, so it worked. A dead button is still a fault | Test: `qa-app.test.js` |
+| 98 | A step such as "add stores the expense in tally.json" was called not done, because the program and not the agent writes that file | Seen: 6 of 6 verified and the card said unfinished. Fixed | Test: `harness-discipline.test.js` |
+| 99 | Small slips refused a whole call: a plan without any status, `fill:Name=Ana`, `read` alone in a browser path | Seen 4 times in 40 runs. Fixed | Tests: `tool-slips.test.js`, `browser-play.test.js` |
 
 ## Part 3: subsystem by subsystem
 

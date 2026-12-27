@@ -477,7 +477,7 @@ async function mcpLookFindings(session, t, findings, images) {
  */
 function planFollowUpFindings(session, t, findings) {
   const { run } = t;
-  const { unbacked, dropped } = discipline.planProblems(run);
+  const { unbacked, dropped } = discipline.planProblems(run, session.data.projectDir);
   const list = (xs) => xs.slice(0, 5).map((x) => `"${String(x).slice(0, 120)}"`).join('; ');
   if ((unbacked.length || dropped.length) && (run.planNudges || 0) < 2) {
     run.planNudges = (run.planNudges || 0) + 1;
@@ -514,7 +514,7 @@ function askedFindings(session, t, findings) {
 function planFollowUpLabel(session, t, message, atCap = false) {
   const { run } = t;
   if (run.planLabeled || !Array.isArray(message?.content)) return;
-  const { unbacked, dropped } = discipline.planProblems(run);
+  const { unbacked, dropped } = discipline.planProblems(run, session.data.projectDir);
   const list = (xs) => xs.slice(0, 5).map((x) => `"${String(x).slice(0, 120)}"`).join('; ');
   const open = (session.data.todos || []).filter((x) => !String(x.id || '').startsWith('follow-up-') && (x.status === 'pending' || x.status === 'in_progress')).map((x) => x.content);
   const notDone = [...unbacked, ...dropped, ...((run.todoNudges || 0) >= 2 || atCap ? open : [])];

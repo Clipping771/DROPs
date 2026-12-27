@@ -49,6 +49,10 @@ function repairInput(input, schema) {
     input[name] = input[given[0]];
     delete input[given[0]];
   }
+  // A new plan whose steps all come without a status: nothing of it is done yet.
+  if (props.todos && Array.isArray(input.todos) && input.todos.length && input.todos.every((t) => t && typeof t === 'object' && typeof t.content === 'string' && t.status == null)) {
+    for (const t of input.todos) t.status = 'pending';
+  }
   for (const [name, prop] of Object.entries(props)) {
     if (input[name] === null && !required.includes(name)) delete input[name];
     if (input[name] === undefined || input[name] === null) continue;

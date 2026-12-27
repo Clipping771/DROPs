@@ -155,11 +155,19 @@ function notePlan(run, before, after) {
   }
 }
 
+/** "add stores the expense in tally.json": a data file the changed code itself reads and writes, not one to edit. */
+function writtenByProgram(file, run, root) {
+  if (!root || !/\.(?:json|ya?ml|md|html?)$/.test(file) || /^(?:package|tsconfig|composer|index)\b/.test(file)) return false;
+  return [...(run.editedFiles || [])].filter((f) => /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|php|sh|ps1)$/i.test(f) && !TEST_FILE.test(f)).some((f) => {
+    try { return fs.readFileSync(path.resolve(root, f), 'utf8').toLowerCase().includes(file); } catch { return false; }
+  });
+}
+
 /**
  * What is wrong with the plan at the finish: steps ticked with no work done since the plan was written, steps
  * that name a file to change that was never changed, and steps removed without being done or marked blocked.
  */
-function planProblems(run) {
+function planProblems(run, root = '') {
   const out = { unbacked: [], dropped: [] };
   if (!run?.plan) return out;
   const noWork = !run.plan.log && (run.work || 0) === run.plan.startWork;
@@ -170,7 +178,7 @@ function planProblems(run) {
     if (noWork) { out.unbacked.push(step.content); continue; }
     if (!CHANGE_VERB.test(step.content)) continue;
     const named = [...String(step.content).matchAll(FILE_IN_STEP)].map((m) => path.basename(m[1]).toLowerCase());
-    const missing = named.filter((f) => !changed.has(f));
+    const missing = named.filter((f) => !changed.has(f) && !writtenByProgram(f, run, root));
     if (named.length && missing.length === named.length) out.unbacked.push(`${step.content} (${missing.join(', ')} was never changed)`);
   }
   return out;
