@@ -9,7 +9,7 @@ const Terminals = (() => {
   function xtermTheme(mode = S.theme || 'dark') {
     if (mode === 'light') {
       return {
-        background: '#f7f8fa',
+        background: '#f5f5f7',
         foreground: '#1d1d1f',
         cursor: '#1d1d1f',
         cursorAccent: '#ffffff',
@@ -33,7 +33,7 @@ const Terminals = (() => {
       };
     }
     return {
-      background: '#15181d',
+      background: '#000000',
       foreground: '#f5f5f7',
       cursor: '#f5f5f7',
       cursorAccent: '#111114',

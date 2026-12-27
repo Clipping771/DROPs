@@ -481,7 +481,7 @@ function anthropicMessages(messages) {
 
 function anthropicClient(deps, timeouts) {
   const key = deps.getApiKey();
-  if (!key) throw Object.assign(new Error('No Anthropic API key set. Open Settings and add one, or pick a Gemini model.'), { needsKey: true });
+  if (!key) throw Object.assign(new Error('Claude is not connected. Add its API key in Settings, or pick another model: Ollama, LM Studio, your own server or another provider.'), { needsKey: true });
   const AnthropicCtor = /** @type {any} */ (anthropicSdk()).default || /** @type {any} */ (anthropicSdk());
   return new AnthropicCtor({ apiKey: key, maxRetries: 0, timeout: timeouts.requestTimeoutMs, ...sdkTransport(timeouts) });
 }

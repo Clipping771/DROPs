@@ -2381,7 +2381,7 @@ const Panels = (() => {
     if (hmd) {
       const modeVal = S.settings?.mode || 'ask';
       const effVal = S.settings?.effort || 'high';
-      hmd.textContent = `${modeVal.charAt(0).toUpperCase() + modeVal.slice(1)} · ${effVal}`;
+      hmd.textContent = `${window.uiText(MODES[modeVal]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[modeVal] || 'Read only'))} · ${window.uiText(effVal)}`;
       hmd.onclick = () => window.openOptsMenu?.(hmd);
     }
     return;
@@ -2441,6 +2441,9 @@ const Panels = (() => {
       ['Export conversation to Markdown', '/export', () => exportSession('md'), 'download'],
       ['Export HTML review report (share with your team)', '', () => exportSession('html'), 'upload'],
       ['Export shareable session file (.drops.json)', '', () => exportSession('json'), 'upload'],
+      ['Share this chat by a private link…', '', () => shareByLink(), 'upload'],
+      ['Links you shared', '', () => window.Shell.openPage('activity', 'shared'), 'upload'],
+      ['Timeline of this project, and security check', '', () => window.Shell.openPage('activity', 'timeline'), 'history'],
       ['Import a shared session…', '', () => importSession(), 'download'],
       ['New session in its own git worktree (parallel agent)', '', () => newWorktreeSession(), 'branch'],
       ['Lessons learned', '', () => lessonsBox(), 'brain'],

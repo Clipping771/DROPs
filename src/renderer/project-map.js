@@ -158,7 +158,7 @@ const ProjectMap = (() => {
     wrap.innerHTML = `
       <div class="map-graph-host" tabindex="0" aria-label="Graph canvas. Scroll to zoom, drag to pan, or press plus, minus, and zero to zoom or fit."></div>
       <label class="map-search-row">${icon('search', 'sm')}<input class="map-filter" type="search" aria-label="Search mapped files or symbols" placeholder="Find a file" /></label>
-      <p class="map-note"><span>${edited ? 'Blue files are changed in this chat.' : 'Point at a file to see what it touches.'}</span> <span class="map-count" role="status"></span></p>
+      <p class="map-note"><span>${edited ? 'Bright files are changed in this chat.' : 'Point at a file to see what it touches.'}</span> <span class="map-count" role="status"></span></p>
       <div class="map-zoom" role="group" aria-label="Graph zoom">
         <button type="button" data-map-zoom="out" aria-label="Zoom out" title="Zoom out">−</button>
         <span class="map-scale" aria-label="Current zoom">100%</span>

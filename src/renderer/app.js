@@ -1989,19 +1989,21 @@ function usableModel(id) {
   if (m && ok(m)) return id;
   return (models.find(ok) || m || models[0])?.id || id || 'auto';
 }
+/** Nothing is connected: no key, no own server, no local model. Then no model may be named as if it were ready. */
+const noModelYet = () => !S.settings?.hasKey && !(S.info?.models || []).some((m) => !m.id.startsWith('__') && m.id !== 'auto' && !m.disabled && modelUsable(m));
 function syncPills() {
-  const m = (S.info?.models || []).find((x) => x.id === $('#modelSel').value);
-  $('#modelLabel').textContent = m ? m.label : $('#modelSel').value;
+  const m = (S.info?.models || []).find((x) => x.id === $('#modelSel').value), nothing = noModelYet() ? window.uiText('Choose a model') : '';
+  $('#modelLabel').textContent = nothing || (m ? m.label : $('#modelSel').value);
   $('#effortLabel').textContent = $('#effortSel').value;
   const mode = $('#modeSeg button.on')?.dataset.mode || 'ask';
-  $('#optsLabel').textContent = `${MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only')} · ${$('#effortSel').value}`;
+  $('#optsLabel').textContent = `${window.uiText(MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only'))} · ${window.uiText($('#effortSel').value)}`;
   $('#optsBtn').classList.toggle('warn', mode === 'yolo');
   renderContextMeter();
   const hm = $('#homeModelBtn');
   if (hm) {
     const model = $('#modelSel').value;
-    const label = model === 'auto' ? 'Auto · cost-optimized' : m?.label || model;
-    hm.textContent = model === 'fusion' ? 'Fusion' : label;
+    const label = nothing || (model === 'auto' ? window.uiText('Auto · cost-optimized') : m?.label || model);
+    hm.textContent = model === 'fusion' && !nothing ? 'Fusion' : label;
     hm.title = label;
   }
 }
@@ -2024,7 +2026,7 @@ function setMode(mode) {
   const hmd = $('#homeModeBtn');
   if (hmd) {
     const eff = $('#effortSel')?.value || S.settings?.effort || 'high';
-    hmd.textContent = `${MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only')} · ${eff}`;
+    hmd.textContent = `${window.uiText(MODES[mode]?.label || ({ ask: 'Ask first', 'auto-edit': 'Auto edit' }[mode] || 'Read only'))} · ${window.uiText(eff)}`;
   }
 }
 function currentOpts() {

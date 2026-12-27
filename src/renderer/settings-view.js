@@ -5,13 +5,23 @@ window.SettingsView = (() => {
   const RIM = 'M12 2C9 6.6 3 12.6 3 18.4a9 9 0 0 0 18 0C21 12.6 15 6.6 12 2Z';
   let uid = 0;
   /** A word that opens its choices; the list box behind it keeps the value. */
-  const pick = (id, name, opts = []) => `<select id="${esc(id)}" data-name="${esc(name)}" hidden>${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select><button type="button" class="set-word" data-for="${esc(id)}" aria-expanded="false"></button>`;
+  const pick = (id, name, opts = []) => `<select id="${esc(id)}" data-name="${esc(name)}" hidden>${opts.map(([v, l]) => [v, window.uiText(l)]).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select><button type="button" class="set-word" data-for="${esc(id)}" aria-expanded="false"></button>`;
   /** A word that flips on a click. */
-  const flip = (id, name, on, off) => `<button type="button" class="set-word set-flip" id="${esc(id)}" role="switch" aria-checked="false" aria-label="${esc(name)}" data-on="${esc(on)}" data-off="${esc(off)}"></button>`;
+  const flip = (id, name, on, off) => `<button type="button" class="set-word set-flip" id="${esc(id)}" role="switch" aria-checked="false" aria-label="${esc(name)}" data-on="${esc(window.uiText(on))}" data-off="${esc(window.uiText(off))}"></button>`;
   /** A word you type. */
-  const field = (id, name, attrs = '') => `<input class="set-word" id="${esc(id)}" aria-label="${esc(name)}" autocomplete="off" spellcheck="false" ${attrs}>`;
+  const field = (id, name, attrs = '') => `<input class="set-word" id="${esc(id)}" aria-label="${esc(name)}" autocomplete="off" spellcheck="false" ${attrs.replace(/placeholder="([^"]*)"/, (_, words) => `placeholder="${window.uiText(words)}"`)}>`;
+  /** A sentence in the language of the window: its words that can be changed move to their place in it. */
+  const WORD = /<select [^>]*>.*?<\/select><button [^>]*><\/button>|<button [^>]*class="set-word set-flip"[^>]*><\/button>|<input [^>]*>/g;
+  const inWords = (text) => {
+    const slots = [], key = text.replace(WORD, (slot) => `{${slots.push(slot) - 1}}`), told = window.uiText(key);
+    return told === key ? text : told.replace(/\{(\d)\}/g, (_, i) => slots[+i]);
+  };
   /** One setting: a sentence, what it means, and its actions. `find` holds more words the search knows it by. */
   const say = (text, more = '', { acts = '', below = '', find = '' } = {}) => {
+    // The search finds a setting by its English words too.
+    const told = inWords(text);
+    if (told !== text) { find += ` ${text.replace(/<[^>]*>/g, ' ')}`; text = told; }
+    more = window.uiText(more);
     const drop = /class="set-word set-flip" id="([^"]+)"/.exec(text), clip = `set-drop-${++uid}`;
     return `<div class="set-item" data-find="${esc(find)}">${drop ? `<svg class="set-pour" data-of="${drop[1]}" viewBox="0 0 24 30" aria-hidden="true"><clipPath id="${clip}"><path d="${RIM}"/></clipPath><g clip-path="url(#${clip})"><rect width="24" height="34"/></g><path d="${RIM}"/></svg>` : ''}<p class="set-label">${text}</p>${more ? `<small class="set-more">${more}</small>` : ''}${below}${acts ? `<div class="set-acts">${acts}</div>` : ''}</div>`;
   };

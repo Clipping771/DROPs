@@ -259,4 +259,4 @@ function dynamicPromptContext(session, model, query = '', planContext = undefine
   return dynamicPromptSections(session, model, query, planContext).fullText;
 }
 
-module.exports = { stableSystemPrompt, dynamicPromptContext, dynamicPromptSections, isCompactOrWeakModel, prefetchMentionedFiles, estimateTokens };
+module.exports = { isPureGreeting, stableSystemPrompt, dynamicPromptContext, dynamicPromptSections, isCompactOrWeakModel, prefetchMentionedFiles, estimateTokens };

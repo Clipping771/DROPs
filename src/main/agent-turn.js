@@ -656,7 +656,8 @@ async function requestStep(session, t) {
     const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
     run.systemChars = systemWithState.length;
     const message = await session.requestModel('Response', {
-      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: session.data.messages, tools: session.toolDefs(t.opts.model, run.loadedMcp),
+      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: session.data.messages, // "hi" as the first words needs no tools: 25,000 letters less to read before a small model can answer.
+      tools: (session.data.turns || []).length <= 1 && run.steps <= 1 && agentPrompt.isPureGreeting(text) ? [] : session.toolDefs(t.opts.model, run.loadedMcp),
       executionLedger: {
         sections: ledgerSections,
         workspaceContext: run.turnStaticCache.staticWorkspace,

@@ -58,6 +58,9 @@ Read this first in every new session.
 
 - 27 December, branch `fix/audit-first-five` (after pull request 172): findings 48 to 52, see `audit.md`. Evidence: `tests/audit-first-five.test.js`, and a window crashed on purpose came back within 5 seconds.
 
+- Same branch, later that day: findings 53 to 62, and what stays open (61 in part, 63), see `audit.md`. Evidence: `tests/audit-rest.test.js` and the Bangla test in `tests/ui.test.js`. Core 1085 passed, 0 failed, 5 skipped. UI 111 passed, 0 failed, 1 skipped; after it one line of `settings-view.js` changed, and the 12 Settings tests ran again. Faults 58 of 58. Types and lint clean.
+  - `tests/hooks.test.js` says "look at the project" in place of "hi": its stand-in model took a request without tools for a side job. What it checks is the same.
+
 ## In progress
 - Nothing.
 

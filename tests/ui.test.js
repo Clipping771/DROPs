@@ -111,6 +111,7 @@ before(async () => {
   const autoOpened = await win.locator('.settings-page').isVisible().catch(() => false);
   assert.equal(autoOpened, false, 'first run should not auto-open full settings page');
   await win.waitForSelector('#connectModelBtn', { state: 'visible', timeout: 5000 });
+  assert.equal(await win.locator('#homeModelBtn').textContent(), 'Choose a model', 'no model is named as ready while nothing is connected');
   await win.click('#connectModelBtn');
   await win.waitForSelector('.settings-page', { state: 'visible', timeout: 10000 });
   firstRunSettings = true;
@@ -4874,17 +4875,29 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
       for (let i = 0; i < 100 && document.querySelector('.settings-page'); i++) await new Promise((r) => setTimeout(r, 50));
     };
     await save('bn');
+    const bangla = /[\u0980-\u09ff]/, pages = [];
+    for (const [page, part] of [['activity', 'results'], ['activity', 'timeline'], ['activity', 'shared'], ['activity', 'lessons'], ['projects', ''], ['plugins', '']]) {
+      window.Shell.openPage(page, part);
+      await new Promise((r) => setTimeout(r, 250));
+      for (const el of document.querySelectorAll('#page :is(.pg-nav h1, .pg-nav button > span:not(.tb-count), .pg h1, .pg-in > h2, .pg-about, .st-empty b)')) if (!bangla.test(el.textContent)) pages.push(`${page} ${part}: ${el.textContent}`);
+    }
+    window.Shell.leavePage?.();
     // Reopen Settings and restore English
     Panels.openSettings();
+    const english = [...document.querySelectorAll('.settings-page :is(.set-label, .set-more, h3, .set-desc)')].map((el) => el.textContent.trim()).filter((t) => /[a-z]{4}/i.test(t) && !bangla.test(t) && !/^DROPs [\d.]+ on /.test(t));
+    const sentence = document.querySelector('.settings-page #setMaxCost').closest('.set-label').textContent;
     const sel2 = document.querySelector('#setUiLang');
     sel2.value = 'en';
     sel2.dispatchEvent(new Event('change', { bubbles: true }));
     await save('en');
     const enMenu = document.querySelector('#menuSettingsBtn span:last-child')?.textContent || '';
-    return { bnLang, bnMenu, bnMode, bnNav, bnSave, bnGroup, bnTitle, enMenu, bnMenuLater, bnWords, enWords: words() };
+    return { english, pages, sentence, bnLang, bnMenu, bnMode, bnNav, bnSave, bnGroup, bnTitle, enMenu, bnMenuLater, bnWords, enWords: words() };
   });
   assert.equal(res.error, undefined);
   assert.equal(res.bnLang, 'bn');
+  assert.deepEqual(res.english, [], 'no sentence of Settings stays English');
+  assert.deepEqual(res.pages, [], 'the pages speak Bangla too');
+  assert.match(res.sentence, /^একটি কাজে খরচ হতে পারে/);
   assert.equal(res.bnMenu, 'সেটিংস');
   assert.equal(res.bnMenuLater, 'সেটিংস', 'it stays when the home screen is drawn again');
   assert.equal(res.bnMode, 'প্ল্যান');

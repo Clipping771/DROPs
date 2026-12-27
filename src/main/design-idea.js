@@ -5,7 +5,7 @@
 
 const PLACE = String.raw`(?:web ?sites?|sites?|landing(?: page)?|home ?page|web ?page|page|dashboard|portfolio|web ?app|app|shop|store|ui|interface|screen)`;
 // Between "make a" and the thing: words that turn it into another job ("a backup of the site", "a CLI app", "a page that ...").
-const BETWEEN = String.raw`(?:(?!(?:of|for|from|that|which|to|and|in|on|sure|cli|api|rest|backup|copy|script|bot|test|tests|server|list|pdf|console|terminal)\b)[\w'’-]+\s+){0,5}`;
+const BETWEEN = String.raw`(?:(?!(?:of|for|from|that|which|to|and|in|on|sure|cli|api|rest|backup|copy|script|bot|test(?!\s+(?:dashboard|site|website|portal|app)\b)|tests|server|list|pdf|console|terminal)\b)[\w'’-]+\s+){0,5}`;
 const NEW_THING = new RegExp([
   String.raw`\b(?:make|build|create|design|develop)(?: me| us)? (?:an?|my|our|new|one) ${BETWEEN}${PLACE}\b(?! (?:count|query|parser|route|test|loader|script|object|size|number|title|icons?))`,
   String.raw`(?<!\bto )\b(?:design|build|create|develop) the ${BETWEEN}${PLACE}\b(?! (?:count|query|parser|route|test|loader|script|object|size|number|title|icons?))`,

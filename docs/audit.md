@@ -69,6 +69,17 @@ How to read the marks:
 | 50 | 22 commands that destroy data for good were not known, such as `docker compose down -v` | Proved. Fixed in `shell.js`. Deploy commands stay allowed | Test: `audit-first-five.test.js` |
 | 51 | A window whose process ended stayed dead on the screen | Proved in the running app. Fixed in `crash.js`: loaded again, and after three times in a minute the user is asked | Test: `audit-first-five.test.js` |
 | 52 | "A task may cost 0 dollars" stood for "no limit" | Seen. Fixed in `settings-ui.js` | Test: `audit-first-five.test.js` |
+| 53 | "Build a test dashboard page" got no design idea | Proved. Fixed in `design-idea.js` | Test: `audit-rest.test.js` |
+| 54 | "hi" sent 32 tool descriptions, 25,000 letters | Proved. Fixed in `agent-turn.js`: a pure greeting as the first message sends none | Test: `audit-rest.test.js` (what counts as a greeting) |
+| 55 | `git commit -m "remove old rm -rf script"` was blocked | Proved, 4 of 20. Fixed in `shell.js`: plain quoted text of a commit, search or echo is text. Anything piped, written to a file or expanded is judged as before | Test: `audit-rest.test.js`, 6 harmless and 14 dangerous |
+| 56 | An MCP server that prints a banner did not connect, and no reason was shown | Proved. Fixed in `mcp-stdio.js` and `mcp.js`: the line is passed over; the last words of the server are shown | Test: `audit-rest.test.js`, real servers |
+| 57 | An MCP call ended after 3 minutes, without progress | Fixed in `mcp.js`: 10 minutes without a word, up to an hour with progress, `timeoutSeconds` per server; progress is shown | Test: `audit-rest.test.js` (progress; the times are not run) |
+| 58 | Two looks, two fonts, and blue in lists and buttons | Seen. Fixed in `shell.css`: the black, the letters and the header of Home and Settings on every page. Terminal and table heads follow | Pictures; `audit-rest.test.js` |
+| 59 | The Bangla window was mostly English | Proved: 30 of 274 in Settings. Fixed: `words-bn.js`, sentences with Bangla word order. Messages that pop up, menus of the chat and the names of shortcuts are still English | Test: `ui.test.js`, `audit-rest.test.js` |
+| 60 | "Claude Opus 5.6" was shown with nothing connected | Seen. Fixed in `app.js`: "Choose a model". The message names Ollama and own servers | Test: `ui.test.js` |
+| 61 | Working functions had no door in the window | Partly fixed: timeline, security check, share by link, taking a link back, pin, switch off, save and read lessons. Debugger, SSH, the Chrome bridge and internal functions still have none | Test: `audit-rest.test.js` |
+| 62 | `hono` 4.13.18 has a known weakness | Fixed in the lock file: 4.13.28, `npm audit` finds 0 | `npm audit` |
+| 63 | 7 files that nothing uses, and scattered CSS | Open. Deleting files is the owner's decision; the CSS has fewer colours in the frame but the old layers stay | |
 
 ## Part 3: subsystem by subsystem
 

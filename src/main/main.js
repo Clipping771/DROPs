@@ -1075,8 +1075,25 @@ handle('lessons:add', (text) => {
 handle('lessons:remove', (text) => require('./lessons').remove(String(text || '')));
 handle('lessons:pin', (text) => require('./lessons').togglePin(String(text || '')));
 handle('lessons:disable', (text) => require('./lessons').toggleDisable(String(text || '')));
-handle('lessons:export', () => require('./lessons').exportLessons());
-handle('lessons:import', (raw) => require('./lessons').importLessons(raw));
+handle('lessons:export', async () => {
+  const r = await dialog.showSaveDialog(win, { title: 'Save the lessons', defaultPath: 'drops-lessons.json', filters: [{ name: 'Lessons', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return null;
+  try { fs.writeFileSync(r.filePath, require('./lessons').exportLessons()); return { path: r.filePath }; } catch (e) { return { error: e.message }; }
+});
+handle('lessons:import', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Read lessons from a file', properties: ['openFile'], filters: [{ name: 'Lessons', extensions: ['json'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  try { return { added: require('./lessons').importLessons(fs.readFileSync(r.filePaths[0], 'utf8')).added }; } catch { return { error: 'This file holds no lessons.' }; }
+});
+handle('share:session', async (id) => {
+  const a = getAgent(id);
+  if (!a) return { error: 'Open a chat first.' };
+  try {
+    return await require('./share').publishShare({ dataDir: store.getDataDir(), title: a.data.title, fileName: 'report.md', content: report.toMarkdown(a.data), confirm: true });
+  } catch (e) {
+    return { error: /ENOENT|not recognized|gh auth|not logged|authentication/i.test(e.message) ? 'Sharing needs the GitHub program "gh", signed in once: run "gh auth login" in a terminal.' : e.message };
+  }
+});
 handle('contracts:verify', (root, files) => require('./contracts').verifyFiles(projectRoot(root || currentProject), files || []));
 handle('redteam:attack', (root, files) => require('./redteam').attackFiles(projectRoot(root || currentProject), files || []));
 handle('causal:trace', (root, query) => require('./causal-twin').traceCausalChain(projectRoot(root || currentProject), query));

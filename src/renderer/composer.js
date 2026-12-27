@@ -352,7 +352,7 @@ async function send(action = 'inline') {
   if (followUp) return askWhatToDelete(view, text);
   const selModel = $('#modelSel').value || '';
   const isLocal = /^(ollama|lmstudio):/.test(selModel) || (selModel === 'auto' && (S.settings.ollamaEnabled || S.settings.lmstudioEnabled));
-  if (!S.settings.hasKey && !isLocal) { toast('Add an API key in Settings before sending a message.'); Panels.openSettings('providers'); return; }
+  if (!S.settings.hasKey && !isLocal) { toast('Connect a model first: Ollama or LM Studio on this computer, your own server, or an API key.'); Panels.openSettings('providers'); return; }
   if (!S.project) { await pickProject(); if (!S.project) return; }
   const word = text.split(/\s/)[0];
   const cmd = word.startsWith('/') ? allSlash().find((c) => c.k === word) : null;
@@ -570,11 +570,20 @@ async function exportSession(format = 'md') {
   const v = currentView(); if (!v) { toast('Open a session first'); return; }
   try {
     const p = await api.exportSession(v.id, format);
-    if (p) toast('Exported to ' + baseName(p));
+    if (p?.error) toast(`Export failed: ${p.error}`);
+    else if (p) toast('Exported to ' + baseName(p));
     else toast('Export cancelled');
   } catch (e) {
     toast(`Export failed: ${e?.message || e}`);
   }
+}
+/** A private link (a secret GitHub Gist) with the report of this chat. Only after a clear yes. */
+async function shareByLink() {
+  const v = currentView(); if (!v) { toast('Open a chat first.'); return; }
+  if (!(await confirmBox('Share this chat by a link?', `The report of "${v.data.title}" goes to your GitHub account as a secret gist. Anyone who has the link can read it. Keys and passwords are masked. You can take it back under Activity, Shared links.`, 'Share'))) return;
+  const r = await api.shareSession(v.id);
+  if (r?.error) { toast(r.error); return; }
+  try { await navigator.clipboard.writeText(r.url); toast('Shared. The link is copied.'); } catch { toast(`Shared: ${r.url}`); }
 }
 async function importSession() {
   const r = await api.importSession();

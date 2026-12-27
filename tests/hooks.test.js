@@ -108,7 +108,7 @@ test('hooks: project hooks need approval and Full auto skips untrusted hooks', a
   const perms = [];
   const a1 = agentWith(dir, [{ text: 'answered' }], {}, (a, type, p) => { if (type === 'permission') { perms.push(p); setImmediate(() => a.respond(p.reqId, 'deny')); } });
   try {
-    await run(a1.agent, 'hi', 'ask');
+    await run(a1.agent, 'look at the project', 'ask');
     assert.equal(perms.length, 1);
     assert.match(perms[0].summary, /Run this project's hooks/);
     assert.match(perms[0].input.command, /\[UserPromptSubmit\] node block\.js/);
@@ -117,7 +117,7 @@ test('hooks: project hooks need approval and Full auto skips untrusted hooks', a
   const perms2 = [];
   const a2 = agentWith(dir, [{ text: 'answered' }], {}, (a, type, p) => { if (type === 'permission') { perms2.push(p); setImmediate(() => a.respond(p.reqId, 'allow')); } });
   try {
-    await run(a2.agent, 'hi');
+    await run(a2.agent, 'look at the project');
     assert.equal(perms2.length, 0);
     assert.equal(a2.calls.length, 1, 'the untrusted hook did not block the request');
     await run(a2.agent, 'again', 'ask');

@@ -33,6 +33,8 @@ interface Window {
   PluginsUI: { openPlugins(part?: string): void; fill(o: HTMLElement, part: string): () => void; PARTS: any[] };
   UI_STRINGS: typeof UI_STRINGS;
   uiText: typeof uiText;
+  WORDS_BN: Record<string, string>;
+  translatePage: typeof translatePage;
   translateChrome: typeof translateChrome;
   Panels: typeof Panels;
   DiffHunks: typeof import('../shared/diff-hunks');

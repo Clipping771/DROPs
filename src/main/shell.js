@@ -386,7 +386,7 @@ const DANGEROUS = [
   /\b(?:Get-ChildItem|gci|dir|ls)\b[^\r\n;|]*\s(?:-r(?:ec\w*)?|\/s)\b[^\r\n;]*\|\s*(?:Remove-Item|ri|rm|del|erase)\b/i,
   /\bRemove-Item(\.exe|\.com)?\b[^\n]*\s[A-Za-z]:\\?\s*($|[;|])/i, /\bformat(\.com|\.exe)?\s+[a-z]:/i, /\bdiskpart(\.exe)?\b/i, /\bcipher\s+\/w/i, /\bmkfs(\.\w+)?\b/i, /\bdd\s+if=/i, /\bshred\b/i,
   // system state
-  /\b(Stop-Computer|Restart-Computer|shutdown|reboot|halt)\b/i, /\bSet-ExecutionPolicy\b/i, /\breg(\.exe)?\s+(delete|add|import)\b/i, /\b(Set|New|Remove)-ItemProperty\b[^\n]*HK(LM|CU)/i,
+  /\b(Stop-Computer|Restart-Computer|shutdown|reboot|halt)\b(?!\.(?:md|txt|js|ts|jsx|tsx|json|html|css|log)\b)/i, /\bSet-ExecutionPolicy\b/i, /\breg(\.exe)?\s+(delete|add|import)\b/i, /\b(Set|New|Remove)-ItemProperty\b[^\n]*HK(LM|CU)/i,
   /\bbcdedit\b/i, /\bvssadmin\b[^\n]*delete/i, /\bwmic\b[^\n]*delete/i, /\bnetsh\b[^\n]*(set|add|delete)/i, /\b(sc|sc\.exe)\s+(delete|config)\b/i, /\bschtasks\b[^\n]*\/create/i,
   /\b(chmod|chown)\s+-R\s+[^\n]*\s\/(\s|$)/i, /\bsudo\b/i, /\b(Add-MpPreference|Set-MpPreference)\b/i, /\bDisable-WindowsOptionalFeature\b/i,
   // remote code execution / exfiltration
@@ -507,8 +507,17 @@ function killsByName(cmd) {
   return 'Not run: this ends every program with that name on this computer, also the ones the user has open. End a process you started with stop_process (start servers with start_process). For another one, find its id first, make sure it is the right one (its command line or port), and end only that id: Stop-Process -Id <id>, or kill <id> on macOS and Linux.';
 }
 
+// A commit message and the words a search looks for are text, not commands. Only plain quoted text at the place of an
+// argument counts: nothing a shell could expand or end early, no other quotes before it, and nothing piped onwards.
+const PLAIN_TEXT = /^((?:[^"'`\\^“”„‘’‚‛\r\n|<>]*(?:&&|;)\s*)?\s*(?:git\s+commit\s+(?:-a\s+|--\w[\w-]*\s+)*-(?:a?m)|git\s+grep(?:\s+-[\w-]+)*|(?:grep|rg)(?:\s+-[\w-]+)*|echo|Write-(?:Host|Output))\s+)("[^"$`\\%!“”„‘’‚‛\r\n]*"|'[^'&|;“”„‘’‚‛\r\n]*')(?=\s|$|;|&&)(?![\s\S]*[|<>])/i;
+/** The command without words that are only written down or searched for. */
+function withoutPlainText(cmd) {
+  const m = PLAIN_TEXT.exec(cmd);
+  return m ? `${m[1]}"text"${cmd.slice(m[0].length)}` : cmd;
+}
+
 function assessCommand(cmd, root, { sandbox = false } = {}) {
-  const raw = String(cmd || '');
+  const raw = withoutPlainText(String(cmd || ''));
   const norm = normalizeForSecurity(raw);
   for (const candidate of raw === norm ? [raw] : [raw, norm]) {
     for (const r of [...DANGEROUS, ...NO_WAY_BACK]) if (r.test(candidate)) return { dangerous: true, reason: 'Potentially destructive or irreversible command.' };

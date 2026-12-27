@@ -429,6 +429,8 @@ window.Shell = (() => {
     running: ['Running now', 'Chats and helpers that are at work.'],
     scheduled: ['Scheduled', 'Work that DROPs starts by itself. It keeps running in the tray when you close the window.'],
     brief: ['Morning brief', 'What DROPs looked at while you were away. It changed nothing.'],
+    timeline: ['Timeline', 'Every finished change of this project, with its files and its checks.'],
+    shared: ['Shared links', 'Reports you shared by a private link. Anyone who has the link can read them.'],
     lessons: ['Lessons learned', 'Your rules, and what DROPs learned from its own mistakes. It reads them before each task.'],
   };
   const WORK = '<span class="work-dot" aria-hidden="true"></span>';
@@ -436,12 +438,12 @@ window.Shell = (() => {
   async function drawActivity() {
     const seq = ++activitySeq, tab = activityTab;
     const [tasks, data] = await Promise.all([api.taskList().catch(() => []),
-      tab === 'scheduled' ? api.scheduleList().catch(() => []) : tab === 'lessons' ? api.lessonsList().catch(() => []) : tab === 'brief' && S.project ? api.dreamBrief(S.project).catch(() => null) : null]);
+      tab === 'scheduled' ? api.scheduleList().catch(() => []) : tab === 'lessons' ? api.lessonsList().catch(() => []) : tab === 'timeline' && S.project ? api.timelineList(S.project).catch(() => []) : tab === 'shared' ? api.shareList().catch(() => []) : tab === 'brief' && S.project ? api.dreamBrief(S.project).catch(() => null) : null]);
     if (seq !== activitySeq || page !== 'activity') return;
     const again = () => { if (page === 'activity') drawActivity(); };
     const running = tasks.filter((t) => ['running', 'queued'].includes(t.status));
     const scroll = $('.pg-main')?.scrollTop || 0, typed = $('#lessonNew')?.value || '';
-    const box = twoColumns('Activity', [['results', 'Results', 'gallery'], ['running', 'Running now', 'activity', running.length], ['scheduled', 'Scheduled', 'clock'], ['brief', 'Morning brief', 'sunrise'], ['lessons', 'Lessons learned', 'bookmark']],
+    const box = twoColumns('Activity', [['results', 'Results', 'gallery'], ['running', 'Running now', 'activity', running.length], ['scheduled', 'Scheduled', 'clock'], ['brief', 'Morning brief', 'sunrise'], ['timeline', 'Timeline', 'history'], ['shared', 'Shared links', 'upload'], ['lessons', 'Lessons learned', 'bookmark']],
       tab, (id) => { activityTab = id; briefNote = ''; drawActivity(); $('.pg-main')?.scrollTo(0, 0); }, ABOUT[tab][0], ABOUT[tab][1]);
     if (tab === 'results') {
       const done = [...S.sessions].filter((s) => s.hasHistory && s.projectExists !== false && !S.views.get(s.id)?.busy).sort((a, b) => b.updated - a.updated).slice(0, 12);
@@ -468,6 +470,8 @@ window.Shell = (() => {
         return r;
       })) : card(none('Nothing is scheduled', 'Say it in a chat, for example "run the tests every morning", or add it here.', 'clock')), button('btn', 'New schedule', 'plus', () => edit(null)));
     } else if (tab === 'brief') drawBrief(box, data, again);
+    else if (tab === 'timeline') drawTimeline(box, data);
+    else if (tab === 'shared') drawShared(box, data, again);
     else drawLessons(box, data, typed);
     if (scroll) $('.pg-main').scrollTop = scroll;
   }
@@ -481,6 +485,40 @@ window.Shell = (() => {
     const acts = h('div', 'post-acts'), go = async (tab) => { await openSession(s.id); if (tab) Panels.switchTab(tab); else $('#input').focus(); };
     acts.append(button('', 'Change it', 'chatLines', () => go('')), button('', 'Changes', 'changes', () => go('changes')), button('', 'Open', 'maximize', () => go('browser')));
     a.append(acts); return a;
+  }
+  /** What was finished in this project, the newest first; each one can be looked over for weak spots. */
+  function drawTimeline(box, list) {
+    if (!S.project) { box.append(card(none('No project is open', 'Open a project first.', 'history'))); return; }
+    if (!list?.length) { box.append(card(none('Nothing in the timeline yet', 'A finished change appears here.', 'history'))); return; }
+    const project = S.project;
+    box.append(card(...list.slice(0, 40).map((s) => {
+      const files = s.changedFiles || [], tests = { passed: 'tests passed', failed: 'tests failed' }[s.testStatus] || '';
+      const small = [timeAgo(s.ts), `${files.length} file${files.length === 1 ? '' : 's'}`, tests].filter(Boolean).join(', ');
+      const check = button('btn ghost sm', 'Security check', 'shieldCheck', async () => {
+        check.disabled = true;
+        const r = await api.securityCheck(project, files).catch((e) => ({ error: e.message }));
+        check.disabled = false;
+        $$('.weak', row).forEach((x) => x.remove());
+        const found = r.findings || [], say = (text, bad) => $('.bx-text', row).append(h('small', bad ? 'weak err-text' : 'weak', text));
+        if (r.error) say(r.error, true);
+        else if (!found.length) say('No known weak spot in these files as they are now.', false);
+        for (const f of found.slice(0, 8)) say(`${f.file}${f.line ? `:${f.line}` : ''}. ${f.detail}`, true);
+      });
+      const known = S.sessions.some((x) => x.id === s.sessionId);
+      const row = line('history', s.label, small, ...(files.length ? [check] : []), ...(known ? [button('btn sm', 'Open', '', () => openSession(s.sessionId))] : []));
+      row.title = files.join('\n');
+      return row;
+    })));
+  }
+  function drawShared(box, list, again) {
+    box.append(list?.length ? card(...list.map((s) => {
+      const copy = button('btn sm', 'Copy link', 'copy', () => copyWithTick(copy, s.url));
+      return line('upload', s.title, `${timeAgo(s.createdAt)}, ${s.url}`, copy, button('btn ghost sm', 'Take back', '', async () => {
+        if (!(await confirmBox('Take this link back?', `"${s.title}" is deleted from GitHub, and the link stops working.`, 'Delete'))) return;
+        try { await api.shareWithdraw(s.id); } catch (e) { toast(String(e?.message || e).replace(/^Error invoking[^:]*: (Error: )?/, '')); }
+        again();
+      }));
+    })) : card(none('Nothing is shared', 'Share a chat from the command list (Ctrl+K).', 'upload')));
   }
   function drawBrief(box, brief, again) {
     if (!S.project) { box.append(card(none('No project is open', 'Open a project first.', 'sunrise'))); return; }
@@ -507,8 +545,15 @@ window.Shell = (() => {
     form.onsubmit = async (e) => { e.preventDefault(); const text = inp.value.trim(); if (!text) return; const r = await api.lessonsAdd(text); if (!r?.error) inp.value = ''; if (again(r)) toast('Lesson added'); };
     box.append(list.length ? card(...list.map((l) => {
       const from = l.source === 'user' ? 'You said this' : `${l.source === 'agent' ? 'DROPs wrote this down' : 'Noticed automatically'}, seen ${l.count || 1}×`;
-      return line('bookmark', l.text, l.active ? from : `${from}, not used yet`, iconButton('', 'Forget this lesson', 'trash', async () => again(await api.lessonsRemove(l.text))));
+      return line('bookmark', l.text, l.active ? from : `${from}, ${l.disabled ? 'switched off' : 'not used yet'}`,
+        iconButton(l.pinned ? 'is-set' : '', l.pinned ? 'Do not keep this on top' : 'Always use this lesson', 'pin', async () => { await api.lessonsPin(l.text); drawActivity(); }),
+        iconButton('', l.disabled ? 'Use this lesson again' : 'Switch this lesson off', l.disabled ? 'eyeOff' : 'eye', async () => { await api.lessonsDisable(l.text); drawActivity(); }),
+        iconButton('', 'Forget this lesson', 'trash', async () => again(await api.lessonsRemove(l.text))));
     })) : card(none('No lessons yet', 'DROPs adds one when it learns something.', 'bookmark')), form);
+    const files = h('div', 'btn-row pg-foot');
+    files.append(button('btn ghost sm', 'Save to a file', 'download', async () => { const r = await api.lessonsExport(); if (r) toast(r.error || `Saved to ${baseName(r.path)}`); }),
+      button('btn ghost sm', 'Read from a file', 'upload', async () => { const r = await api.lessonsImport(); if (r) { toast(r.error || `${r.added} lesson${r.added === 1 ? '' : 's'} added`); drawActivity(); } }));
+    box.append(files);
   }
 
   let pluginsTab = 'discover';
