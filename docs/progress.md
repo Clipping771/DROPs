@@ -74,6 +74,11 @@ Read this first in every new session.
 
 - Same branch, night of 27 December, with a free small model (`hy4-flash:free`): findings 80 to 100, found in everyday situations written for this search, see `audit.md`.
   - These situations are not the measurement: they are run again after a fix, so they only show that the fault is gone.
+  - Evidence: full run on `9eb60c3`: core 1134 passed, 0 failed, 5 skipped. UI 112 passed, 0 failed, 1 skipped. Faults 58 of 58. Types and lint clean.
+  - Times before and after, one run each, so only a sign: command line task 853 s to 373 s, dark mode 337 s (unfinished) to 133 s.
+  - Not shown with the model: the web app task (stopped after 15 minutes in all 5 runs, 0 of 7 verified; findings 94 to 97 came from it and only their tests prove them) and a plan inside one file (finding 93, still over 15 minutes in one run after the fix). Finding 100 is proved with a stand-in model only.
+- Measurement with the same model, stopped when the free daily limit was used up: 26 of 39 tasks done by all three versions. The version measured as "new" is `0603fb1`, so none of the findings 80 to 100 is in it.
+  - Without one run broken by the server: simple loop 24 of 25, the main branch (`0b3a350`) 24 of 25, new 23 of 25. DROPs needs more time and about twice the input tokens. No gain shown; the tasks are too easy for this model to show one.
 
 ## In progress
 - Nothing.
