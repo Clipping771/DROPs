@@ -59,6 +59,7 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   for (const step of run?.unprovenSteps || []) open.push(`step ticked, but its check ${step.failed ? 'failed' : 'never ran'} (${step.command}): ${step.content}`);
   for (const ask of run?.unseenAsks || []) open.push(`asked for, but not found in the changed files: ${ask}`);
   for (const file of run?.diagErrors?.keys?.() || []) open.push(`errors remain in ${file}`);
+  for (const [file, how] of run?.testTricks || []) open.push(`${file} ${how}: tests passed that way prove nothing`);
   const current = requirements.filter((r) => r.evidence?.at >= turn.at);
   const verified = requirements.filter((r) => r.status === 'verified').length;
   const failed = list.some((c) => !c.ok) || current.some((r) => r.status === 'failed') || !!run?.diagErrors?.size;

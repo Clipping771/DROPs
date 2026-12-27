@@ -8,7 +8,9 @@ const brand = require('./brand');
 const tools = require('./tools');
 const guards = require('./guards');
 const discipline = require('./harness-discipline');
-const { verdict } = require('./check-verdict');
+const { verdict, stepCodes } = require('./check-verdict');
+const { bytesOf } = require('./checkpoint');
+const { testTrick, advice: trickAdvice } = require('./test-trick');
 
 const REMOVES = /\b(?:rm|rmdir|rd|del|erase|ri|remove-item|unlink(?:Sync)?|rmSync|rimraf)\b/i;
 const shell = require('./shell');
@@ -256,7 +258,7 @@ function recordToolMetrics(run, name, elapsedMs, isError, input) {
 }
 
 /** After a successful edit: the after-edit hook, project contracts and Never-Again regressions. */
-async function afterEditChecks(session, { u, ctx }, prep) {
+async function afterEditChecks(session, { u, ctx, run }, prep) {
   let text = '';
   try { text += await session.runEditHook(prep.summary, ctx.signal); } catch (e) { text += `\n[after-edit hook] failed: ${e.message}`; }
   try {
@@ -270,6 +272,12 @@ async function afterEditChecks(session, { u, ctx }, prep) {
     if (regressions.length) {
       text += '\n[Never-Again] ' + regressions.join('\n');
       session._turnHadContractOrToolError = true;
+    }
+    for (const file of cPaths) {
+      const abs = tools.resolveInRoot(session.data.projectDir, file), tricks = (run.testTricks ||= new Map()), before = session.data.turns?.at(-1)?.files?.[abs];
+      const how = testTrick(file, fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : '', before == null ? '' : String(bytesOf(before)));
+      if (!how) tricks.delete(fileKey(file));
+      else { tricks.set(fileKey(file), how); text += trickAdvice(file, how); }
     }
   } catch { /* best-effort */ }
   return text;
@@ -471,7 +479,8 @@ async function execute(session, call, prep) {
   if (outcome?.unknown && !emptySuite) text += `\n[DROPs] This line ended with 0, but not because of "${outcome.unknown.slice(0, 120)}": its own exit code was not seen, so it does not count as passed. Run it once more alone, as the last command of the line.`;
   if (emptySuite) text += `\n[DROPs] The test runner reported no passing tests.${stillProven ? ' This project has none; your other check counts.'
     : outcome?.checks.length > 1 ? ' So this line proved nothing: run your own check once more alone, so that its exit code is seen. That is enough; do not run the empty test command again.' : ''}`;
-  if (prep.kind === 'shell' && u.input?.command) require('./step-proof').noteCommand(run, u.input.command, outcome ? !!outcome.passed && !outcome.unknown : !isError);
+  if (prep.kind === 'shell' && u.input?.command) require('./step-proof').noteCommand(run, u.input.command, outcome ? !!outcome.passed && !outcome.unknown : !isError,
+    stepCodes(typeof res === 'object' && res.steps || [], text));
   recordToolMetrics(run, u.name, toolElapsedMs, isError, u.input);
   if (prep.kind === 'edit' && !isError && u.name !== 'remember') text += await afterEditChecks(session, call, prep);
   run.guard.record(u.name, u.input, !isError, text);

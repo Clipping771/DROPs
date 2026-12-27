@@ -37,7 +37,13 @@ const COMMANDS = new Set(('npm npx pnpm yarn bun bunx deno node tsc tsx eslint p
 // Also ordinary English words: only a command when what follows looks like one.
 const WORD_COMMANDS = { go: /^(?:test|build|vet|run|mod|fmt|generate|install)\b/, make: /^(?:$|-|[a-z0-9_.:-]+$)/i, test: /^(?:-[a-z]|!|["'$])/, find: /^[./"']/, sort: /^[-./]/, time: /^[a-z]+ /, just: /^[a-z0-9_:-]+$/ };
 
+// "git show on both branches and read greet.js", "node -e check of add(2) and npm test": words between the arguments that no
+// program takes. A sentence taken for a command is a check nobody can run, and finished work was called unproven for it.
+const SENTENCE = /\s(?:and|or|of|which|that|with|shows?|says|prints|returns|gives|reports|outputs|confirms?|lists)\s|^git status (?:is )?clean\b/i;
+const unquoted = (text) => text.replace(/"[^"]*"|'[^']*'/g, '""');
+
 function looksLikeCommand(text) {
+  if (SENTENCE.test(unquoted(text)) && !/^(?:echo|write-(?:host|output)|git commit)\b/i.test(text)) return false;
   const [word = '', ...rest] = text.split(/\s+/);
   // "git repository is initialised", "node server starts": a sentence that happens to begin with a tool's name.
   if (/^(?:is|are|was|the|all|should|must|can|has|works?|server|project|repository|starts?|runs?)\b(?!\s+-)/i.test(rest.join(' ')) && rest[0] !== 'run') return false;
@@ -57,6 +63,9 @@ function acceptanceCommand(acceptance) {
   const direct = text.replace(/^(?:run|execute)\s+/i, '').replace(/^`([^`]+)`$/, '$1')
     .replace(/^((?:[^"'`]|"[^"]*"|'[^']*')*?)\s+(?:pass(?:es)?|succeeds?|works|completes|exits (?:with )?(?:code )?0)(?:\.?$|,\s[\s\S]*|\s+(?:with|without|and|after|on|for|including|when)\s[^|&;]*$)/i, '$1');
   if (!direct.includes('`') && looksLikeCommand(direct)) return direct;
+  // "npm test and npm run build": the first one is a check that can be run.
+  const first = /^((?:[^"'`]|"[^"]*"|'[^']*')*?)\s+and\s+(.+)$/i.exec(direct);
+  if (first && !direct.includes('`') && looksLikeCommand(first[1]) && looksLikeCommand(first[2])) return first[1];
   return [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1].trim()).find((code) => /\s/.test(code) && looksLikeCommand(code)) || null;
 }
 

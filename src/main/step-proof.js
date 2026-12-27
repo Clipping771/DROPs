@@ -1,5 +1,6 @@
 // What proves a ticked to-do step: the command it names as its check, seen passing. The model's tick alone is a claim.
 const { checkName } = require('./turn-result');
+const { commandParts } = require('./check-verdict');
 
 const plain = (command) => String(command || '').replace(/["'`]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 /** One of these stands for another of its kind when it covers everything: "npm test" proves more than "npm test -- a.test.js". */
@@ -13,9 +14,16 @@ function coversAll(command) {
   return parts.some((p) => { const m = WHOLE_RUN.exec(p); return !!m && !PICKS.test(m[1]); });
 }
 
-/** Remembers how a command ended in this run; the latest result of the same command counts. */
-function noteCommand(run, command, ok) {
-  (run.commandResults ||= new Map()).set(plain(command), { command, ok, at: Date.now() });
+/**
+ * Remembers how a command ended in this run; the latest result of the same command counts. In "node --check a.js; npm test"
+ * each part is a command of its own: those in the middle by the codes they printed (`codes`), the last one by the line.
+ */
+function noteCommand(run, command, ok, codes = []) {
+  const note = (text, passed) => (run.commandResults ||= new Map()).set(plain(text), { command: text, ok: passed, at: Date.now() });
+  for (const step of codes) note(step.text, step.code === 0);
+  const parts = commandParts(command);
+  if (ok && parts.length > 1) note(parts[parts.length - 1].text, true);
+  note(command, ok);
 }
 
 const commandOf = (task) => (task?.acceptance ? require('./planner').acceptanceCommand(task.acceptance) : null);

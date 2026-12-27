@@ -29,3 +29,23 @@ test('a check cannot be lost by leaving it out of the next list, and the model c
   const plain = { content: 'Write', status: 'completed' };
   assert.deepEqual(judgeTicks([], [plain], ran(), []), [plain]);
 });
+
+// Found with a small model on 27 December 2026: a server with passing tests and a merged branch got "not tested".
+test('each command of a line counts by its own exit code', () => {
+  const run = {};
+  noteCommand(run, 'node --check server.js; npm run test', true, [{ text: 'node --check server.js', code: 0 }]);
+  assert.equal(stepProof(step('node --check server.js passes'), run), 'passed');
+  assert.equal(stepProof(step('npm run test passes'), run), 'passed');
+  noteCommand(run, 'node a.js; git status', true, [{ text: 'node a.js', code: 1 }]);
+  assert.equal(stepProof(step('node a.js'), run), 'failed');
+  noteCommand(run, 'node b.js; node c.js', false);
+  assert.equal(stepProof(step('node c.js'), run), 'never', 'which part failed is not known');
+});
+
+test('a sentence that starts with a tool is no command to run', () => {
+  for (const text of ['git show on both branch tips and read greet.js', "node -e check of greet(' Ada ') === 'Hello Ada!' and npm run test",
+    'git status clean and git log --graph shows merge commit with both parents', 'git status clean', 'node server.js prints the port']) assert.equal(stepProof(step(text), ran()), 'none', text);
+  assert.equal(stepProof(step('npm run test and npm run build'), ran(['npm run test', true])), 'passed');
+  assert.equal(stepProof(step('node --test "a and b.test.js"'), ran()), 'never');
+  assert.equal(stepProof(step('git commit -m "x" passes'), ran()), 'never');
+});
