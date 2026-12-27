@@ -17,6 +17,15 @@ const plain = (s) => String(s || '').replace(/\x1b\[[0-9;]*m/g, '').replace(/\\\
 function failingTests(output) {
   const lines = plain(output).split(/\r?\n/), out = [];
   for (let i = 0; i < lines.length; i++) {
+    // Newer versions of Node: "test at test/a.test.js:2:1", then the name with its time, then the error and the call stack.
+    const at = /^\s*test at (.+?):\d+:\d+\s*$/.exec(lines[i]), named = at && /^\s*✖ (.+?)(?: \([\d.]+ms\))?\s*$/.exec(lines[i + 1] || '');
+    if (named) {
+      let end = i + 2;
+      while (end < lines.length && !/^\S/.test(lines[end])) end++; // all it says is indented; what follows is not its own
+      out.push({ name: named[1], file: at[1], why: lines.slice(i + 2, end).filter((l) => !/^\s*at /.test(l)).join(' ').replace(/\s+/g, ' ').trim() });
+      i = end - 1;
+      continue;
+    }
     const tap = /^\s*not ok \d+ - (.+?)\s*$/.exec(lines[i]), py = /^FAILED (\S+?\.py)::(\S+)(?: - (.*))?$/.exec(lines[i]);
     if (py) { out.push({ name: py[2], file: py[1], why: py[3] || '' }); continue; }
     if (!tap) continue;
@@ -69,8 +78,9 @@ async function failedBefore(session, run, { command, output, signal }) {
   const commands = testCommands(command), now = failingTests(output), counts = testCounts(output);
   if (commands.length !== 1 || !now.length || counts?.fail !== now.length || now.some((t) => !t.file || !t.why || NOT_BUILT_YET.test(t.why))) return null;
   const edited = Object.keys(turn.files).map((abs) => path.relative(root, abs).replace(/\\/g, '/'));
-  const real = plain(fs.realpathSync(root)), base = plain(root);
-  const rel = (file) => { for (const b of [real, base]) if (file.toLowerCase().startsWith(b.toLowerCase() + '/')) return file.slice(b.length + 1); return path.isAbsolute(file) ? '' : file; };
+  // A folder has several names: behind a link, and on Windows the short one (RUNNER~1), which only the system itself spells out.
+  const names = [fs.realpathSync.native(root), fs.realpathSync(root), root].map(plain);
+  const rel = (file) => { for (const b of names) if (file.toLowerCase().startsWith(b.toLowerCase() + '/')) return file.slice(b.length + 1); return path.isAbsolute(file) ? '' : file; };
   try {
     if (now.some((t) => !rel(t.file) || touches(root, rel(t.file), edited))) return null;
     const before = await runBefore(session, run, commands[0], turn, signal);

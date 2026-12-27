@@ -136,6 +136,7 @@ How to read the marks:
 | 117 | Told not to answer in Hindi, the model answered in Hindi twice more | Seen with Bonsai 2, 2 of 2. The second request now names each Hindi word it used with the Bangla one. Effect not measured yet | Test: `small-model-finds.test.js` |
 | 118 | DROPs opened an old tab again for the phone view; its server was stopped, and that was held against the page: "Not finished" | Seen with Bonsai 2: 2 answers sent back in one job. Fixed: what DROPs opens again itself is no problem of the page | Test: `small-model-finds.test.js` |
 | 119 | After a terminal is closed, its Windows host (`conhost.exe`) can stay open and keep the process from ending | UNVERIFIED in the app. Seen once in a whole test run (`p2-ux-perf.test.js`, 27 Dec: all 5 tests passed, the file did not end); 7 runs of that file on its own ended normally | Open |
+| 120 | The proof of finding 104 never came when Node prints results its newer way ("✖ name"), or when the project was opened by its short Windows name (`RUNNER~1`) | Found by the checks on GitHub (Mac and Windows), reproduced here. Fixed | Test: `small-model-finds.test.js` |
 
 ## Part 3: subsystem by subsystem
 

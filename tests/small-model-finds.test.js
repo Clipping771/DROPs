@@ -22,8 +22,8 @@ const say = (text) => ({ content: [{ type: 'text', text }], model, stop_reason: 
 const use = (id, name, input) => ({ content: [{ type: 'tool_use', id, name, input }], model, stop_reason: 'tool_use', usage: {} });
 
 /** Runs one request against scripted answers in a small project. */
-async function job(files, text, answers, look, settings = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-finds-'));
+async function job(files, text, answers, look, settings = {}, named = (d) => d) {
+  const dir = named(fs.mkdtempSync(path.join(os.tmpdir(), 'drops-finds-')));
   for (const [name, content] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), content); }
   const original = providers.callModel, sent = [], events = [], systems = [];
   let n = 0;
@@ -49,8 +49,13 @@ const OLD = { 'package.json': PKG, 'text.js': 'exports.title = (s) => s;\n', 'da
 const SLUG = "exports.title = (s) => s;\nexports.slug = (s) => s.toLowerCase().split(' ').join('-');\n";
 const SLUG_TEST = `${T}test('slug', () => a.equal(require('../text').slug('A b'), 'a-b'));\n`;
 
-test('a test that was red before the request does not make right work look failed', async () => {
-  await job(OLD, 'Add a function slug(title) to text.js that joins the words by -. With a test.', [
+// The way newer versions of Node print results when nobody asks for another.
+const SPEC = { 'package.json': JSON.stringify({ name: 'x', version: '1.0.0', scripts: { test: 'node --test --test-reporter=spec' } }) };
+/** The short Windows name of a folder (RUNNER~1), as a temp folder or an old program may give it. */
+const shortName = (dir) => require('node:child_process').execFileSync('cmd.exe', ['/d', '/c', `for %I in ("${dir}") do @echo %~sI`], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true }).trim();
+
+for (const [how, files, named] of /** @type {Array<[string, Record<string, string>, ((d: string) => string)?]>} */ ([['', {}], [' (printed by a newer Node)', SPEC], ...(process.platform === 'win32' ? [[' (project opened by its short Windows name)', {}, shortName]] : [])])) test(`a test that was red before the request does not make right work look failed${how}`, async () => {
+  await job({ ...OLD, ...files }, 'Add a function slug(title) to text.js that joins the words by -. With a test.', [
     use('r1', 'read_file', { path: 'text.js' }), use('w1', 'write_file', { path: 'text.js', content: SLUG }), use('w2', 'write_file', { path: 'test/text.test.js', content: SLUG_TEST }),
     use('t1', 'shell', { command: 'npm run test', description: 'Run tests' }), say('slug is added, with a test.')],
   ({ dir, result, card, all }) => {
@@ -59,7 +64,7 @@ test('a test that was red before the request does not make right work look faile
     assert.equal(card.state, 'verified');
     assert.match(all, /1 test still fails, and it was so before this request too: iso week/);
     assert.equal(fs.readFileSync(path.join(dir, 'text.js'), 'utf8'), SLUG, 'the project itself stays as the work left it');
-  });
+  }, {}, named);
 });
 
 test('a test the work broke, or that is the work itself, still counts as failed', async () => {
@@ -72,6 +77,8 @@ test('a test the work broke, or that is the work itself, still counts as failed'
   });
   // Red before and after in the same way, and it reads what was changed.
   await job(OLD, 'Add a function day(d) to date.js.', [use('r1', 'read_file', { path: 'date.js' }),
+    use('w1', 'write_file', { path: 'date.js', content: `${OLD['date.js']}exports.day = (d) => d;\n` }), ...ends], ({ card }) => assert.equal(card.state, 'failed'));
+  await job({ ...OLD, ...SPEC }, 'Add a function day(d) to date.js.', [use('r1', 'read_file', { path: 'date.js' }),
     use('w1', 'write_file', { path: 'date.js', content: `${OLD['date.js']}exports.day = (d) => d;\n` }), ...ends], ({ card }) => assert.equal(card.state, 'failed'));
   // The user asked for exactly this.
   await job(OLD, 'Fix the failing week test.', [use('r1', 'read_file', { path: 'text.js' }), use('w1', 'write_file', { path: 'text.js', content: SLUG }), ...ends], ({ card }) => assert.equal(card.state, 'failed'));
