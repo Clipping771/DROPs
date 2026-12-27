@@ -128,27 +128,27 @@ function selectExecutableBatch(readyTasks, { maxParallel = MAX_PARALLEL_TASKS, p
   return batch;
 }
 
-const MAX_TOGETHER = 6;
-const sourceFile = (task) => {
-  const files = [...(targetFilesOf(task) || [])].filter((file) => !TEST_FILE.test(file));
-  return files.length === 1 ? files[0] : null;
-};
+const MAX_TOGETHER = 12;
+/** The files of a step without its tests; null when the plan does not say them. */
+const sourceFiles = (task) => { const files = targetFilesOf(task); return files && [...files].filter((file) => !TEST_FILE.test(file)); };
 
 /**
- * The steps in a row that work on the same source file as `first`, itself included. They can never run side by side, and a
- * helper for each one reads that file anew: a module of one file took over 15 minutes and 98 requests that way. One
+ * The steps in a row that work on the same source file as `first` or on tests, itself included. They can hardly run side by side, and a
+ * helper for each one reads that file anew: a module of one file, split into 22 steps, took over 15 minutes and 98 requests. One
  * helper does them together; the check of each step still runs on its own.
  */
 function sameFileSteps(first, tasks) {
-  const file = !first.recheck && sourceFile(first);
-  const group = [first];
-  if (!file) return group;
+  const own = first.recheck ? null : sourceFiles(first), group = [first];
+  if (!own || own.length > 1) return group;
+  let [file] = own;
   const done = new Set(tasks.filter((task) => task.status === 'completed').map((task) => task.id)).add(first.id);
   for (const task of tasks) {
     if (group.length >= MAX_TOGETHER) break;
     if (done.has(task.id) || task.status !== 'pending' || task.recheck || task.id === 'verify-plan' || isRequirementId(task.id)) continue;
-    if (sourceFile(task) !== file || !(task.dependsOn || []).every((id) => done.has(id))) continue;
+    const files = sourceFiles(task);
+    if (!files || files.length > 1 || (file && files.length && files[0] !== file) || !(task.dependsOn || []).every((id) => done.has(id))) continue;
     group.push(task);
+    file ||= files[0];
     done.add(task.id);
   }
   return group;

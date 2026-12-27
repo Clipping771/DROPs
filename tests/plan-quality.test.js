@@ -139,6 +139,18 @@ test('steps in a row on the same source file go to one helper, and the check of 
   }
 });
 
+test('which steps go to one helper', () => {
+  const { sameFileSteps } = require('../src/main/planner');
+  const step = (id, files, dependsOn = [], more = {}) => ({ id, content: id, status: 'pending', dependsOn, files, ...more });
+  const ids = (tasks) => sameFileSteps(tasks[0], tasks).map((task) => task.id).join(' ');
+  assert.equal(ids([step('api', ['queue.js']), step('retry', ['queue.js'], ['api']), step('t1', ['test/queue.test.js'], ['retry']), step('t2', ['test/queue.test.js'], ['t1']), step('all', undefined, ['t2'])]), 'api retry t1 t2', 'the tests of a file belong to it');
+  assert.equal(ids([step('api', ['a.js']), step('page', ['b.js'], ['api']), step('more', ['a.js'], ['page'])]), 'api', 'another file, and what waits for it');
+  assert.equal(ids([step('api', ['a.js', 'b.js']), step('next', ['a.js'], ['api'])]), 'api', 'a step on several files stays alone');
+  assert.equal(ids([step('api', undefined), step('next', ['a.js'], ['api'])]), 'api', 'files not known');
+  assert.equal(ids([step('api', ['a.js']), step('old', ['a.js'], [], { status: 'blocked' }), step('after', ['a.js'], ['old'])]), 'api');
+  assert.equal(ids(Array.from({ length: 20 }, (_, i) => step(`s${i}`, ['a.js'], i ? [`s${i - 1}`] : []))).split(' ').length, 12);
+});
+
 test('a sub-agent cannot replace the plan it works for', async () => {
   const plan = { goal: 'The whole game', files: ['a.js'], verification: OK, steps: [{ id: 'board', content: 'Build board', dependsOn: [], files: ['a.js'], acceptance: OK }] };
   let offered; let reply = ''; let call = 0;
