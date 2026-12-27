@@ -976,7 +976,7 @@ function friendlyError(err, model, settings = undefined) {
   if (err?.code === 'ESTREAMSTALL') return { message: msg };
   if (transportFailureCode(err) === 'UND_ERR_CONNECT_TIMEOUT') return { message: 'Timed out connecting to the provider.' };
   const prov = providerOf(model, settings);
-  if (prov === 'oai') { const f = require('./oai').friendly(err, model); if (f) return f; }
+  if (prov === 'oai') { const f = require('./oai').friendly(err, model, settings); if (f) return f; }
   if (prov === 'ollama') { const f = require('./ollama').friendly(err, model); if (f) return f; }
   if (err instanceof anthropicSdk().AuthenticationError) return { message: 'Invalid Anthropic API key. Open Settings to update it.', needsKey: true };
   if (err instanceof anthropicSdk().RateLimitError) return { message: 'Rate limited by the Anthropic API. Wait a moment and send again.' };

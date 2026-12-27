@@ -2117,17 +2117,19 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
     await win.waitForFunction(async (text) => (await window.drops.taskQueued(currentView().id))
       .some((item) => item.prompt === text && item.quiet === true), deferredQuestion);
     assert.equal(await win.locator('#queueBar .queue-item').count(), 0);
-    // Watched from before it begins: the answer is short, and is written within a second.
-    await win.evaluate(() => {
+    // Watched from before it begins: the answer is short, and is written within a second. The step is active for about
+    // as long, and a waiting locator looks only every half second: on a busy PC it saw the step too late.
+    await win.evaluate((title) => {
       const whole = 'Long background task finished cleanly.', watch = new MutationObserver(() => {
+        window.__sawActive ||= [...document.querySelectorAll('.task-card-inline .tci-row.in_progress')].some((row) => row.textContent.includes(title) && row.checkVisibility() && row.getBoundingClientRect().height > 0);
         window.__sawPart ||= [...document.querySelectorAll('.assistant .md.is-streaming')].some((el) => { const text = el.textContent.trim(); return text.length > 0 && text !== whole && whole.startsWith(text); });
-        if (window.__sawPart) watch.disconnect();
+        if (window.__sawPart && window.__sawActive) watch.disconnect();
       });
-      window.__sawPart = false;
-      watch.observe(document.querySelector('#threads'), { subtree: true, childList: true, characterData: true });
-    });
+      window.__sawPart = window.__sawActive = false;
+      watch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+    }, followUpTitle);
     releaseMain();
-    await win.locator('.task-card-inline .tci-row.in_progress').filter({ hasText: followUpTitle }).waitFor();
+    await win.waitForFunction(() => window.__sawActive);
     await win.waitForFunction(() => window.__sawPart);
     await win.waitForFunction(() => (document.querySelector('#threads')?.textContent || '').includes('Long background task finished cleanly.'), null, { timeout: 15000 });
     // The queued question starts by itself and comes to the front: only after it can an earlier request stay open.

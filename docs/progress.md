@@ -103,3 +103,10 @@ Read this first in every new session.
 
 ## Next
 - The owner decides about a pull request for `fix/audit-first-five` and `feat/learned-skills`. Then the same job with and without a learned skill, on a real small model. Hard tasks need a faster server.
+
+## A picture the model's server does not take (2026-12-28)
+
+- Done: a 3D task stopped with `503 content safety screening is temporarily unavailable`. In its log no request failed before the screenshot was in the chat and all 16 requests with status 503 came after it. DROPs sent the same picture with every "Continue". Now it asks once more, then goes on without the picture, tells the model it has not seen it and tells the user (`src/main/refused-pictures.js`, `tests/refused-pictures.test.js`: 4 of 5 fail on the old code).
+- Done: a server fault is said in plain words with the provider's name; vision models of text-only families (`-vl`) get pictures.
+- Done: the UI test "in-session mid-run reply" missed a step that is active for about 0.65 s, because a locator looks every 0.5 s. It is now watched from before it begins.
+- Not proven: that NVIDIA's server refuses pictures in general. Only the user's log was read; the server was not called.

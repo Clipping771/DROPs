@@ -408,6 +408,10 @@ function friendly(err, model, settings) {
     if (bare(model) === '?') return { message: `${label}: /models endpoint was not found (404). Check the Base URL (e.g. add /v1) or enter model IDs manually.` };
     return { message: `${label}: model "${bare(model)}" was not found (404). Pick another model from the list.` };
   }
+  if ([500, 502, 503, 504, 529].includes(st)) {
+    const said = String(err.message || '').split('\n')[0].replace(/^\d{3}\s+/, '').slice(0, 160);
+    return { message: `${label}: the server cannot answer right now (${st}${said ? `: ${said}` : ''}). The fault is on that server and your work is kept. Try again later, or pick another model.` };
+  }
   if (st === 400 && /tool|function/i.test(err.message || '')) return { message: `${label}: the model "${bare(model)}" does not support tool calling, which DROPs needs. Pick a different model.` };
   if (!st && /ECONNREFUSED|fetch failed|Connection error/i.test(err?.message || '')) return { message: `Cannot reach ${label}${p?.local ? ' — is the local server running?' : ''}.` };
   return null;

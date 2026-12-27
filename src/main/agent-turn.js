@@ -37,6 +37,7 @@ const longWork = require('./long-work');
 const { readSpec } = require('./spec-file');
 const { followAnswer, thoughtsNote, LONG_SILENCE_MS, SMALL_PARTS } = require('./partial-answer');
 const { STOPPED_BY_ERROR, modelSeesImages, dropOldToolImages, planHash } = require('./agent-shared');
+const refusedPictures = require('./refused-pictures');
 
 const CONTINUE = 'continue';
 const BREAK = 'break';
@@ -686,7 +687,7 @@ async function requestStep(session, t) {
     const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
     run.systemChars = systemWithState.length;
     const message = await session.requestModel('Response', {
-      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: session.data.messages, // "hi" as the first words needs no tools: 25,000 letters less to read before a small model can answer.
+      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: refusedPictures.messagesFor(session, t), // "hi" as the first words needs no tools: 25,000 letters less to read before a small model can answer.
       tools: (session.data.turns || []).length <= 1 && run.steps <= 1 && agentPrompt.isPureGreeting(text) ? [] : session.toolDefs(t.opts.model, run.loadedMcp),
       executionLedger: {
         sections: ledgerSections,
@@ -708,6 +709,7 @@ async function requestStep(session, t) {
     }
     t.jsonRetries = 0;
     run.contextRetries = 0;
+    refusedPictures.worked(session, t);
     run.serverCutoffRetries = 0; // the limit is for a server that stays away, not for four short faults in a long task
     return message;
   } catch (cause) {
@@ -716,7 +718,9 @@ async function requestStep(session, t) {
     if (retryMalformedToolCall(session, t, err)) return CONTINUE;
     if (recoverContextOverflow(session, t, err)) return CONTINUE;
     if (providerFallback(session, t, err)) return CONTINUE;
+    if (refusedPictures.tryWithout(session, t, err)) return CONTINUE;
     if (await retryTransientServerCutoff(session, t, err)) return CONTINUE;
+    refusedPictures.gaveUp(t);
     throw err;
   }
 }
@@ -995,7 +999,7 @@ async function runLoop(session, t) {
       session.emit('notice', { message: 'Stopped.' });
     } else {
       // Keep the real reason in the transcript, so it is visible later and the next turn knows.
-      const fe = providers.friendlyError(err, t.opts.model);
+      const fe = providers.friendlyError(err, t.opts.model, t.s);
       t.runError = fe;
       session.sealTranscript(`${STOPPED_BY_ERROR} ${String(fe.message || err).split('\n')[0].slice(0, 300)}`);
       session.data.lastError = { message: String(fe.message || err).slice(0, 500), at: Date.now(), model: t.opts.model };
