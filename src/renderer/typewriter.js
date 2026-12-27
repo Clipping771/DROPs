@@ -165,7 +165,6 @@
       this.liveRegion = null;
       this.bodyEl = null;
       this.stopBtn = null;
-      this.dotsEl = null;
       this.cursorEl = null;
 
       this._mountControls();
@@ -178,11 +177,6 @@
       this.bodyEl = document.createElement('div');
       this.bodyEl.className = 'tw-body md';
       this.bodyEl.setAttribute('aria-hidden', 'true');
-
-      this.dotsEl = document.createElement('span');
-      this.dotsEl.className = 'tw-dots';
-      this.dotsEl.setAttribute('aria-hidden', 'true');
-      this.dotsEl.innerHTML = '<i></i><i></i><i></i>';
 
       this.stopBtn = document.createElement('button');
       this.stopBtn.type = 'button';
@@ -212,7 +206,7 @@
       };
       this.el.addEventListener('click', this._onClick);
 
-      this.el.replaceChildren(this.dotsEl, this.bodyEl, this.stopBtn, this.liveRegion);
+      this.el.replaceChildren(this.bodyEl, this.stopBtn, this.liveRegion);
     }
 
     pushText(fullText, streamEnded = false) {
@@ -227,7 +221,6 @@
       this.buffer = next;
       this._targetEnds = graphemeEnds(next);
       this.total = this._targetEnds.length;
-      if (this.dotsEl && next.length > 0) this.dotsEl.hidden = true;
       if (streamEnded && !this.streamEnded) this.tailDelay = this.cfg.tailMs / Math.max(1, this.total - this.shown);
       if (streamEnded) this.streamEnded = true;
 
@@ -257,7 +250,6 @@
       this._cancelLoop();
       this.completed = true;
       this.dirty = false;
-      if (this.dotsEl) this.dotsEl.hidden = true;
       this._paintSanitized(this.buffer, false);
       if (this.streamEnded) {
         this._finalize();
@@ -275,7 +267,6 @@
       this._cancelLoop();
       this.completed = true;
       this.dirty = false;
-      if (this.dotsEl) this.dotsEl.hidden = true;
       if (this.stopBtn) this.stopBtn.remove();
       this.cursorEl?.remove();
       if (this._lastIncrementalLen !== this.buffer.length) {

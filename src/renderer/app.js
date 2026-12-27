@@ -756,11 +756,11 @@ function waveGridSVG(size = 16) {
 function setWorking(v, on, label = 'Working') {
   if (on) {
     if (v.stopping) label = 'Stopping';
-    // Three dots, plus one quiet line: what it is doing · how long · tokens written this turn.
+    // One quiet line: what it is doing · how long · tokens written this turn.
     if (!v.working) {
       v.working = h('div', 'working');
       v.working.setAttribute('role', 'status');
-      v.working.innerHTML = '<span class="chat-typing-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wl-label"></span><span class="wl-meta"></span>';
+      v.working.innerHTML = '<span class="wl-label"></span><span class="wl-meta"></span>';
     }
     if (!v.started) v.started = Date.now();
     v.workLabel = label;
@@ -1613,7 +1613,6 @@ function createInlineReply(prompt, images, streaming = true) {
   const waiting = h('div', 'reply-typing');
   waiting.setAttribute('role', 'status');
   waiting.setAttribute('aria-label', 'DROPs is preparing a reply');
-  waiting.innerHTML = '<span class="chat-typing-mark" aria-hidden="true"><i></i><i></i><i></i></span>';
   wrap.append(md, waiting);
   return { wrap, md, text: '', prompt, images, tag: null };
 }
