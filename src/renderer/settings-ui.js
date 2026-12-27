@@ -84,7 +84,8 @@ window.SettingsUI = (() => {
       tools: ['What DROPs may use besides your files.', `
         ${say('Notion, Linear and others come from Plugins.', 'Connect services, install plugins and see your skills. Also in the menu.', { acts: act('openPluginsBtn', 'Open Plugins') })}
         ${say(`DROPs ${flip('setComputer', 'Computer use', 'may use apps', 'may not use apps')} on this computer.`, 'Mouse and keyboard, when you ask. It asks before each app, never touches system programs or password fields, asks before delete, send or pay, and stops when you move the mouse. In Full auto it does not ask.')}
-        ${say(`When it lacks know-how, DROPs ${flip('setSkillSearch', 'Find skills online', 'looks for a skill on skills.sh', 'does not look online')}.`, 'It asks before adding one. In Full auto it adds them by itself only from a few known publishers.')}`],
+        ${say(`When it lacks know-how, DROPs ${flip('setSkillSearch', 'Find skills online', 'looks for a skill on skills.sh', 'does not look online')}.`, 'It asks before adding one. In Full auto it adds them by itself only from a few known publishers.')}
+        ${say(`After a job with something new, DROPs ${flip('setOwnSkills', 'Learn skills from finished work', 'keeps what worked as a skill', 'keeps no skill')}.`, 'Only commands that really ran, and only when the check passes twice. See and remove them in Plugins, Skills.', { find: 'learn own skills' })}`],
       safety: ['Destructive commands, writing outside the project and network requests ask first. Full auto never asks: it blocks the first two and lets network requests run. Secrets are masked before a model sees them.', `<h3>Commands</h3>
         ${say('These run without asking:', 'One per line, <code>*</code> matches anything. Dangerous commands still ask, and a chained command is never approved by a rule.', { below: area('setAllowCmds', 'Always allow these commands', 4, 'npm test*\nnpm run lint*\ngit diff*'), find: 'allow' })}
         ${say('These never run:', 'One per line. Blocked in every mode, also inside a chained command.', { below: area('setDenyCmds', 'Never run these commands', 4, 'git push*\nnpm publish*'), find: 'deny block' })}
@@ -369,7 +370,7 @@ window.SettingsUI = (() => {
     const T = {
       restore: tog('#setRestore', s.restoreLastProject !== false), notify: tog('#setNotify', s.notifyApproval !== false),
       verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), crossModelGate: tog('#setCrossModelGate', typeof s.crossModelGate === 'boolean' ? s.crossModelGate : gateDefaultOn), designReview: tog('#setDesignReview', s.designReview !== false), pagePictures: tog('#setPagePictures', s.pagePictures !== false), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), awake: tog('#setKeepAwake', s.keepAwake !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
-      ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), skillSearch: tog('#setSkillSearch', s.skillSearch !== false), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false), osNet: tog('#setOsSandboxNet', s.osSandboxNetwork === true),
+      ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), skillSearch: tog('#setSkillSearch', s.skillSearch !== false), ownSkills: tog('#setOwnSkills', s.ownSkills !== false), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false), osNet: tog('#setOsSandboxNet', s.osSandboxNetwork === true),
       specFirst: tog('#setSpecFirst', s.specFirst), parallelPlanning: tog('#setParallelPlanning', s.parallelPlanning !== false), autonomous: tog('#setAutonomous', s.autonomousMode), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
     };
     const toggleAutonomous = T.autonomous.onclick;
@@ -758,7 +759,7 @@ window.SettingsUI = (() => {
         healOtelUrl: $('#setHealOtel', m).value.trim(),
         milestoneCommit: $('#setMilestoneCommit', m).classList.contains('on'),
         fusionRouting: $('#setFusionRouting', m).classList.contains('on'),
-        mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'), skillSearch: T.skillSearch.classList.contains('on'),
+        mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'), skillSearch: T.skillSearch.classList.contains('on'), ownSkills: T.ownSkills.classList.contains('on'),
         allowCommands: $('#setAllowCmds', m).value.trim(), denyCommands: $('#setDenyCmds', m).value.trim(), afterEditCommand: $('#setAfterEdit', m).value.trim(), hooks: rawHooks,
         restoreLastProject: T.restore.classList.contains('on'), notifyApproval: T.notify.classList.contains('on'), sendKey: $('#setSendKey', m).value,
         chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value,

@@ -488,6 +488,7 @@ body.page-open :is(.sidebar, .chat, .stage-panel, .stage-resize, .live-panel, .i
 /* Plugins */
 .pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
 .plugins-page .plug-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 14px; padding: 14px 20px; border: 0; }
+.plugins-page .skill-text { margin: 0; padding: 4px 20px 18px; max-height: 360px; overflow: auto; font: 12.5px/1.6 var(--mono, monospace); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugins-page .plug-row + .plug-row { border-top: 1px solid var(--sh-line); }
 .plugins-page .pl-grid .plug-row { flex-wrap: wrap; align-content: space-between; gap: 14px 12px; min-height: 122px; padding: 16px; border: 1px solid var(--sh-line); border-radius: 12px; background: var(--sh-card); }
 .plugins-page .plug-logo { width: 42px; height: 42px; margin: 0; border-radius: 11px; background: var(--sh-in); color: var(--sh-t2); }

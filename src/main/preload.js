@@ -154,6 +154,7 @@ contextBridge.exposeInMainWorld('drops', {
   skillsTrust: invoke('skills:trust'),
   skillsInstalled: invoke('skills:installed'),
   skillsRemove: invoke('skills:remove'),
+  skillsOff: invoke('skills:off'),
   approveSpec: invoke('session:approveSpec'),
   revokeSpec: invoke('session:revokeSpec'),
   clearActiveRun: invoke('session:clearActiveRun'),

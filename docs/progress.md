@@ -61,8 +61,17 @@ Read this first in every new session.
 - Same branch, later that day: findings 53 to 62, and what stays open (61 in part, 63), see `audit.md`. Evidence: `tests/audit-rest.test.js` and the Bangla test in `tests/ui.test.js`. Core 1085 passed, 0 failed, 5 skipped. UI 111 passed, 0 failed, 1 skipped; after it one line of `settings-view.js` changed, and the 12 Settings tests ran again. Faults 58 of 58. Types and lint clean.
   - `tests/hooks.test.js` says "look at the project" in place of "hi": its stand-in model took a request without tools for a side job. What it checks is the same.
 
+- 27 December, branch `feat/learned-skills` (on top of `fix/audit-first-five`): DROPs keeps skills of its own, `src/main/own-skills.js`.
+  - Made without a model, from what ran: commands that succeeded, mistakes that were repaired, pages of documentation read. Only after a verified job with something new that needed its documentation or a repair.
+  - Proved: the job's test suite, type check or build runs once more. Any other script is never run again by itself, so such a job gives no skill.
+  - Kept in DROPs' own skills folder, at most 20. Never over a skill of the user or from the web. Three failed jobs in a row switch it off.
+  - Not kept: commands with secrets, dangerous commands, text that reads like an order to the agent.
+  - Seen and removed under Plugins, Skills; switched off in Settings, Tools.
+  - Evidence: `tests/own-skills.test.js` (two whole-agent jobs with a scripted model) and a window test in `tests/ui.test.js`.
+  - Limit: whether a small model does better with such a skill is not measured.
+
 ## In progress
 - Nothing.
 
 ## Next
-- The owner decides about a pull request for `fix/audit-first-five`. Hard tasks need a faster server.
+- The owner decides about a pull request for `fix/audit-first-five` and `feat/learned-skills`. Then the same job with and without a learned skill, on a real small model. Hard tasks need a faster server.

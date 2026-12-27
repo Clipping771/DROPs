@@ -55,7 +55,7 @@ window.PluginsUI = (() => {
         </form></div>`);
     if (part === 'plugins') { const b = h('button', 'btn'); b.type = 'button'; b.id = 'plugFolder'; b.innerHTML = `${icon('plus', 'sm')}<span>Install a plugin</span>`; b.title = 'Choose a folder with a plugin.json. You see what it may do before it is installed.'; o.append(b); }
 
-    let rows = [], plugins = [], skills = [];
+    let rows = [], plugins = [], skills = [], reading = '';
     const servers = () => S.settings?.mcpServers || {};
     const saveServers = async (next) => { S.settings = await api.setSettings({ mcpServers: next }); };
 
@@ -132,12 +132,19 @@ window.PluginsUI = (() => {
       plugins: () => plugins.map((p) => line('plugin', p.name, p.name, p.description || 'Plugin', `Version ${p.version}`, 'muted', [
         button('Update', p.name, () => updatePlugin(p)),
         button('Remove', p.name, async () => { if (await confirmBox(`Remove ${p.name}?`, 'Its skills, commands, servers and hooks are removed too.', 'Remove')) await api.pluginsRemove(p.name); }, 'btn ghost sm')])),
-      skills: () => skills.map((k) => line('skill', k.name, k.name, k.description || 'Skill', k.source || '', 'muted', [button('Remove', k.name, () => api.skillsRemove(k.name), 'btn ghost sm')])),
+      skills: () => skills.flatMap((k) => {
+        const remove = button('Remove', k.name, () => api.skillsRemove(k.name), 'btn ghost sm');
+        if (!k.own) return [line('skill', k.name, k.name, k.description || 'Skill', k.source || '', 'muted', [remove])];
+        const state = k.off ? 'Off: jobs with it kept failing' : k.uses ? `Made by DROPs · used ${k.uses}, passed ${k.passed}` : 'Made by DROPs';
+        const read = button(reading === k.name ? 'Close' : 'Read', k.name, async () => { reading = reading === k.name ? '' : k.name; });
+        const row = line('skill', k.name, k.name, k.description, state, 'muted', [read, ...(k.off ? [button('Switch on', k.name, () => api.skillsOff(k.name, false))] : []), remove]);
+        return reading === k.name ? [row, h('pre', 'skill-text', k.text)] : [row];
+      }),
     }[part];
     const EMPTY = {
       programs: ['No program yet', 'Add Unity, Blender or a server of your own below.', 'monitor'],
       plugins: ['No plugin yet', 'Install one from a folder with a plugin.json.', 'plug'],
-      skills: ['No skill yet', 'Ask for one in a chat, for example "find a skill for release notes".', 'bookmark'],
+      skills: ['No skill yet', 'DROPs keeps one when a job with something new passed its check. Or ask for one in a chat.', 'bookmark'],
     }[part];
 
     const paint = () => {

@@ -1604,6 +1604,7 @@ handle('commands:list', (root) => {
 });
 const userSkillsDir = () => path.join(app.getPath('userData'), 'skills');
 handle('skills:installed', () => require('./skill-store').installedSkills(userSkillsDir()));
+handle('skills:off', (name, off) => ({ ok: require('./own-skills').setOff(String(name || ''), off === true, userSkillsDir()) }));
 handle('skills:remove', (name) => ({ ok: require('./skill-store').removeSkill(String(name || ''), userSkillsDir()) }));
 handle('commands:openFolder', async (where) => {
   const dir = where === 'project' && currentProject ? path.join(currentProject, '.drops', 'commands') : path.join(app.getPath('userData'), 'commands');

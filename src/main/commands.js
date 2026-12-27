@@ -101,7 +101,7 @@ function readSkillDir(dir, source) {
 function listSkills(projectDir, userDir, trustedHashes = {}) {
   const dirs = [...require('./brand').PROJECT_DIRS, '.claude'];
   const project = projectDir ? dirs.flatMap((d) => readSkillDir(path.join(projectDir, d, 'skills'), 'project')) : [];
-  const user = userDir ? readSkillDir(userDir, 'user') : [];
+  const user = userDir ? readSkillDir(userDir, 'user').filter((k) => !require('./own-skills').isOff(k.dir)) : [];
   const seen = new Set();
   return [...project, ...user]
     .filter((c) => (seen.has(c.name) ? false : seen.add(c.name)))

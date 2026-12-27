@@ -1554,6 +1554,29 @@ test('a short message at the bottom can be read in both themes', async () => {
   await win.evaluate((th) => { document.documentElement.dataset.theme = th; }, before);
 });
 
+test('a skill DROPs made itself can be read, switched on again and removed', async () => {
+  const dir = path.join(await app.evaluate(({ app: a }) => a.getPath('userData')), 'skills', 'use-manim');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: use-manim\ndescription: How to use manim on this computer\n---\n# manim\n1. `pip install manim`');
+  fs.writeFileSync(path.join(dir, '.source.json'), JSON.stringify({ source: 'DROPs', own: true, uses: 3, passed: 1, off: true }));
+  try {
+    await win.evaluate(() => Panels.openSettings('tools'));
+    assert.equal(await win.locator('#setOwnSkills').getAttribute('aria-checked'), 'true');
+    await win.locator('#openPluginsBtn').click();
+    await win.getByRole('navigation', { name: 'Plugins' }).getByRole('button', { name: 'Skills' }).click();
+    const row = win.locator('.plugins-page [data-kind="skill"][data-id="use-manim"]');
+    await row.getByText('Off: jobs with it kept failing').waitFor();
+    await win.getByRole('button', { name: 'Read: use-manim' }).click();
+    await win.locator('.plugins-page .skill-text').getByText('pip install manim').waitFor();
+    await win.getByRole('button', { name: 'Switch on: use-manim' }).click();
+    await row.getByText('Made by DROPs · used 3, passed 1').waitFor();
+    if (process.env.SHOT_SKILLS) await win.screenshot({ path: process.env.SHOT_SKILLS });
+    await win.getByRole('button', { name: 'Remove: use-manim' }).click();
+    await row.waitFor({ state: 'detached' });
+    assert.equal(fs.existsSync(dir), false);
+  } finally { await win.keyboard.press('Escape'); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('skills show up as / commands, a scheduled task can be made, paused and deleted, and a session can be pinned', async () => {
   const proj = path.join(tmp, 'proj-skills');
   fs.mkdirSync(path.join(proj, '.drops', 'skills', 'release-notes'), { recursive: true });

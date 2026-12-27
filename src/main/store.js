@@ -41,6 +41,7 @@ const DEFAULTS = {
   keepAwake: true, // the computer does not go to sleep while an agent works (plugged in only)
   evidenceCheck: true,
   skillSearch: true, // the agent may look for skills online; adding one still asks
+  ownSkills: true, // DROPs keeps what worked with something new as a skill of its own, once its check passed twice
   shellCheckpoints: true,
   lessons: true,
   compactAt: 180000,

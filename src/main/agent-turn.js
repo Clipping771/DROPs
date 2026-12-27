@@ -174,6 +174,7 @@ async function runPromptHooks(session, t, userBlocks) {
 /** Pushes the user message and opens the turn record (turn-start, activeRun). */
 function startTurn(session, t, userBlocks) {
   const { text } = t;
+  session.ownSkillProof?.abort(); // proving a new skill never runs beside the user's next request
   session.pushUser(userBlocks);
   const turn = { msgIndex: session.data.messages.length - 1, text, files: {}, at: Date.now(), startCost: session.data.usage.cost || 0 };
   session.data.turns.push(turn);
