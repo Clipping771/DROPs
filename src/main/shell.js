@@ -526,7 +526,7 @@ function assessCommand(cmd, root, { sandbox = false } = {}) {
   const norm = normalizeForSecurity(raw);
   for (const candidate of raw === norm ? [raw] : [raw, norm]) {
     for (const r of [...DANGEROUS, ...NO_WAY_BACK]) if (r.test(candidate)) return { dangerous: true, reason: 'Potentially destructive or irreversible command.' };
-    if (WRITE_VERB.test(candidate) && /(?:\.git[\\/]config|\.github[\\/]workflows[\\/]|\.husky[\\/]|\.mcp\.json|\.npmrc|(?:^|[\\/\s])\.env(?:[.\s]|$)|package\.json)/i.test(candidate)) {
+    if (WRITE_VERB.test(withoutJsPatterns(candidate)) && /(?:\.git[\\/]config|\.github[\\/]workflows[\\/]|\.husky[\\/]|\.mcp\.json|\.npmrc|(?:^|[\\/\s])\.env(?:[.\s]|$)|package\.json)/i.test(candidate)) {
       return { dangerous: true, reason: 'The command may write a sensitive project file.' };
     }
     if (CREDENTIAL_READ.test(candidate) && CREDENTIAL_PATH.test(candidate)) {

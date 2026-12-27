@@ -1074,7 +1074,9 @@ async function prepare(ctx, name, input) {
     case 'grep': {
       const base = resolveInRoot(root, input.path);
       let re;
-      try { re = new RegExp(input.pattern, input.case_insensitive ? 'i' : ''); } catch (e) { throw new Error(`Invalid regex: ${e.message}`); }
+      // "(?i)name" is how other languages say "ignore upper and lower case".
+      const inline = /^\(\?i\)/.test(input.pattern);
+      try { re = new RegExp(inline ? input.pattern.slice(4) : input.pattern, inline || input.case_insensitive ? 'i' : ''); } catch (e) { throw new Error(`Invalid regex: ${e.message}`); }
       return {
         kind: 'read', summary: `/${input.pattern}/`,
         run: async () => {

@@ -36,9 +36,20 @@ test('the card is not "verified" while such code is there', () => {
 test('a comparison inside an inline script is no write outside the project', () => {
   const { assessCommand } = require('../src/main/shell');
   const root = 'C:\\work\\project', bad = (c) => assessCommand(c, root).dangerous;
-  for (const c of [`node -e "if (Math.abs(x-k)>1e-9) throw new Error('fail '+c+'/'+f)"`, `python -c "print('a' if 3>2 else '/b')"`]) assert.equal(bad(c), false, c);
+  for (const c of [`node -e "if (Math.abs(x-k)>1e-9) throw new Error('fail '+c+'/'+f)"`, `python -c "print('a' if 3>2 else '/b')"`, `node -e "const p=require('./package.json'); if (p.version > '1') console.log(p.name)"`]) assert.equal(bad(c), false, c);
   for (const c of [
+    `node -e "require('fs').writeFileSync('package.json','{}')"; echo x > package.json`,
     `node -e "console.log(1)" > C:\\other\\x.txt`, `node -e "a>1; require('child_process').execSync('echo x > C:/other/x')"`, `node -e "a>1; const p='child'+'_process'; require(p)['ex'+'ec']('echo x > /other/x')"`,
     `node -e "$(echo x > C:\\other\\x.txt)"`, `node -e "a>1; require('fs').writeFileSync('/other/x','')"`, `python -c "import os; os.system('echo x > /other/x')"`, `python -c "open('/other/x','w')"`, `echo x > C:\\other\\x.txt`,
   ]) assert.equal(bad(c), true, c);
+});
+
+test('a search that starts with "(?i)" ignores upper and lower case', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), tools = require('../src/main/tools');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-grep-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'Bangladesh\nIndia\n');
+    const found = await tools.prepare({ root: dir }, 'grep', { pattern: '(?i)BANGLADESH|vat' }).then((p) => p.run({}));
+    assert.match(String(found?.text || found), /Bangladesh/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
