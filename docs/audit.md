@@ -125,6 +125,7 @@ How to read the marks:
 | 106 | A test run with one failed test was called "no tests at all" | Seen with Bonsai 2. Fixed | Test: `small-model-finds.test.js` |
 | 107 | Half of a short request was never done (the total of each month), and the card said verified | Seen with Bonsai 2. The reminder to check now repeats the request. Whether that is enough is not known: the card still cannot see a missing part of a document | Test: `small-model-finds.test.js` |
 | 108 | Banglish was answered in Hindi | Seen with Bonsai 2. The language is now told to the model when the words are clearly Banglish | Test: `small-model-finds.test.js` |
+| 109 | A model server of the user that sends nothing while it writes a file was cut off after 120 seconds and asked again from the start, up to four times. With 13 tokens a second no file over about 1,500 tokens could be finished | Seen with Bonsai 2: 8 minutes lost in one job. Fixed: after the wait DROPs asks the server a small question. It answers: DROPs waits on, 5 to 10 minutes in all. It does not: DROPs gives up at once | Test: `provider-timeout.test.js` |
 
 ## Part 3: subsystem by subsystem
 

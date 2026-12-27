@@ -92,7 +92,10 @@ function timeoutPolicy({ provider, model, baseURL = '', settings = /** @type {an
   const userLimit = [settings, settings.providerTimeouts?.providers?.[provider], settings.providerTimeouts?.models?.[model], overrides]
     .some((values) => pickTimeouts(values).firstTokenTimeoutMs);
   if (!userLimit && provider !== 'gemini' && provider !== 'anthropic') {
-    return { ...timeouts, quietThinkingMs: Math.max(QUIET_THINKING_MS, timeouts.firstTokenTimeoutMs) };
+    // Ollama behind a tunnel does not even answer before a tool call is written, so a file of 150 lines looks like a dead
+    // server. It was cut off after two minutes and started again, four times. A server that still answers is waited for.
+    const patientMs = selfHosted ? Math.max(QUIET_THINKING_MS, Math.min(600_000, timeouts.firstTokenTimeoutMs + quietWriting)) : 0;
+    return { ...timeouts, quietThinkingMs: Math.max(QUIET_THINKING_MS, timeouts.firstTokenTimeoutMs), ...(patientMs > timeouts.firstTokenTimeoutMs ? { patientMs } : {}) };
   }
   return timeouts;
 }
@@ -128,7 +131,7 @@ function validateTimeoutOverrides(value) {
  * First-token time runs from dispatch. An optional header deadline runs alongside it. With quietThinkingMs, the
  * server's answer (its headers) moves the first-token limit to that time, also counted from dispatch.
  * idle starts only with model output. Transport events never extend either budget.
- * @param {TimeoutValues & {quietThinkingMs?: number, signal?: AbortSignal, onHeaders?: () => void, observe?: (metrics: any) => void}} [opts]
+ * @param {TimeoutValues & {quietThinkingMs?: number, patientMs?: number, stillThere?: () => Promise<boolean>, signal?: AbortSignal, onHeaders?: () => void, observe?: (metrics: any) => void}} [opts]
  */
 function createStreamWatchdog(opts = {}) {
   const first = Math.max(50, opts.firstTokenTimeoutMs || DEFAULT_FIRST_TOKEN_TIMEOUT_MS);
@@ -141,6 +144,7 @@ function createStreamWatchdog(opts = {}) {
   let ttftMs;
   let lastProgress;
   let headersMs;
+  let asked = false;
   const timers = new Map();
   const disarm = (name) => { clearTimeout(timers.get(name)); timers.delete(name); };
   const cleanup = () => {
@@ -151,10 +155,24 @@ function createStreamWatchdog(opts = {}) {
   const arm = (name, ms, deadline, limit = ms) => {
     disarm(name);
     if (!ms || ac.signal.aborted) return;
-    timers.set(name, setTimeout(() => {
+    const giveUp = () => {
       failure = { phase: deadline, ms: limit };
       cleanup();
       ac.abort();
+    };
+    timers.set(name, setTimeout(() => {
+      // Silence of a server the user runs: once it is asked whether it is still there, and then waited for.
+      const silent = headersMs === undefined && phase === 'first-token' && (name === 'progress' || name === 'headers');
+      if (!silent || asked || !opts.stillThere || !(opts.patientMs > limit)) return giveUp();
+      asked = true;
+      disarm('progress');
+      disarm('headers');
+      Promise.resolve().then(opts.stillThere).catch(() => false).then((alive) => {
+        if (ac.signal.aborted || headersMs !== undefined || phase !== 'first-token') return;
+        if (!alive) return giveUp();
+        budget = opts.patientMs;
+        arm('progress', Math.max(1, budget - (performance.now() - started)), phase, budget);
+      });
     }, ms));
   };
   if (opts.signal?.aborted) cancel();

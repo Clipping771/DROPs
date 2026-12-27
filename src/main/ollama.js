@@ -313,7 +313,8 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
 
   const plan = timeouts || timeoutPolicy({ provider: 'ollama', model, baseURL: baseUrl,
     overrides: { firstTokenTimeoutMs, streamStallMs }, system, messages });
-  const watchdog = createStreamWatchdog({ ...plan, signal, observe, onHeaders: () => onModel?.({ model, phase: 'waiting' }) });
+  const watchdog = createStreamWatchdog({ ...plan, signal, observe, onHeaders: () => onModel?.({ model, phase: 'waiting' }),
+    stillThere: async () => { const r = await fetch(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(10_000) }); await r.body?.cancel(); return r.ok; } });
 
   let emitted = false;
   const rawEmit = emit;

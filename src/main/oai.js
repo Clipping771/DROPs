@@ -192,6 +192,14 @@ function toMessages(system, messages) {
   return out;
 }
 
+/** Whether the server answers a small question while it writes. A closed tunnel or a dead server does not. */
+async function stillThere(pid, settings, getKey) {
+  const { baseURL, apiKey, headers } = endpoint(pid, settings, getKey);
+  const response = await fetch(`${baseURL.replace(/\/+$/, '')}/models`, { headers: { ...(headers || {}), authorization: `Bearer ${apiKey}`, accept: 'application/json', 'ngrok-skip-browser-warning': '1' }, signal: AbortSignal.timeout(10_000), redirect: 'error' });
+  await response.body?.cancel();
+  return response.ok;
+}
+
 async function streamOnce({ model, system, messages, tools, effort, signal, emit: rawEmit, settings, getKey, state, maxOutputTokens = undefined, firstTokenTimeoutMs, streamStallMs, timeouts = undefined, stableSystem = undefined, liveContext = undefined, onModel, observe = undefined, _client }) {
   const prompt = withLiveContext(system, messages, stableSystem, liveContext);
   const pid = providerId(model);
@@ -217,7 +225,7 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
   const plan = timeouts || timeoutPolicy({ provider: pid, model, baseURL: endpoint(pid, settings, () => null).baseURL,
     settings, overrides: { firstTokenTimeoutMs, streamStallMs }, system, messages });
   const c = _client || client(pid, settings, getKey, plan);
-  const watchdog = createStreamWatchdog({ ...plan, signal, observe, onHeaders: () => onModel?.({ model, phase: 'waiting' }) });
+  const watchdog = createStreamWatchdog({ ...plan, signal, observe, onHeaders: () => onModel?.({ model, phase: 'waiting' }), stillThere: () => stillThere(pid, settings, getKey) });
   const requestOpts = { signal: watchdog.signal, timeout: plan.requestTimeoutMs };
 
   try {
