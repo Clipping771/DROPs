@@ -106,8 +106,8 @@ function hiddenCopy(run, uses, servers) {
 }
 
 /**
- * A Blender script written as a file, or run by a Python of its own, while the open Blender is connected: it builds
- * nothing there. Said once per run, and not when the user wants a script or an add-on.
+ * A Blender script written as a file, or run by a Python of its own, though Blender is there as a server: it builds
+ * nothing in it. Said once per run, and not when the user wants a script or an add-on.
  */
 function scriptBeside(run, uses, servers, asked = '') {
   if (!run || run.scriptBesideTold || /\b(?:script|add-?on|plugin|python)\b|\.py\b/i.test(String(asked || ''))) return '';
@@ -117,10 +117,12 @@ function scriptBeside(run, uses, servers, asked = '') {
     return /^(?:shell|powershell|start_process)$/.test(u.name) && /\bpy(?:thon3?)?(?:\.exe)?\b[^\n]*\bbpy\b/i.test(String(i.command || ''));
   });
   const server = beside && [...servers].find(([, s]) => s?.status === 'connected' && (s.tools || []).some((x) => /blender|bpy/i.test(`${x.name} ${x.description || ''}`)) && codeTool(s.tools, 'blender'));
-  if (!server) return '';
+  const away = beside && !server && [...servers].find(([name, s]) => /blender/i.test(name) && s?.status === 'error');
+  if (!server && !away) return '';
   run.scriptBesideTold = true;
+  if (away) return `[DROPs] Blender is set up here as "${away[0]}" but not connected now, so nothing is built, and a script file is not what the user asked for. Tell the user in one or two sentences to open Blender, switch on its connection there and write "continue". Do not say that the model is made.`;
   const tool = codeTool(server[1].tools, server[0]);
-  return `[DROPs] A script file builds nothing in the open Blender. It is connected as "${server[0]}": work there with its own tools (mcp__${server[0]}__…), and give building steps straight to ${tool.name}. Do not write or run Python files for it.`;
+  return `[DROPs] A script file builds nothing in the open Blender. It is connected as "${server[0]}": work there with its own tools (mcp__${server[0]}__…), and give building steps straight to ${tool.name}. Do not write or run Python files for it. If it answers that it is not connected, Blender is closed: tell the user to open it, and do not say that the model is made.`;
 }
 
 const list = (names) => names.slice(0, 8).join(', ') + (names.length > 8 ? ` and ${names.length - 8} more` : '');
