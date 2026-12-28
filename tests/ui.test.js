@@ -526,7 +526,7 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     const copiedAnswer = await app.evaluate(({ clipboard }) => clipboard.readText());
     assert.equal(copiedAnswer.replace(/\r\n/g, '\n'), answer);
     const mine = win.locator('#threads .msg-user').last();
-    await mine.hover();
+    await mine.getByRole('button', { name: 'Edit message' }).hover(); // the others come out beside it
     await mine.getByRole('button', { name: 'Copy message' }).click();
     await mine.getByText('Copied').waitFor(); // the button itself says so
     assert.match(await mine.locator('time.msg-time').textContent(), /\d\d.\d\d/);
@@ -5852,6 +5852,9 @@ test('a program over MCP: its code reads as code, its name stands on the line, i
     }, picture);
     const code = win.locator('.tool .cmd-code:visible').first();
     await win.waitForFunction(() => /import bpy/.test(document.querySelector('.tool .cmd-code')?.textContent || ''));
+    // The picture below may have pushed the code out of sight, and lines out of sight are not laid out yet.
+    await code.scrollIntoViewIfNeeded();
+    await win.waitForFunction(() => document.querySelector('.tool .cmd-code').innerText.includes('import bpy'));
     const shown = await code.innerText();
     assert.doesNotMatch(shown, /\\n|\{"code"/, 'not the raw data');
     assert.match(shown, /import bpy[\s\S]*\n[\s\S]*for i in range\(3\):/);
