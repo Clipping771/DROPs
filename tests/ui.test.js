@@ -526,6 +526,7 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     const copiedAnswer = await app.evaluate(({ clipboard }) => clipboard.readText());
     assert.equal(copiedAnswer.replace(/\r\n/g, '\n'), answer);
     const mine = win.locator('#threads .msg-user').last();
+    await mine.hover();
     await mine.getByRole('button', { name: 'Edit message' }).hover(); // the others come out beside it
     await mine.getByRole('button', { name: 'Copy message' }).click();
     await mine.getByText('Copied').waitFor(); // the button itself says so

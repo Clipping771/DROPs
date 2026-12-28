@@ -57,10 +57,13 @@ test('a page that is no list of pictures, or asks for proof of being human, give
 });
 
 test('a finished model of bare boxes and a file saved elsewhere are named', () => {
-  const m = { parts: 6, plain: ['Top', 'LegL', 'LegR', 'Rail'], file: 'C:\\Users\\me\\desk.blend' };
-  assert.match(craft.measured(m, true, 'C:\\work'), /4 of 6 parts are bare boxes[\s\S]*saved outside the project, at C:\\Users\\me\\desk\.blend/);
-  assert.equal(craft.measured(m, false, 'C:\\work'), '', 'rough boxes are right while the work goes on');
-  assert.equal(craft.measured({ parts: 20, plain: ['A', 'B', 'C'], file: 'C:\\work\\desk.blend' }, true, 'C:\\work'), '');
+  const path = require('node:path'), work = path.resolve('work'), away = path.resolve('elsewhere', 'desk.blend');
+  const m = { parts: 6, plain: ['Top', 'LegL', 'LegR', 'Rail'], file: away };
+  const said = craft.measured(m, true, work);
+  assert.match(said, /4 of 6 parts are bare boxes/);
+  assert.ok(said.includes(`saved outside the project, at ${away}`), said);
+  assert.equal(craft.measured(m, false, work), '', 'rough boxes are right while the work goes on');
+  assert.equal(craft.measured({ parts: 20, plain: ['A', 'B', 'C'], file: path.join(work, 'desk.blend') }, true, work), '');
 });
 
 test('the open Blender shows its colours at the end', async () => {
