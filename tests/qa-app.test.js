@@ -201,3 +201,32 @@ test('removing the throwaway script of the last check does not take back a proof
     assert.notEqual(sourceFingerprint(dir), proven, 'a change of the work still does');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// All of these were really written by a free model about one right booking app, which then spent ten of its fifteen minutes on them.
+test('a check that no right app can pass is written again, not held against the app', () => {
+  const { withPageText } = require('../src/main/qa-expect'), base = 'http://localhost:4601';
+  const spec = 'FR-5: a Cancel button removes a booking. FR-6: Bookings are kept in data.json and survive a restart.';
+  const add = [{ action: 'open', url: base }, { action: 'fill', target: 'label=Name', value: 'Pat' }, { action: 'click', target: 'Add' }];
+  assert.equal(withPageText({ kind: 'browser', steps: add, expect: 'Canceller', forbid: 'Canceller' }, spec), null, 'there and not there at once');
+  assert.equal(withPageText({ kind: 'browser', negative: true, steps: add, expect: 'Pat', forbid: 'Pat' }, spec), null);
+  const xss = withPageText({ kind: 'browser', negative: true, steps: add, expect: '<script>x=1</script>', forbid: 'x=1' }, spec);
+  assert.deepEqual([xss.expect, xss.forbid], ['<script>x=1</script>', ''], 'shown as text is the proof');
+  const file = { action: 'open', url: `${base}/data.json` };
+  assert.deepEqual(withPageText({ kind: 'browser', steps: [...add, file], expect: 'Pat' }, spec).steps, add, 'a right app does not hand out its data file');
+  assert.equal(withPageText({ kind: 'http', url: file.url, expect: 'Pat' }, spec), null);
+  assert.equal(withPageText({ kind: 'browser', steps: [...add, file], expect: 'Pat' }, 'GET /data.json returns all bookings').steps.length, 4, 'unless the specification has it as an address');
+  assert.equal(withPageText({ kind: 'http', negative: true, url: file.url, expect_status: 404, expect: '' }, spec).url, file.url, 'an attack may ask for it');
+  const fine = { kind: 'browser', steps: add, expect: 'Date is in the past', forbid: 'Pat' };
+  assert.deepEqual(withPageText(fine, spec), fine);
+});
+
+test('a forbidden name left by an earlier check is no fault, one that this check added is', { timeout: 90_000 }, async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const { dir, url } = await app(t);
+  fs.writeFileSync(path.join(dir, 'data.json'), '["Big Group One"]');
+  const steps = (day) => booking(url, day).map((st) => (st.value === 'Rahim' ? { ...st, value: 'Big Group' } : st));
+  const q = qa(dir, [], url), judge = (check) => { q.req('FR-1').qa = check; return q.check('FR-1'); };
+  assert.match(await judge({ kind: 'browser', steps: steps('2020-01-01'), expect: 'Date is in the past', forbid: 'Big Group' }), /^FR-1 VERIFIED/, 'refused; the other name was there before');
+  assert.match(await judge({ kind: 'browser', steps: steps('2031-01-01'), expect: 'Enter booking', forbid: 'Big Group' }), /NOT verified[\s\S]*forbidden text SHOWN/, 'this one was taken');
+  assert.match(await judge({ kind: 'browser', steps: [{ action: 'open', url: `${url}/` }], expect: 'Enter booking', forbid: 'Big Group One' }), /NOT verified/, 'a text it did not type must not be there at all');
+});

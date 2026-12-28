@@ -375,12 +375,13 @@ async function runOneCheck(session, c, reqId, ctx, run) {
       const browser = require('./browser');
       const sb = session.procs.sandbox;
       const key = `${session.data.projectDir}::check::${reqId}::${Date.now()}`;
-      let last = null, issue = null, refused = null;
+      let last = null, issue = null, refused = null, before = null;
       try {
         for (const st of steps) {
           const step = st.action === 'fill' ? { ...st, value: fillDemoCredentials(st.value, last?.url) } : st;
           last = await /** @type {any} */ (browser).act(key, step, { mapUrl: (x) => (sb ? sb.mapUrl(x) : x), signal: ctx.signal });
           page = last;
+          if (before === null) before = oneLine(last?.pageText || last?.visibleText || '');
           await session.emitFrame(key, `${reqId} check: ${st.action}`);
           // A refusal (401, an error message) is the expected result of an attack, not a broken app.
           if (last.issue && !c.negative) {
@@ -403,7 +404,7 @@ async function runOneCheck(session, c, reqId, ctx, run) {
           okUrl = actual === expectUrl || (expectUrl.endsWith('/') ? actual.startsWith(expectUrl) : actual.startsWith(expectUrl + '/'));
         } catch { okUrl = false; }
       }
-      const okForbid = !forbid || !whole.includes(oneLine(forbid));
+      const okForbid = !forbid || !pageText.forbiddenShown(oneLine(forbid), steps, before || '', whole);
       passed = Boolean(url) && !issue && okText && okUrl && okForbid;
       detail = issue ? `the browser showed a problem: ${issue}`
         : `${steps.length} step(s) ran;${expect ? ` expected text ${okText ? 'found' : 'NOT found'};` : ''}${expectUrl ? ` page ${okUrl ? 'is' : 'is NOT'} on ${expectUrl} (${url || 'no URL'});` : ''}${forbid ? ` forbidden text ${okForbid ? 'absent' : 'SHOWN'};` : ''}\n${text.slice(0, 1200)}`;
