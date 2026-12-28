@@ -1,5 +1,6 @@
 // The result card under an answer: what state the work is in and what proves it. It is built only from what DROPs
 // recorded (commands that ran, files that changed, checks that failed), never from what the model says about its work.
+const fs = require('node:fs');
 const { redact } = require('./shell');
 
 const short = (text, max) => { const s = redact(String(text || '')).text.replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
@@ -45,8 +46,10 @@ function notePoints(label) {
  */
 function turnResult({ turn, run, checks = [], requirements = [], notes = [], stopped = false, error = false, findings = 0, todos = [] } = {}) {
   if (!turn) return null;
-  const files = Object.keys(turn.files || {}).length;
-  const ran = checks.filter((c) => (c.checkedAt || 0) >= turn.at);
+  // A helper file that was made and deleted again within the request is no change.
+  const files = Object.entries(turn.files || {}).filter(([abs, before]) => before !== null || fs.existsSync(abs)).length;
+  // A test command that found no tests is a gap only for a change. After a question nobody has to add a test.
+  const ran = checks.filter((c) => (c.checkedAt || 0) >= turn.at && !(c.empty && c.failure && !files && !run?.edited));
   // An error or a stop with nothing to show for it already has its own line in the chat.
   if (!files && !ran.length && (stopped || error || !notes.length)) return null;
   const fresh = !run?.edited || !!run.verifiedAfterEdit;

@@ -494,9 +494,10 @@ test('a plan step check is run only when it is a command, not a sentence about t
   const { acceptanceCommand } = require('../src/main/planner');
   for (const text of ['Dependencies installed successfully', 'Chess logic and sound utility compile', 'Production build and browser verification pass',
     'make sure the page loads', 'test that login works', 'go to the page and check it', 'node server starts', 'git repository is initialised',
-    'index.html opens in the browser', 'File src/app.js exists', '']) assert.equal(acceptanceCommand(text), null, text);
+    'index.html opens in the browser', 'File src/app.js exists', '', 'python temp script choliye maser total ar product total verify kora', 'npm test choliye dekha jeno pass kore',
+    'node server ta chaliye dekhbo', 'npm test চালিয়ে দেখা', 'python script runs without errors']) assert.equal(acceptanceCommand(text), null, text);
   for (const [text, command] of [['npm test', 'npm test'], ['Run npm test', 'npm test'], ['npm run build passes', 'npm run build'],
-    ['`npm run build` succeeds with no errors', 'npm run build'], ['npx tsc --noEmit exits with 0', 'npx tsc --noEmit'], ['make build', 'make build'],
+    ['`npm run build` succeeds with no errors', 'npm run build'], ['npx tsc --noEmit exits with 0', 'npx tsc --noEmit'], ['make build', 'make build'], ['python report.py jan feb', 'python report.py jan feb'], ['python -m pytest', 'python -m pytest'], ['py tools/check.py', 'py tools/check.py'], ['node server.js', 'node server.js'], ['node cli add milk', 'node cli add milk'],
     ['go test ./...', 'go test ./...'], ['go run .', 'go run .'], ['bun run build', 'bun run build'], ['test -f dist/index.html', 'test -f dist/index.html'],
     ['Test-Path dist/index.html', 'Test-Path dist/index.html'], ['./gradlew test', './gradlew test'], ['node -e "process.exit(0)"', 'node -e "process.exit(0)"'],
     ['npm run build && npm test', 'npm run build && npm test'],

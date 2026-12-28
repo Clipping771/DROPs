@@ -245,12 +245,12 @@ test('a page problem DROPs saw itself is gone from the card once it is fixed, ho
     use('b1', 'browser', { action: 'open', url: `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/`, device: 'phone' }), say('The heading is green and the page fits a phone.'), say('It is done.'), say('It is done.'), say('It is done.')];
   const files = { 'index.html': page(''), 'style.css': 'h1 { color: #333; }\n' };
   try {
-    await job(files, 'Make the heading green.', steps(good), ({ card, all }) => {
+    await job(files, 'Make the heading green, and the page fit for phones.', steps(good), ({ card, all }) => {
       assert.match(all, /no <meta name=.{0,3}viewport/, 'DROPs saw the problem');
       assert.notEqual(card.state, 'unfinished', JSON.stringify(card));
     });
     // Another change that does not fix it: it stays on the card.
-    await job(files, 'Make the heading green.', steps(page('<meta name="author" content="x">')), ({ card }) => {
+    await job(files, 'Make the heading green, and the page fit for phones.', steps(page('<meta name="author" content="x">')), ({ card }) => {
       assert.equal(card.state, 'unfinished');
       assert.match(card.open.join(' '), /viewport/);
     });

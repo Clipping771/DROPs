@@ -87,7 +87,7 @@ Read this first in every new session.
   - Evidence: `small-model-finds.test.js`, 19 tests, and one in `server-watch.test.js`. All 11 for findings 110 to 118 fail on the old code.
   - `weak-model-job.test.js`: its scripted model answered a Banglish request in English and is now asked again, so its last answer is Banglish.
   - With the real model, one run each after findings 110 to 114 (115 to 117 not in it): the report by month 4 of 4 right in 311 s (before 2 of 4 twice, 522 and 526 s); the changed mind right, but slower, 970 s (before 682 and 394 s), which led to 115 and 116; the answer to a Banglish question still Hindi, which led to 117. One run proves no trend.
-  - A second run: the changed mind right again, 712 s; the report was cut off when the model server went offline. Findings 115 to 118 are not checked with the real model.
+  - A second run: the changed mind right again, 712 s; the report was cut off when the model server went offline. Findings 115 to 118 are not checked with the real model. On 28 Dec they were to be tried with `hy4-flash:free`, but its server answers 404, the model is gone; no paid model was used.
   - `codegraph.test.js`: the test that stops a type check failed twice in the whole set, while its folder was deleted. It now waits for the compiler to end and checks that it did.
   - VUL: "right work gets untested" for a page that was tried in the browser. The card says "Tried in a browser".
 
@@ -110,3 +110,10 @@ Read this first in every new session.
 - Done: a server fault is said in plain words with the provider's name; vision models of text-only families (`-vl`) get pictures.
 - Done: the UI test "in-session mid-run reply" missed a step that is active for about 0.65 s, because a locator looks every 0.5 s. It is now watched from before it begins.
 - Not proven: that NVIDIA's server refuses pictures in general. Only the user's log was read; the server was not called.
+
+## Everyday jobs with a free model, GLM 5.3 Flash (2026-12-28)
+
+- Branch `fix/glm-findings`: findings 121 to 127 of `audit.md`, each seen in a run or while fixing one, each with a test that fails on the old code.
+- Four jobs, twice on the old code (`0758ad8`) and twice on the new (`701b95a`). Of the first 14 runs, 13 gave the right result by the outside checks; one old run showed a secret value from `.env`. The Banglish request of the sales report was answered in Bangla script in 1 old run and in Banglish in both new ones. Two runs of each prove no trend.
+- The spec job ended at the 15 minute limit on both, with 0 of 7 requirements verified for an app that passed the outside checks: finding 127. Not yet run again with the fix.
+- Evidence: UI 116 passed, 0 failed, 1 skipped. Core 1184 passed, 0 failed, 5 skipped. Faults 58 of 58.

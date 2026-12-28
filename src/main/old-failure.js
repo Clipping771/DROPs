@@ -8,7 +8,7 @@ const { commandParts, testCounts, TEST_RUNNER } = require('./check-verdict');
 
 const MAX_COMMANDS = 3, MAX_FILES = 4000;
 // The request is about something broken: a test that still fails is then the task itself.
-const ABOUT_A_FAULT = /\b(?:fix\w*|bugs?|fail\w*|errors?|broken|debug\w*|crash\w*|wrong|red tests?|green|not working|thik|vul|bhul|somossa|shomossa|nosto|kaj kor\w* na)\b|ঠিক|ভুল|সমস্যা|বাগ|নষ্ট|কাজ কর\S* না/iu;
+const ABOUT_A_FAULT = /\b(?:fix\w*|bugs?|fail\w*|errors?|broken|debug\w*|crash\w*|wrong|red tests?|(?:tests?|suite|build|ci|checks?|all|everything)\b[^.\n]{0,20}\bgreen|not working|thik|vul|bhul|somossa|shomossa|nosto|kaj kor\w* na)\b|ঠিক|ভুল|সমস্যা|বাগ|নষ্ট|কাজ কর\S* না/iu;
 // What a test says when the thing it asks for is not there yet: it may be the request, written down as a test.
 const NOT_BUILT_YET = /Cannot find (?:module|package)|is not a (?:function|constructor)|is not defined|No module named|ImportError|AttributeError|does not provide an export|undefined/i;
 const plain = (s) => String(s || '').replace(/\x1b\[[0-9;]*m/g, '').replace(/\\\\/g, '\\').replace(/\\/g, '/');
@@ -106,4 +106,4 @@ async function runBefore(session, run, command, turn, signal) {
   return known.get(command);
 }
 
-module.exports = { failedBefore, failingTests, testCommands };
+module.exports = { ABOUT_A_FAULT, failedBefore, failingTests, testCommands };

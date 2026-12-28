@@ -2198,7 +2198,8 @@ async function previewSync(key, url, { reload = false } = {}) {
     const own = originOf(curUrl) && originOf(curUrl) !== originOf(url) && originOf(curUrl) !== s.previewOrigin ? new URL(curUrl).hostname : '';
     if (!own) s.previewOrigin = originOf(url);
     if (own ? isLoopbackHost(own) : reload && curUrl === url) {
-      await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
+      // The agent may have stopped its server by now: that it is gone is then no problem of the page it opens next.
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => s.forgetUnreachable(curUrl));
     } else if (!own) {
       await s.gotoExplicit(page, url, { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
     }

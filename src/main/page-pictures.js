@@ -9,7 +9,6 @@ const guards = require('./guards');
 const { laterMessages } = require('./user-goal');
 
 const TIME_LIMIT_MS = 15_000;
-const TEXT_FILE = /\.(?:html?|css|m?js|json|svg|txt|md)$/i;
 
 const PICTURE = '(?:screen ?shots?|pictures?|photos?|images?|chobi|স্ক্রিনশট|ছবি)';
 const NO_PICTURES = [
@@ -47,10 +46,7 @@ async function capture(session, signal, url, browser, settleMs) {
 async function staticPictures(session, t, page, browser, settleMs) {
   const { serveStatic } = require('./harness-discipline');
   const root = session.data.projectDir;
-  const originals = new Map();
-  for (const [abs, text] of Object.entries(t.turn?.files || {})) {
-    if (TEXT_FILE.test(abs)) originals.set(path.relative(root, path.resolve(root, abs)).replace(/\\/g, '/').toLowerCase(), text);
-  }
+  const originals = require('./old-page').originalsOf(root, t.turn?.files);
   const isNew = originals.get(page.toLowerCase()) === null;
   const servers = [];
   const look = async (overrides) => {
