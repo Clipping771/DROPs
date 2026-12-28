@@ -55,12 +55,43 @@ function withKnownSteps(check) {
   return { ...check, steps, ...(also.length ? { also: [...new Set(also)].filter((x) => x !== flat(check.expect)).slice(0, 6) } : {}) };
 }
 
+// Files an app keeps its data in. A right app does not hand them out: one was changed to serve every guest's data, because
+// the check opened /data.json and called the 404 a fault.
+const DATA_FILE = /\/[^/?#]*\.(?:json|db|sqlite3?|csv|txt|log|env)$/i;
+function opensDataFile(url, spec) {
+  let where = ''; try { where = new URL(String(url)).pathname; } catch { return false; }
+  return DATA_FILE.test(where) && !String(spec).includes(where);
+}
+
+/** Without the steps that open a data file; null when nothing else is left, or when one text must be there and must not. */
+function possible(check, spec) {
+  if (check.kind === 'http' && opensDataFile(check.url, spec) && !check.negative) return null;
+  const forbid = flat(check.forbid).toLowerCase();
+  const wanted = [check.expect, ...(check.also || [])].map((x) => flat(x).toLowerCase()).filter((x) => forbid && x.includes(forbid));
+  // An attack that wants "<script>x=1</script>" as text and forbids "x=1": the text standing there is the proof.
+  if (wanted.length) return check.negative && !wanted.includes(forbid) ? { ...check, forbid: '' } : null;
+  if (check.negative || !Array.isArray(check.steps)) return check;
+  const steps = check.steps.filter((st) => !(st?.action === 'open' && opensDataFile(st.url, spec)));
+  if (steps.length === check.steps.length) return check;
+  return steps.length ? { ...check, steps } : null;
+}
+
+/**
+ * Whether the forbidden text is on the last page. A text the check typed itself may stand there from before (an earlier
+ * run, or "Big Group One" of another check): then only what this check added counts.
+ */
+function forbiddenShown(forbid, steps, before, after) {
+  const count = (page) => String(page).split(forbid).length - 1;
+  const typed = (steps || []).some((st) => st?.action === 'fill' && flat(st.value).toLowerCase().includes(forbid.toLowerCase()));
+  return count(after) > (typed ? count(before) : 0);
+}
+
 /**
  * A check whose `expect` is text of the page: as it was, or taken from the sentence. null when the sentence quotes
  * nothing that can be looked for.
  */
 function withPageText(asked, spec = '') {
-  const check = withKnownSteps(asked);
+  const known = withKnownSteps(asked), check = known && possible(known, spec);
   if (!check || !isDescription(check.expect, spec)) return check;
   const { show, hide } = quotedIn(check.expect);
   const forbid = flat(check.forbid) || hide[0] || '';
@@ -71,6 +102,6 @@ function withPageText(asked, spec = '') {
 const RULE = '"expect" is searched on the page letter by letter: it is a short text that stands there, such as a name your own steps typed or a message the specification quotes, never a sentence about the page. What must not be there goes into "forbid" the same way.';
 
 /** The request to write such checks again. */
-const askAgain = (checks) => `These checks would fail on a perfect app: they describe the page in "expect" instead of giving text that stands on it, or have a step whose action does not exist:\n${JSON.stringify(checks).slice(0, 6000)}\n${RULE} Give the same checks again with that corrected, as the same JSON list and nothing else. Actions: ${[...STEPS].join(', ')}.`;
+const askAgain = (checks) => `These checks would fail on a perfect app: they describe the page in "expect" instead of giving text that stands on it, have a step whose action does not exist, open a data file of the app in the browser (a right app does not hand it out), or have the same text in "expect" and in "forbid":\n${JSON.stringify(checks).slice(0, 6000)}\n${RULE} Give the same checks again with that corrected, as the same JSON list and nothing else. Actions: ${[...STEPS].join(', ')}.`;
 
-module.exports = { isDescription, withKnownSteps, quotedIn, withPageText, askAgain, RULE };
+module.exports = { isDescription, withKnownSteps, quotedIn, withPageText, forbiddenShown, askAgain, RULE };

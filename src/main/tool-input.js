@@ -19,6 +19,14 @@ const SAME_WORD = { done: 'completed', complete: 'completed', finished: 'complet
 const CUT_OFF = 'cut_off_in_the_middle';
 const CUT_OFF_NOTE = 'the call ended in the middle of its text, so nothing was done. Send it again; when the text is long, write the first part with write_file and add the rest with edit_file';
 
+/** { label, description } where a plain text was asked for, as other programs want their choices: its words. */
+function asWords(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item) || !Object.keys(item).every((k) => /^(?:label|title|name|text|value|id|description)$/.test(k))) return item;
+  const name = [item.label, item.title, item.name, item.text, item.value].find((x) => typeof x === 'string' && x.trim());
+  if (!name) return item;
+  return typeof item.description === 'string' && item.description.trim() ? `${name.trim()}: ${item.description.trim()}` : name.trim();
+}
+
 function repairValue(value, schema) {
   if (schema.type === 'integer' && typeof value === 'string' && /^\s*-?\d+(?:\.0+)?\s*$/.test(value)) return parseInt(value, 10);
   if (schema.type === 'boolean' && typeof value === 'string' && /^\s*(?:true|false)\s*$/i.test(value)) return value.trim().toLowerCase() === 'true';
@@ -31,7 +39,7 @@ function repairValue(value, schema) {
     let list = value;
     if (typeof list === 'string' && /^\s*[[{]/.test(list)) { try { list = JSON.parse(list); } catch { return value; } }
     if (list && typeof list === 'object' && !Array.isArray(list) && schema.items?.type === 'object') list = [list];
-    if (Array.isArray(list) && schema.items) return list.map((item) => repairValue(item, schema.items));
+    if (Array.isArray(list) && schema.items) return list.map((item) => repairValue(schema.items.type === 'string' ? asWords(item) : item, schema.items));
     return list;
   }
   if (schema.type === 'object') repairInput(value, schema);

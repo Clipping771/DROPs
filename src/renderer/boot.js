@@ -585,7 +585,7 @@ async function init() {
     ],
     onChange: (tab) => Panels.switchTab(tab),
   });
-  detailsTabs.setAttribute('aria-label', 'Session details tabs');
+  detailsTabs.setAttribute('aria-label', 'Chat details tabs');
   const detailsIcons = { plan: 'layers', tasks: 'list', problems: 'alert', activity: 'history', proof: 'check', usage: 'barChart' };
   detailsTabs.querySelectorAll('[data-seg]').forEach((button) => {
     const tab = button.dataset.seg;
@@ -625,17 +625,17 @@ async function init() {
   $$('#lensSeg .lens-btn').forEach((b) => (b.onclick = () => setLens(b.dataset.lens)));
 const DEFAULT_SHORTCUTS = [
   { id: 'palette', label: 'Command palette', combo: 'Ctrl+K' },
-  { id: 'newSession', label: 'New session', combo: 'Ctrl+N' },
+  { id: 'newSession', label: 'New chat', combo: 'Ctrl+N' },
   { id: 'openProject', label: 'Open project', combo: 'Ctrl+O' },
   { id: 'settings', label: 'Settings', combo: 'Ctrl+,' },
   { id: 'toggleSide', label: 'Toggle sidebar', combo: 'Ctrl+B' },
   { id: 'toggleStage', label: 'Toggle right panel', combo: 'Ctrl+J' },
-  { id: 'splitView', label: 'Split view (two sessions)', combo: 'Ctrl+\\' },
+  { id: 'splitView', label: 'Two chats side by side', combo: 'Ctrl+\\' },
   { id: 'focusInput', label: 'Focus the message box', combo: 'Ctrl+L' },
   { id: 'toggleTheme', label: 'Light / dark theme', combo: 'Ctrl+Shift+L' },
   { id: 'focusLens', label: 'Focus mode (zen chat)', combo: 'Ctrl+Shift+F' },
   { id: 'studioLens', label: 'Studio mode (wide workbench)', combo: 'Ctrl+Shift+S' },
-  { id: 'missionLens', label: 'Mission Control (fleet deck)', combo: 'Ctrl+Shift+M' },
+  { id: 'missionLens', label: 'Mission Control', combo: 'Ctrl+Shift+M' },
   { id: 'approve', label: 'Approve waiting action', combo: 'Ctrl+Shift+Y' },
 ];
 
@@ -699,7 +699,8 @@ window.DROPS_SHORTCUTS = { DEFAULT_SHORTCUTS, formatShortcutEvent, getShortcutCo
       if (inTerm) return;
       e.preventDefault(); $('#input').focus();
     }
-    else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page, .bit-page')) {
+    // An Esc that closed a menu or a box is used up: it must not stop the work as well.
+    else if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.overlay, .settings-page, .bit-page')) {
       if ((document.body.classList.contains('menu-open') && !window.Shell.docked()) || document.body.classList.contains('details-open')) {
         const focusInDetails = $('#inspector').contains(document.activeElement);
         Panels.closeSide();

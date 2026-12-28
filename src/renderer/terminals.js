@@ -326,6 +326,9 @@ const Terminals = (() => {
           xtermInst.loadAddon(xtermFit);
         }
         xtermInst.open(xtermHost);
+        // Nothing above and nothing below: no bar to scroll with.
+        const shown = xtermInst, seen = () => xtermHost.classList.toggle('all-seen', shown.buffer.active.length <= shown.rows);
+        xtermInst.onRender?.(seen); xtermInst.onResize?.(seen); seen();
         xtermInst.write(tab.chunks.join('').slice(-80000) || defaultBanner + '\r\n');
         tab.terminal = xtermInst;
         tab.fit = xtermFit;

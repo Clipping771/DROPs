@@ -19,7 +19,9 @@ async function session({ lead, worker = () => say('Done.'), mode = 'yolo', data:
   const original = providers.callModel;
   let turn = 0;
   providers.callModel = async ({ system, messages, tools }) => (String(system).includes('You are an edit sub-agent')
-    ? worker(messages, tools) : lead(++turn, messages));
+    ? worker(messages, tools)
+    // Asked before a new page: what the user needs. It is no turn of the lead.
+    : String(system).includes('what a user really needs') ? say('{"new": false}') : lead(++turn, messages));
   const data = Object.assign(cli.initSessionData({ project: dir, mode }), initial);
   const agent = new AgentSession(data, {
     send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false, completionAudit: false }),
@@ -248,6 +250,7 @@ test('listed requests that left no trace in the changed files are named, careful
   assert.deepEqual(unseenAsks(asks, 'const x = 1;'), [], 'nothing recognised: nothing is claimed');
   assert.deepEqual(unseenAsks(['login', 'ডার্ক মোড'], 'login'), [], 'a request without Latin words is not judged');
   assert.deepEqual(unseenAsks([], 'x'), []);
+  assert.deepEqual(unseenAsks(['run', 'jump', 'three coins'], 'let vx = 0; function jump() {} const coins = []'), [], 'a game that walks has no word for "run"');
   assert.deepEqual(unseenAsks(asks, 'notes.js\nexports.list = () => notes; exports.search = 1'), ['export notes to PDF'], 'the word they share proves nothing');
 });
 

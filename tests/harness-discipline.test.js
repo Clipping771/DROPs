@@ -499,6 +499,21 @@ test('last check: comes with the ticked plan, before the final answer is written
   assert.equal(lastCheck(session, t), null, 'not a second time after the answer');
 });
 
+test('last check: "same results" is measured against the old code, also in a project without tests', () => {
+  const { lastCheck } = require('../src/main/agent-completion');
+  const session = (checks = [{ display: 'node bench.js', failure: null, checkedAt: 5 }]) => ({ data: { requirements: [], verificationChecks: checks }, emit: () => {} });
+  const turn = (text) => ({ text, run: { edited: true, verifiedAfterEdit: true, lastVerify: 'pass', startedAt: 1, editedFiles: new Set(['search.js']) } });
+  for (const text of ['search.js takes 20 seconds. Make it fast, same results.', 'eta fast koro, result jeno ager moto thake']) {
+    const note = lastCheck(session(), turn(text)) || '';
+    assert.match(note, /the code from before your change/, text);
+    assert.match(note, /the same item twice/, 'the inputs where a fast version differs');
+    assert.doesNotMatch(note, /The tests pass/, 'there were none');
+  }
+  assert.equal(lastCheck(session(), turn('Every link must work')), null, 'any other rule still wants real tests first');
+  const tested = session([{ display: 'npm test', failure: null, checkedAt: 5, tests: 3 }]);
+  assert.match(lastCheck(tested, turn('Add slug(title): lower case, words joined by -, nothing else kept. With a test.')) || '', /quotes and symbols/);
+});
+
 test('last check: once per run, after passing tests, for a rule that covers more than the tests', () => {
   const { lastCheck } = require('../src/main/agent-completion');
   const notices = [];
@@ -639,4 +654,54 @@ test('a plan step that names the data file of the program is not "never changed"
     assert.equal(said('Add the limits to limits.json'), 1, 'a file nothing mentions was to be edited');
     assert.equal(said('Add the export to report.js'), 1, 'code is edited, not written by the program');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// 28 December 2026: DROPs asked for tmp-check.js, removed it after its good run, and then twice sent the agent back because
+// "tmp-check.js was never changed"; finished work was called unfinished.
+test('a throwaway script that was written, run and removed counts as written in the plan', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { trackEdit } = require('../src/main/agent-tool-exec');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-own-script-'));
+  try {
+    const run = /** @type {any} */ ({ editedFiles: new Set(['db.js']), createdFiles: new Set(), diagErrors: new Map(), work: 0 });
+    const step = (status) => [{ id: 'p', content: 'Write a probe tmp-check.js', status }], session = { data: { projectDir: root, verificationChecks: [] } };
+    discipline.notePlan(run, [], step('in_progress')); run.work++;
+    discipline.notePlan(run, [], step('completed'));
+    assert.equal(discipline.planProblems(run, root).unbacked.length, 1, 'not written yet');
+    trackEdit(session, { u: { name: 'delete_file', input: { path: 'tmp-check.js' } }, run }, { madeHere: true }, ['tmp-check.js'], false, '');
+    assert.deepEqual(discipline.planProblems(run, root).unbacked, []);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a library in a plan step is no file that was forgotten; a file of that name is', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-lib-'));
+  try {
+    const run = (content) => ({ work: 3, editedFiles: new Set(['index.html']), plan: { startWork: 0, steps: new Map([['a', { content, status: 'completed' }]]) } });
+    for (const step of ['Build 3D driving game (Three.js, single page)', 'Create the page with Vue.js and Chart.js']) assert.deepEqual(discipline.planProblems(run(step), dir).unbacked, [], step);
+    assert.equal(discipline.planProblems(run('Update cart.js with the total'), dir).unbacked.length, 1, 'an ordinary file name still counts');
+    fs.writeFileSync(path.join(dir, 'chart.js'), '');
+    assert.equal(discipline.planProblems(run('Update chart.js with the new colours'), dir).unbacked.length, 1, 'the project has a chart.js of its own');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a fault that came with the page is gone when the changed page comes without it; one of a click is not', async () => {
+  const { trackBrowser } = require('../src/main/agent-tool-exec');
+  const { agent } = session();
+  agent.emitFrame = async () => {};
+  try {
+    const url = 'http://localhost:8137/', run = { edited: true, editedFiles: new Set(['index.html']), diagErrors: new Map(), cross: { gen: 1 } };
+    const step = (action, uiIssue = null, at = url) => trackBrowser(agent, { u: { name: 'browser', input: { action, url: at } }, run, ctx: {} }, { uiIssue, url: at }, false, 'URL');
+    await step('open', 'console error on /: a script was refused');
+    await step('reload');
+    assert.ok(run.uiIssue, 'nothing was changed: it may come back');
+    run.cross.gen++;
+    await step('open', null, `${url}other.html`);
+    assert.ok(run.uiIssue, 'another page proves nothing');
+    await step('open', null, `${url}?fresh=1`);
+    assert.equal(run.uiIssue, null);
+    await step('click', 'console error on /: total is not defined');
+    run.cross.gen++;
+    await step('reload');
+    assert.ok(run.uiIssue, 'only the click shows whether the click works');
+  } finally { agent.dispose({ save: false }); }
 });

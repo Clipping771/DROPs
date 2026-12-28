@@ -6,7 +6,9 @@ const SHEET_DROP = '<svg class="sheet-drop" viewBox="0 0 24 30" aria-hidden="tru
 const MODE_CAN = ['Read files', 'Change files', 'Run commands', 'Use apps'];
 const MODE_MAY = { 0: 'Never', 1: 'Asks you', 1.5: 'Safe checks alone', 2: 'By itself' };
 const LEGACY_MODES = {
-  ask: { label: 'Ask first', can: [2, 1, 1, 1] }, 'auto-edit': { label: 'Auto edit', can: [2, 2, 1, 1] },
+  // These two lie between Read only and Sandbox and are on the line while a chat uses them.
+  ask: { label: 'Ask first', desc: 'Asks you before it changes a file or runs a command.', can: [2, 1, 1, 1] },
+  'auto-edit': { label: 'Auto edit', desc: 'Changes files by itself, and asks you before it runs a command.', can: [2, 2, 1, 1] },
   review: { label: 'Review', can: [2, 0, 0, 0] }, spec: { label: 'Spec-First', can: [2, 0, 0, 0] },
 };
 /** @type {{kind: string, close: (restoreFocus?: boolean) => void} | null} */
@@ -110,9 +112,11 @@ function dropLine(line, buttons, at, { show, pick }) {
 // ---------- what DROPs may do, and how hard it thinks ----------
 function openOptsMenu(anchor) {
   if (openSheet?.kind === 'mode') { closeOptsMenu(); return; }
-  const keys = Object.keys(MODES), efforts = [...$('#effortSel').options].map((o) => o.value);
+  const efforts = [...$('#effortSel').options].map((o) => o.value);
   const effortLabel = (value) => value === 'xhigh' ? 'Extra high' : value.charAt(0).toUpperCase() + value.slice(1);
-  const o = currentOpts(), legacy = LEGACY_MODES[o.mode];
+  const o = currentOpts(), legacy = LEGACY_MODES[o.mode], onLine = { ...MODES, ...(legacy?.desc && { [o.mode]: legacy }) };
+  const keys = Object.keys(MODES);
+  if (legacy?.desc) keys.splice(1, 0, o.mode);
   const at = keys.indexOf(['review', 'spec'].includes(o.mode) ? 'plan' : o.mode);
   const body = h('div', 'sheet-in');
   body.innerHTML = `<div class="sheet-top" aria-live="polite"><h3></h3><p></p></div>
@@ -120,7 +124,7 @@ function openOptsMenu(anchor) {
     <div class="sheet-modes" role="radiogroup" aria-label="Permission mode"></div>
     <div class="sheet-think"><span class="effort-current"></span><div class="sheet-bars" role="radiogroup" aria-label="Reasoning effort">${efforts.map((e, i) => `<button type="button" role="radio" data-effort="${e}" aria-label="${effortLabel(e)}" title="${esc(`${effortLabel(e)}: ${EFFORT_DESCS[e] || ''}`)}" style="--h:${8 + i * 5}px"></button>`).join('')}</div></div>`;
   const show = (i) => {
-    const mode = MODES[keys[i]] || legacy || MODES.plan, old = legacy && currentOpts().mode === o.mode && i === at;
+    const mode = onLine[keys[i]] || legacy || MODES.plan, old = legacy && !legacy.desc && currentOpts().mode === o.mode && i === at;
     $('h3', body).textContent = old ? legacy.label : mode.label;
     $('.sheet-top p', body).textContent = old ? `This session uses ${legacy.label}.` : mode.desc;
     const can = old ? legacy.can : mode.can;
@@ -134,7 +138,7 @@ function openOptsMenu(anchor) {
     $('.effort-current', body).replaceChildren('Thinking: ', h('b', '', effortLabel(now)), `. ${EFFORT_DESCS[now] || ''}.`);
     $$('[data-effort]', body).forEach((b, i) => { b.classList.toggle('in', i <= at); b.setAttribute('aria-checked', String(i === at)); b.tabIndex = i === Math.max(0, at) ? 0 : -1; });
   };
-  const buttons = keys.map((key) => { const b = h('button', '', MODES[key].label); b.type = 'button'; b.dataset.mode = key; b.title = MODES[key].detail; b.setAttribute('role', 'radio'); return b; });
+  const buttons = keys.map((key) => { const b = h('button', '', onLine[key].label); b.type = 'button'; b.dataset.mode = key; b.title = onLine[key].detail || onLine[key].desc; b.setAttribute('role', 'radio'); return b; });
   const pick = (i) => { if (currentOpts().mode === keys[i]) return; setMode(keys[i]); persistOpts(); show(i); };
   dropLine($('.sheet-modes', body), buttons, at, { show, pick });
   const setEffort = (value) => { $('#effortSel').value = value; setMode(currentOpts().mode); persistOpts(); showEffort(); };

@@ -87,6 +87,24 @@ test('a check that cannot run is looked at once more, then taken back; the work 
   assert.equal(broken.asked.length, 2, 'it is not written again');
 });
 
+// Found on 28 December 2026: add() threw at once, as the spec says, and the check asked with assert.rejects. Node does not
+// look at an error thrown at once there, so right work was called wrong and the agent turned the throw into a promise.
+test('a refusal counts whether it is thrown at once or comes as a rejected promise', async () => {
+  const CHECK = [{ ...CHECKS[1], code: 'const s = (await load("./users.js")).createStore(); await s.add("ann", "x"); await assert.rejects(() => s.add("ann", "y"), { name: "Error", message: "name taken" });' }];
+  const LATER = GOOD.replace('if (m.has(n)) throw new Error("name taken"); ', 'if (m.has(n)) return Promise.reject(new Error("name taken")); ');
+  assert.notEqual(LATER, GOOD);
+  for (const code of [GOOD, LATER]) {
+    const dir = folder({ 'SPEC.md': SPEC, 'package.json': '{}', 'users.js': code });
+    const q = qaSession(dir, [CHECK]);
+    await writeQaChecks(q.session, SPEC, 'x');
+    assert.match(await q.check('FR-2'), /FR-2 VERIFIED/);
+    fs.writeFileSync(path.join(dir, 'users.js'), code.replace('name taken', 'no'));
+    assert.match(await q.check('FR-2'), /FR-2 NOT verified/, 'another error is still a fault');
+    fs.writeFileSync(path.join(dir, 'users.js'), code.replace(/if \(m\.has\(n\)\) (?:throw|return)[^;]*; /, ''));
+    assert.match(await q.check('FR-2'), /FR-2 NOT verified/, 'and so is no refusal at all');
+  }
+});
+
 test('a Python module is checked the same way', async (t) => {
   if (require('node:child_process').spawnSync('python', ['--version']).status !== 0) return t.skip('no Python here');
   const spec = '- FR-1: sales.py has total(rows)\n', dir = folder({ 'SPEC.md': spec, 'sales.py': 'def total(rows):\n    return sum(rows)\n' });

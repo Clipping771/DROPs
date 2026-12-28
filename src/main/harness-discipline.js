@@ -123,7 +123,9 @@ function isNoOpCommand(cmd) {
   return parts.length > 0 && parts.every((x) => NO_OP_PART.test(x));
 }
 function noteWork(run, toolName, isError, input) {
-  if (!run || isError || !WORK_TOOLS.has(toolName)) return;
+  // What is built in another program (Blender, Unity, a tracker) is work as well; its looking tools are not.
+  const program = /^mcp__.+?__(.+)$/.exec(toolName)?.[1];
+  if (!run || isError || (program ? isLookTool(program) || /^(?:get|list|search|find|read|describe|fetch|browse|view)(?:_|[A-Z]|$)/.test(program) : !WORK_TOOLS.has(toolName))) return;
   if ((toolName === 'shell' || toolName === 'powershell') && isNoOpCommand(input?.command)) return;
   run.work = (run.work || 0) + 1;
 }
@@ -170,6 +172,10 @@ function writtenByProgram(file, run, root) {
   });
 }
 
+// "Build the game with Three.js" names a library, not a file, unless the project has a file of that name.
+const LIBRARY = /^(?:three|next|node|vue|react|preact|solid|nuxt|nest|express|d3|chart|p5|alpine|ember|backbone|socket\.io|pixi|babylon|phaser|matter|cannon|leaflet|moment|day|angular|electron|discord|tone|anime|tensorflow|handlebars|moustache|mustache|jquery|lodash|underscore|reveal|highlight|require|ml5|sql|pdf)\.js$/i;
+const isLibrary = (name, root) => LIBRARY.test(name) && !fs.existsSync(path.join(root || '.', name)) && !fs.existsSync(path.join(root || '.', 'src', name));
+
 /**
  * What is wrong with the plan at the finish: steps ticked with no work done since the plan was written, steps
  * that name a file to change that was never changed, and steps removed without being done or marked blocked.
@@ -178,13 +184,14 @@ function planProblems(run, root = '') {
   const out = { unbacked: [], dropped: [] };
   if (!run?.plan) return out;
   const noWork = !run.plan.log && (run.work || 0) === run.plan.startWork;
-  const changed = new Set([...(run.editedFiles || []), ...(run.createdFiles || [])].map((f) => path.basename(String(f)).toLowerCase()));
+  // A throwaway check that was written, run and removed again, often by DROPs itself, was written all the same.
+  const changed = new Set([...(run.editedFiles || []), ...(run.createdFiles || []), ...(run.removedOwn || [])].map((f) => path.basename(String(f)).toLowerCase()));
   for (const step of run.plan.steps.values()) {
     if (step.dropped) { out.dropped.push(step.content); continue; }
     if (step.status !== 'completed') continue;
     if (noWork) { out.unbacked.push(step.content); continue; }
     if (!CHANGE_VERB.test(step.content)) continue;
-    const named = [...String(step.content).matchAll(FILE_IN_STEP)].map((m) => path.basename(m[1]).toLowerCase());
+    const named = [...String(step.content).matchAll(FILE_IN_STEP)].filter((m) => !isLibrary(m[1], root)).map((m) => path.basename(m[1]).toLowerCase());
     const missing = named.filter((f) => !changed.has(f) && !writtenByProgram(f, run, root));
     if (named.length && missing.length === named.length) out.unbacked.push(`${step.content} (${missing.join(', ')} was never changed)`);
   }

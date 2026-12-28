@@ -13,7 +13,7 @@ def _drops_check():
         pts = [o.matrix_world @ Vector(c) for c in o.bound_box]
         lo = Vector([min(p[i] for p in pts) for i in range(3)]); hi = Vector([max(p[i] for p in pts) for i in range(3)])
         parts.append({'o': o, 'lo': lo, 'hi': hi, 'n': o.name})
-    out = {'parts': len(parts), 'ground': [], 'loose': [], 'inside_out': [], 'no_uv': [], 'no_material': [], 'displaced': [], 'buried': [], 'flat_uv': [], 'lod': []}
+    out = {'parts': len(parts), 'ground': [], 'loose': [], 'inside_out': [], 'no_uv': [], 'no_material': [], 'displaced': [], 'buried': [], 'flat_uv': [], 'lod': [], 'plain': [], 'file': bpy.data.filepath}
     # A ground or wall: flat, and far wider than all the rest together.
     for p in sorted(parts, key=lambda q: -max(q['hi'] - q['lo'])):
         rest = [q for q in parts if q is not p and q['n'] not in out['ground']]
@@ -71,6 +71,8 @@ def _drops_check():
         if time.time() > end: out['skipped'] = 'time'; return out
         e = p['o'].evaluated_get(dg); me = e.to_mesh(); mw = p['o'].matrix_world
         vs = [mw @ v.co for v in me.vertices]; me.calc_loop_triangles(); tris = [tuple(t.vertices) for t in me.loop_triangles]
+        # Eight corners, six faces, nothing rounded: a bare box.
+        if len(me.vertices) == 8 and len(me.polygons) == 6: out['plain'].append(p['n'])
         edges = {}
         for f in me.polygons:
             for k in f.edge_keys: edges[k] = edges.get(k, 0) + 1

@@ -79,14 +79,14 @@ function scripted(script, settings = {}, onEvent = () => {}) {
 test('agent: ask_user shows the question and returns the answer (or lets the agent assume)', async () => {
   const answers = [['answer', 'Use PostgreSQL'], ['skip', '']];
   const t = scripted([
-    { tool: 'ask_user', input: { question: 'Which database?', options: ['PostgreSQL', 'SQLite'] } },
+    { tool: 'ask_user', input: { question: 'Which database?', options: ['PostgreSQL', { label: 'SQLite', description: 'one file' }, { value: 'Neither' }] } },
     { tool: 'ask_user', input: { question: 'Add tests?' } },
   ], {}, (agent, type, p) => { if (type === 'question') { const [d, f] = answers.shift(); setImmediate(() => agent.respond(p.reqId, d, f)); } });
   try {
     await t.agent.send('set up storage', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
     const qs = t.events.filter((e) => e.type === 'question');
     assert.strictEqual(qs.length, 2, 'asked even in Full auto: the user is the one deciding');
-    assert.deepStrictEqual(qs[0].options, ['PostgreSQL', 'SQLite']);
+    assert.deepStrictEqual(qs[0].options, ['PostgreSQL', 'SQLite: one file', 'Neither'], 'a choice sent as an object is taken as its words');
     const r = t.results();
     assert.match(r[0].content, /The user answered: Use PostgreSQL/);
     assert.match(r[1].content, /did not answer.*assumption/);

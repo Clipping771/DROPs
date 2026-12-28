@@ -374,6 +374,7 @@ test('admitsUnfinished catches an agent admitting work is left, not finished rep
 test('agent: completion guard sends the agent back when it says features remain', async () => {
   // "build the app" has several parts, so the agent plans first (harness-discipline.js), then builds.
   const t = scriptedAgent([
+    { text: '{"new": false}' }, // what the user needs is asked first
     { tool: 'todo_write', input: { todos: [{ id: 'c', content: 'Contacts', status: 'in_progress' }, { id: 'd', content: 'Deals and tasks', status: 'pending' }] } },
     { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
     { tool: 'powershell', input: { command: 'npm test' } },
@@ -387,7 +388,7 @@ test('agent: completion guard sends the agent back when it says features remain'
   assert.match(JSON.stringify(t.data.messages), /completion guard/);
   assert.doesNotMatch(JSON.stringify(t.data.messages), /plan first/, 'a planned build is never refused');
   assert.ok(t.notices.some((n) => /Completion guard/.test(n)));
-  assert.strictEqual(t.calls(), 8, 'agent continued and finished the rest');
+  assert.strictEqual(t.calls(), 9, 'agent continued and finished the rest');
   t.agent.dispose();
 });
 
@@ -1336,6 +1337,7 @@ test('MCP self-check: a small local model gets the text summary; a model that lo
 
   const t = scriptedAgent([
     { tool: 'mcp__blender__execute_blender_code', input: { code: 'x' } },
+    { text: '{"new": false}' }, // DROPs asks first whether something new is to be designed
     { tool: 'mcp__blender__get_screenshot_of_window_as_image', input: {} },
     { text: 'Added it; the screenshot shows it.' },
   ]);

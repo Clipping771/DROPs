@@ -314,7 +314,7 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
       await win.locator('#proofBody').getByText(/No requirements checked/).waitFor();
     }
   }
-  const details = win.getByRole('complementary', { name: 'Session details' });
+  const details = win.getByRole('complementary', { name: 'Chat details' });
   const grip = details.getByRole('separator', { name: 'Resize session details' });
   const original = await details.boundingBox();
   const handle = await grip.boundingBox();
@@ -481,7 +481,7 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     await win.fill('#input', 'hi');
     await win.keyboard.press('Enter');
     await win.locator('#threads').getByText('Hello! Ready to help.', { exact: true }).waitFor();
-    assert.equal(await win.textContent('#sessionTitle'), 'New session');
+    assert.equal(await win.textContent('#sessionTitle'), 'New chat');
     await win.fill('#input', 'What is in hello.txt?');
     await win.keyboard.press('Enter');
     await win.locator('#threads .assistant .md:not(.is-streaming) strong').filter({ hasText: 'Hello from the fake project!' }).waitFor({ timeout: 15000 });
@@ -527,6 +527,7 @@ test('a full chat turn with a fake model runs a tool and renders the reply in th
     assert.equal(copiedAnswer.replace(/\r\n/g, '\n'), answer);
     const mine = win.locator('#threads .msg-user').last();
     await mine.hover();
+    await mine.getByRole('button', { name: 'Edit message' }).hover(); // the others come out beside it
     await mine.getByRole('button', { name: 'Copy message' }).click();
     await mine.getByText('Copied').waitFor(); // the button itself says so
     assert.match(await mine.locator('time.msg-time').textContent(), /\d\d.\d\d/);
@@ -961,7 +962,7 @@ test('the palette opens Dream Mode, which shows the brief state and runs a cycle
   await win.keyboard.press('Enter');
   const page = win.locator('#page');
   await page.getByRole('heading', { name: 'Morning brief' }).waitFor();
-  await page.getByText('No Morning Brief yet').waitFor();
+  await page.getByText('No morning brief yet').waitFor();
   await page.getByRole('button', { name: 'Run now' }).click();
   await win.waitForFunction(() => /Cycle finished|Skipped:|Dream failed/.test(document.querySelector('.dream-note')?.textContent || ''), null, { timeout: 60000 });
   await win.keyboard.press('Escape');
@@ -1232,7 +1233,7 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     const prompts = win.locator('#busyComposerPrompt');
     await prompts.waitFor({ state: 'visible' });
     assert.deepEqual(await prompts.locator('span').allTextContents(),
-      ['Message DROPs…', 'Enter send', 'Ctrl+Enter queue', 'Alt+Enter steer']);
+      ['Message DROPs…', 'Enter sends', 'Ctrl+Enter queues', 'Alt+Enter steers']);
     assert.equal(await prompts.locator('span').first().evaluate((el) => getComputedStyle(el).animationName), 'composer-prompt-slide');
     await win.emulateMedia({ reducedMotion: 'reduce' });
     await prompts.waitFor({ state: 'hidden' });
@@ -1335,7 +1336,14 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     const plusMenu = win.locator('#plusMenu');
     await plusMenu.getByRole('menuitem', { name: /Queue/ }).waitFor();
     await plusMenu.getByRole('menuitem', { name: /Steer/ }).waitFor();
-    await win.locator('#plusBtn').click();
+    // Esc closes what is open and only that: the work goes on.
+    await win.keyboard.press('Escape');
+    await plusMenu.waitFor({ state: 'hidden' });
+    await win.keyboard.press('Control+k');
+    await win.locator('.palette').waitFor();
+    await win.keyboard.press('Escape');
+    await win.locator('.palette').waitFor({ state: 'detached' });
+    assert.doesNotMatch(await win.textContent('.working'), /Stopping/, 'closing a menu does not stop the work');
     await win.locator('#input').focus();
     await win.keyboard.press('Control+Enter');
     await win.waitForSelector('#queueBar .queue-item', { state: 'visible' });
@@ -4752,7 +4760,7 @@ test('the chat shows one request on the plain page, its real steps on a line, an
     assert.equal(await title.innerText(), 'Which file holds the prices?');
     await win.locator('.chat-answer', { hasText: 'It is price.js.' }).waitFor();
     assert.equal(await win.locator('#flowFilm').isVisible(), false, 'a plain question has no line');
-    await win.locator('.float-island').getByText('Jump to latest').click();
+    await win.getByRole('button', { name: 'Jump to latest', exact: true }).click();
     assert.equal(await title.innerText(), 'The total is wrong, fix it');
     assert.equal(await chosen.innerText(), 'Result');
     assert.equal(await win.evaluate(() => { const c = document.querySelector('.chat'); return c.scrollWidth > c.clientWidth; }), false);
@@ -5631,11 +5639,13 @@ test('before the first step a graph grows on the card without words, takes the s
   const say = (text) => win.evaluate((text) => { const v = currentView(); onEvent({ sessionId: v.id, type: 'block-start', index: 0, blockType: 'text' }); onEvent({ sessionId: v.id, type: 'text-delta', index: 0, text }); onEvent({ sessionId: v.id, type: 'block-stop', index: 0 }); }, text);
 
   await ask('build the shop page');
-  await win.waitForTimeout(2900);
-  const one = await lit();
+  // It grows step by step; how far it is after a fixed time depends on the machine.
+  const from = Date.now(), sizes = [];
+  let one = await lit();
+  while (Date.now() - from < 2900 || (one.n <= 800 && Date.now() - from < 12000)) { sizes.push(one.n); await win.waitForTimeout(150); one = await lit(); }
   await win.waitForTimeout(250);
   const two = await lit();
-  assert.ok(one.n > 800, `the graph can be seen: ${one.n}`);
+  assert.ok(one.n > 800, `the graph can be seen: ${one.n}, on the way ${sizes.filter((_, i) => i % 5 === 0).join(' ')}`);
   assert.ok(Math.abs(one.x) < .08 && one.y > .3 && one.y < .75, `it stands in the middle: ${JSON.stringify(one)}`);
   assert.notEqual(one.sum, two.sum, 'it moves');
   assert.deepEqual(await win.evaluate(() => {
@@ -5815,4 +5825,163 @@ test('smooth: scrolling down an older request ends there, and the wheel opens th
   for (let i = 0; i < 60 && (await place()).left > 2; i++) await wheel();
   await wheel();
   assert.equal(await win.evaluate(() => currentView().scroll.following), true);
+});
+
+/** A chat on screen that gets events as if a model worked. */
+async function playedChat(name) {
+  const dir = path.join(tmp, name); fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'server.js'), 'const a = 1;\n');
+  await win.evaluate((r) => window.drops.setSettings({ recentProjects: r, notifyApproval: false }), [dir]);
+  await win.evaluate(async (d) => {
+    await setProject(d); await newSession();
+    const v = currentView(); setSplit(null); window.setStageHidden(true);
+    window.ev = (type, f = {}) => onEvent({ sessionId: v.id, type, ...f });
+    v.data.messages.push({ role: 'user', content: 'Make a desk' }); v.data.turns.push({ msgIndex: 0, files: {} });
+    appendUser(v, 'Make a desk', null); showCurrent(); v.busy = true;
+    ev('turn-start', { turnIndex: 0 }); ev('status', { busy: true }); ev('iteration-start');
+  }, dir);
+}
+const endPlayed = () => win.evaluate(() => { const v = currentView(); v.waiting.clear(); v.busy = false; setWorking(v, false); setSplit(null); window.setStageHidden(true); });
+
+test('a program over MCP: its code reads as code, its name stands on the line, its picture opens inside the window', async () => {
+  await playedChat('ui-mcp');
+  try {
+    const picture = await win.evaluate(() => { const c = document.createElement('canvas'); c.width = 3000; c.height = 2400; c.getContext('2d').fillRect(0, 0, 3000, 2400); return c.toDataURL('image/png').split(',')[1]; });
+    await win.evaluate((data) => {
+      const name = 'mcp__blender__execute_blender_code', input = { code: 'import bpy\n\nfor i in range(3):\n    print(i)' };
+      ev('block-start', { index: 0, blockType: 'tool_use', id: 'm1', name }); ev('input-delta', { index: 0, partial: JSON.stringify(input) });
+      ev('tool-start', { id: 'm1', name, mcp: true, input, summary: 'blender · execute_blender_code' });
+      ev('tool-end', { id: 'm1', ok: true, output: '{"status":"ok","made":["Desk"]}', images: [{ source: { type: 'base64', media_type: 'image/png', data } }] });
+    }, picture);
+    const code = win.locator('.tool .cmd-code:visible').first();
+    await win.waitForFunction(() => /import bpy/.test(document.querySelector('.tool .cmd-code')?.textContent || ''));
+    // The picture below may have pushed the code out of sight, and lines out of sight are not laid out yet.
+    await code.scrollIntoViewIfNeeded();
+    await win.waitForFunction(() => document.querySelector('.tool .cmd-code').innerText.includes('import bpy'));
+    const shown = await code.innerText();
+    assert.doesNotMatch(shown, /\\n|\{"code"/, 'not the raw data');
+    assert.match(shown, /import bpy[\s\S]*\n[\s\S]*for i in range\(3\):/);
+    assert.match(await win.locator('.tool:has(.cmd-code:visible) .tool-out:not(.cmd)').first().textContent(), /"status": "ok",\n/, 'the answer has its lines');
+    assert.deepEqual(await win.locator('#flowFilm').innerText().then((s) => s.split('\n').filter(Boolean)[0]), 'Blender');
+    const seen = await win.locator('.tool-shots img:visible').first().boundingBox();
+    assert.ok(seen.height > 200 && Math.abs(seen.width / seen.height - 1.25) < 0.05, `large enough to judge, and not squeezed: ${JSON.stringify(seen)}`);
+    await win.locator('.tool-shots img:visible').first().click();
+    const at = await win.locator('.img-lightbox img').evaluate((i) => { const r = i.getBoundingClientRect(); return { left: r.left, top: r.top, right: innerWidth - r.right, bottom: innerHeight - r.bottom, width: r.width }; });
+    assert.ok(at.width > 200 && Math.min(at.left, at.top, at.right, at.bottom) >= 0, `the whole picture is inside: ${JSON.stringify(at)}`);
+    await win.keyboard.press('Escape');
+    await win.evaluate(() => { ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text: 'The desk is ready.' }); ev('block-stop', { index: 0 }); ev('status', { busy: false }); ev('done', {}); });
+    await win.locator('.flow-made img:visible').waitFor();
+    assert.equal(await win.locator('.flow-made').count(), 1, 'the answer shows what was made, once');
+  } finally { await endPlayed(); }
+});
+
+test('the way down appears when more is written below the reader, and says nothing the message box already says', async () => {
+  await playedChat('ui-way-down');
+  try {
+    const write = (from) => win.evaluate((n) => { if (!n) ev('block-start', { index: 1, blockType: 'text' }); ev('text-delta', { index: 1, text: Array.from({ length: 60 }, (_, i) => `Line ${n + i}\n\n`).join('') }); }, from);
+    await win.evaluate(() => setChatFollow(currentView(), false)); // the reader scrolled up before there was much to read
+    await write(0);
+    const live = win.getByRole('button', { name: 'Live', exact: true });
+    await live.waitFor();
+    await win.mouse.move(5, 5); await win.waitForTimeout(600);
+    assert.equal(await win.locator('#floatIsland button').count(), 1, 'no second Stop');
+    assert.equal(await win.locator('#floatIsland').innerText().then((s) => s.trim()), 'Live');
+    const round = await win.locator('.fi-jump').boundingBox();
+    assert.ok(Math.abs(round.width - round.height) < 3, 'a round bubble until it is pointed at');
+    await live.click();
+    await win.waitForFunction(() => { const w = document.querySelector('#threadWrap'); return w.scrollHeight - w.clientHeight - w.scrollTop < 3; });
+    assert.equal(await win.locator('#floatIsland').isVisible(), false);
+  } finally { await endPlayed(); }
+});
+
+test('an approval and a notice cover neither the steps nor the message box', async () => {
+  await playedChat('ui-covers');
+  try {
+    await win.evaluate(() => { ev('tool-start', { id: 'r1', name: 'read_file', input: { path: 'server.js' } }); ev('tool-end', { id: 'r1', ok: true, output: 'x' }); showPermission(currentView(), { toolId: 'p1', reqId: 'p1:p', name: 'shell', kind: 'shell', summary: 'npm install' }); });
+    await win.locator('#approvalDock .perm').waitFor();
+    assert.equal(await win.locator('#quietStatusStrip').isVisible(), false, 'the card is there: no line that says it again');
+    assert.equal(await win.locator('#flowFilm').evaluate((el) => getComputedStyle(el).visibility), 'hidden', 'no half covered steps behind it');
+    await win.evaluate(() => { removePendingPrompt(currentView(), 'p1'); toast('Saved.'); });
+    // Both at one moment: the box takes its old height back while the approval goes.
+    const { note, box } = await win.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { y: b.y, height: b.height }; }; done({ note: r('#toast'), box: r('.composer-wrap') }); })); }));
+    assert.ok(note.y + note.height <= box.y, 'the notice stands above the message box');
+    // The box grows while the notice is still there (a long message is typed or comes back).
+    await win.evaluate(() => { toast('Saved.'); document.querySelector('.composer-wrap').style.paddingTop = '90px'; });
+    await win.waitForFunction(() => { const n = document.querySelector('#toast').getBoundingClientRect(), b = document.querySelector('.composer-wrap').getBoundingClientRect(); return n.height > 0 && n.bottom <= b.top; }, null, { timeout: 2000 });
+  } finally { await win.evaluate(() => { document.querySelector('.composer-wrap').style.paddingTop = ''; }); await endPlayed(); }
+});
+
+test('the chat uses the width of the window, and the wheel goes through all of it', async () => {
+  await playedChat('ui-wide');
+  try {
+    await resizeWindow(1536, 816);
+    await win.evaluate(() => {
+      const v = currentView(), long = (n) => Array.from({ length: 30 }, (_, i) => `Line ${n}.${i} of the answer`).join('\n\n');
+      for (const n of [1, 2]) {
+        v.data.messages.push({ role: 'user', content: `Request ${n}` }); v.data.turns.push({ msgIndex: v.data.messages.length - 1, files: {} });
+        appendUser(v, `Request ${n}`, null); showCurrent();
+        ev('turn-start', { turnIndex: v.data.turns.length - 1 }); ev('status', { busy: true }); ev('iteration-start');
+        ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text: long(n) }); ev('block-stop', { index: 0 });
+        v.data.messages.push({ role: 'assistant', content: [{ type: 'text', text: long(n) }] }); ev('status', { busy: false }); ev('done', {});
+      }
+    });
+    const at = () => win.evaluate(() => { const w = document.querySelector('#threadWrap'); return { asked: [...document.querySelectorAll('.flow-head .bubble')].find((e) => e.offsetParent)?.textContent.trim(), top: w.scrollTop, end: w.scrollHeight - w.clientHeight }; });
+    await win.waitForFunction(() => { const w = document.querySelector('#threadWrap'); return w.scrollHeight > w.clientHeight + 300 && w.scrollHeight - w.clientHeight - w.scrollTop < 3; });
+    const wide = await win.evaluate(() => { const r = (s) => [...document.querySelectorAll(s)].find((e) => e.offsetParent).getBoundingClientRect(), a = r('.thread .md'), c = r('.composer'), d = r('.flow-deck'); return { share: a.width / d.width, left: Math.abs(a.left - c.left), right: Math.abs(a.right - c.right) }; });
+    assert.ok(wide.share > 0.85, `the answer fills the room: ${wide.share}`);
+    assert.ok(wide.left < 14 && wide.right < 14, `answer and message box stand on the same edges: ${JSON.stringify(wide)}`);
+    const box = await win.locator('#threadWrap').boundingBox();
+    await win.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const from = (await at()).top;
+    await win.mouse.wheel(0, -120);
+    await win.waitForFunction((top) => document.querySelector('#threadWrap').scrollTop < top - 20, from);
+    // One turn of the wheel that reaches the top and goes a little too far. Both parts in one go: on a slow machine two
+    // real ones can lie further apart than one turn does.
+    await win.evaluate(() => {
+      const w = document.querySelector('#threadWrap'), el = document.querySelector('.thread:not([hidden]) .md') || w;
+      const turn = () => (w.contains(el) ? el : w).dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+      turn(); w.scrollTo({ top: 0, behavior: 'instant' }); turn();
+    });
+    assert.deepEqual([(await at()).asked, (await at()).top], ['Request 2', 0], 'the same turn of the wheel stops at the top');
+    await win.waitForTimeout(450); await win.mouse.wheel(0, -120);
+    await win.waitForFunction(() => /Request 1/.test([...document.querySelectorAll('.flow-head .bubble')].find((e) => e.offsetParent)?.textContent));
+    const older = await at();
+    assert.ok(older.end > 300 && older.end - older.top < 3, `the older request is entered at its end: ${JSON.stringify(older)}`);
+    await win.waitForTimeout(700); await win.mouse.wheel(0, 120);
+    await win.waitForFunction(() => /Request 2/.test([...document.querySelectorAll('.flow-head .bubble')].find((e) => e.offsetParent)?.textContent));
+    assert.ok((await at()).top < 3, 'and the way down goes on at the top of the next');
+  } finally { await resizeWindow(1280, 720); await endPlayed(); }
+});
+
+test('two chats side by side share the width, and each says which one it is', async () => {
+  await playedChat('ui-two');
+  try {
+    await win.evaluate(async () => { const a = S.current; await newSession(); const b = S.current; S.current = a; showCurrent(); setSplit(b); });
+    const sides = await win.locator('#threads.split > .thread:visible').evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: Math.round(r.left), width: Math.round(r.width), name: getComputedStyle(el, '::before').content }; }).sort((x, y) => x.left - y.left));
+    assert.equal(sides.length, 2);
+    assert.ok(Math.abs(sides[0].width - sides[1].width) < 3 && sides[1].left >= sides[0].left + sides[0].width - 2, JSON.stringify(sides));
+    assert.ok(sides.every((s) => s.name === '"New chat"'), JSON.stringify(sides));
+  } finally { await endPlayed(); }
+});
+
+test('a file open next to the work panel: chat, file and panel all stay readable', async () => {
+  await playedChat('ui-three');
+  try {
+    await resizeWindow(1440, 860);
+    await win.evaluate(async () => { ev('done', {}); window.setStageHidden(false); await Editor.openFile('server.js'); document.querySelectorAll('#sideDrawerTabs button')[1].click(); });
+    await win.waitForFunction(() => ['.chat', '#editorPane', '#stagePanel'].every((q) => document.querySelector(q).getBoundingClientRect().width >= 295));
+    // The message box is short here: what can be typed and what can be chosen stay whole.
+    const cut = await win.evaluate(() => ['#homeModelBtn', '#homeModeBtn'].filter((q) => { const e = document.querySelector(q); return e.scrollWidth > e.clientWidth + 1; }));
+    assert.deepEqual(cut, []);
+  } finally { await win.evaluate(() => document.querySelector('#editorPane [title*="lose" i]')?.click()); await endPlayed(); await fitDesktop(); }
+});
+
+test('the mode in use has its place on the line of modes', async () => {
+  await win.evaluate(() => setMode('ask'));
+  await win.click((await win.isVisible('#optsBtn')) ? '#optsBtn' : '#homeModeBtn');
+  const sheet = win.getByRole('dialog', { name: 'What DROPs may do' });
+  await sheet.waitFor();
+  assert.deepEqual(await sheet.locator('.sheet-modes [role="radio"]').evaluateAll((els) => els.map((e) => [e.dataset.mode, e.getAttribute('aria-checked')])),
+    [['plan', 'false'], ['ask', 'true'], ['sandbox', 'false'], ['auto-review', 'false'], ['yolo', 'false']]);
+  await win.keyboard.press('Escape');
 });

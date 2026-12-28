@@ -45,6 +45,16 @@
   /** Before the path is known, the first characters of a page or a data file say what it is. */
   const guess = (/** @type {string} */ text) => /^\s*<(?:!doctype|html|svg|\?xml)/i.test(text) ? 'html' : /^\s*[{[]\s*["[{]/.test(text) ? 'json' : '';
 
+  const CODE_KEY = /^(?:code|script|source|content|python|javascript|html|css|sql|query|command|expression)$/i;
+  /** Code sent to a program over MCP has no file name: its own words say which language it is. */
+  function codeLang(/** @type {string} */ text) {
+    if (guess(text)) return guess(text);
+    if (/^\s*(?:import|from) [\w.]+(?: import .+| as \w+)?\s*$|^\s*(?:def|class) \w+.*:\s*$|\bbpy\./m.test(text)) return 'python';
+    if (/^\s*using [\w.]+;|\bnamespace \w|\b(?:public|internal|private|static) (?:\w+ )*(?:class|void)\b|\b(?:GameObject|Debug)\./m.test(text)) return 'csharp';
+    if (/^\s*(?:select|insert|update|delete|create|with)\b[\s\S]*\b(?:from|into|set|table|as)\b/i.test(text)) return 'sql';
+    return /\b(?:const|let|var|function|await|return)\b|=>/.test(text) ? 'javascript' : '';
+  }
+
   /** What to show of a tool's input: a new file, the lines that go and come, a patch, a command, or plain words. */
   function parts(/** @type {string} */ name, /** @type {string} */ raw) {
     const all = fields(raw), path = all.find((f) => (f.key === 'path' || f.key === 'file' || f.key === 'file_path') && f.done)?.value || '';
@@ -62,6 +72,8 @@
         const text = kind === 'note' ? line : line.slice(/^[ +-]/.test(line) ? 1 : 0), of = kind === 'note' ? '' : lang, last = out[out.length - 1];
         if (last && last.kind === kind && last.lang === of) last.text += `\n${text}`; else add(text, kind, of);
       }
+    } else if (name.startsWith('mcp__')) {
+      for (const f of all) if (f.value.includes('\n') || CODE_KEY.test(f.key)) add(f.value, '', codeLang(f.value), true); else add(f.key ? `${f.key}: ${f.value}` : f.value, 'note', '');
     } else {
       const command = all.find((f) => f.key === 'command');
       if (command) add(command.value, '', 'bash');
@@ -167,6 +179,6 @@
     eye.observe(box);
   }
 
-  const api = { fields, parts, painter, view, colourDiff };
+  const api = { fields, parts, codeLang, painter, view, colourDiff };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else scope.LiveCode = api;
 })(typeof window !== 'undefined' ? window : globalThis);

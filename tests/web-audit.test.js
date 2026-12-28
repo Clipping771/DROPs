@@ -96,6 +96,33 @@ test('the effort setting reaches a thinking model on the user\'s own server, and
   assert.equal(await sent('https://api.example.com/v1', 'medium'), undefined);
 });
 
+// Measured on 28 December 2026 with a free GLM behind an added server: 272 s of thinking without the field, 7 s at medium.
+test('the effort setting reaches a thinking model on a server the user added; a server that refuses it is asked without it', async () => {
+  const state = {}, seen = [];
+  const ask = async (model, effort, answer = (_params) => {}, use = {}) => {
+    const _client = { chat: { completions: { create: async (params) => {
+      seen.push(params.reasoning_effort); answer(params);
+      return (async function* () { yield { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }; })();
+    } } } };
+    seen.length = 0;
+    await oai.streamOnce({ model: `cp_x:${model}`, system: 's', messages: [{ role: 'user', content: 'hi' }], tools: [], effort,
+      settings: { customProviders: [{ id: 'cp_x', label: 'X', baseURL: 'https://api.example.com/v1' }] }, getKey: () => 'k', state: use, _client });
+    return [...seen];
+  };
+  const refuse = (message) => { throw Object.assign(new Error(message), { status: 400 }); };
+  assert.deepEqual(await ask('glm-5.3-flash:free', 'medium'), ['medium']);
+  assert.deepEqual(await ask('zai-org/GLM-5.3-Flash', 'max'), ['high']);
+  assert.deepEqual(await ask('some-chat-model', 'medium'), [undefined], 'a model not known to think gets no such field');
+  const picky = (params) => params.reasoning_effort && refuse('Extra inputs are not permitted');
+  assert.deepEqual(await ask('glm-5.3', 'medium', picky, state), ['medium', undefined]);
+  assert.deepEqual(await ask('glm-5.3', 'medium', picky, state), [undefined], 'it is remembered');
+  const other = {};
+  await assert.rejects(ask('glm-5.3', 'medium', () => refuse('prompt is too long'), other), /prompt is too long/);
+  assert.deepEqual(await ask('glm-5.3', 'medium', undefined, other), ['medium'], 'another fault says nothing about the field');
+  await assert.rejects(ask('glm-5.3', 'medium', () => refuse('prompt is too long'), other), /prompt is too long/);
+  assert.equal(seen.length, 1, 'a server that took the field before is not asked twice');
+});
+
 test('guards.isVerificationCommand rejects syntax-only checks unless explicitly configured', () => {
   assert.equal(guards.isVerificationCommand('node --check app.js', [], ['app.js']), false);
   assert.equal(guards.isVerificationCommand('python -m py_compile main.py', [], ['main.py']), false);

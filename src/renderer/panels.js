@@ -218,23 +218,23 @@ const Panels = (() => {
       const line = s.last || (s.projectDir ? baseName(s.projectDir) : '');
       const picture = window.Shell.picture(s.id);
       it.innerHTML = `<span class="shell-pic">${picture ? '<img alt="">' : icon('chatLines', 'sm')}</span><span class="tx"><span class="tt"></span><span class="ln"></span></span>${pinTag}<span class="t2">${shortAge(s.updated)}</span><span class="dot"></span><span class="acts"><button class="pin-btn" title="${s.pinned ? 'Unpin' : 'Pin to the top'}">${icon('pin', 'xs')}</button><button title="Rename">${icon('pencil', 'xs')}</button><button title="Delete">${icon('trash', 'xs')}</button></span>`;
-      $('.tt', it).textContent = s.title;
+      $('.tt', it).textContent = chatName(s.title);
       $('.ln', it).textContent = line;
       if (picture) $('img', it).src = picture;
       it.title = s.projectDir ? `${s.title}\n${baseName(s.projectDir)}` : s.title;
       applyStatus(it, vLive, s);
       it.onclick = () => openSession(s.id);
-      clickable(it, s.title);
+      clickable(it, chatName(s.title));
       const [pin, ren, del] = $$('.acts button', it);
       pin.onclick = async (e) => { e.stopPropagation(); await api.pinSession(s.id, !s.pinned); s.pinned = !s.pinned; const v = S.views.get(s.id); if (v) v.data.pinned = s.pinned; renderSessions(); };
       ren.onclick = async (e) => {
         e.stopPropagation();
-        const name = await promptBox('Rename session', s.title);
+        const name = await promptBox('Rename chat', chatName(s.title));
         if (name) { await api.renameSession(s.id, name); const v = S.views.get(s.id); if (v) v.data.title = name; if (S.current === s.id) $('#sessionTitle').textContent = name; renderSessions(); }
       };
       del.onclick = async (e) => {
         e.stopPropagation();
-        if (!(await confirmBox('Delete this session?', 'The conversation and its checkpoints are removed. Files in your project are not touched.', 'Delete'))) return;
+        if (!(await confirmBox('Delete this chat?', 'The conversation and its checkpoints are removed. Files in your project are not touched.', 'Delete'))) return;
         await api.deleteSession(s.id);
         window.Shell.forget(s.id);
         const v = S.views.get(s.id); v?.el.remove(); S.views.delete(s.id);
@@ -2060,7 +2060,8 @@ const Panels = (() => {
     let state = 'hidden';
     const waitingCount = v.waiting?.size || 0;
     // Only what needs the user now. An error is already in the chat, and the cost is in Details > Usage.
-    if (waitingCount > 0) {
+    // The card itself stands above the message box; this line is only for when it does not.
+    if (waitingCount > 0 && !$('#approvalDock')?.childElementCount) {
       state = 'approval';
       items.push({ kind: 'approval', text: `Approval needed (${waitingCount}) · Ctrl+Shift+Y` });
     }
@@ -2235,7 +2236,7 @@ const Panels = (() => {
     const waitN = basePool.filter((s) => S.views.get(s.id)?.waiting?.size).length;
     const spent = basePool.reduce((sum, s) => sum + (s.cost || 0), 0);
     head.innerHTML = `<div class="mc-title-group"><h1>Mission Control</h1><p class="muted">${esc(S.project && mcFilter !== 'all-projects' ? baseName(S.project) : 'All projects')} · ${basePool.length} session${basePool.length === 1 ? '' : 's'}${activeN ? ` · ${activeN} running` : ''}${waitN ? ` · ${waitN} waiting` : ''}${spent ? ` · ${fmtCost(spent)} spent` : ''}</p></div>
-      <div class="mc-actions"><button type="button" class="btn sm" id="mcNew">${icon('plus', 'xs')}New session</button><button type="button" class="btn sm" id="mcWorktree">${icon('merge', 'xs')}Parallel worktree</button><button type="button" class="btn sm primary" id="mcExit">Back to IDE</button></div>`;
+      <div class="mc-actions"><button type="button" class="btn sm" id="mcNew">${icon('plus', 'xs')}New chat</button><button type="button" class="btn sm" id="mcWorktree">${icon('merge', 'xs')}Parallel worktree</button><button type="button" class="btn sm primary" id="mcExit">Back to IDE</button></div>`;
     $('#mcNew', head).onclick = async () => { await newSession(); setLens('default'); };
     $('#mcWorktree', head).onclick = () => { newWorktreeSession(); };
     $('#mcExit', head).onclick = () => setLens('default');
@@ -2422,7 +2423,7 @@ const Panels = (() => {
     p.setAttribute('role', 'dialog'); p.setAttribute('aria-modal', 'true'); p.setAttribute('aria-label', 'Command palette');
     const head = h('div', 'pal-head');
     head.innerHTML = icon('search', 'sm');
-    const input = h('input'); input.placeholder = 'Type a command, file name or session…'; input.value = initial;
+    const input = h('input'); input.placeholder = 'Type a command, file name or chat…'; input.value = initial;
     head.appendChild(input);
     const list = h('div', 'list');
     const foot = h('div', 'pal-foot');
@@ -2433,7 +2434,7 @@ const Panels = (() => {
     o.onclick = (e) => { if (e.target === o) close(); };
     /** @type {Array<[string, string, () => unknown, string]>} */
     const commands = [
-      ['New session', 'Ctrl N', () => newSession(), 'plus'],
+      ['New chat', 'Ctrl N', () => newSession(), 'plus'],
       ['Open project folder…', 'Ctrl O', () => pickProject(), 'folderOpen'],
       ['New scratch project', '', () => openScratchProject(), 'folderOpen'],
       ['Toggle light / dark theme', 'Ctrl Shift L', () => toggleTheme(), 'sun'],
@@ -2450,7 +2451,7 @@ const Panels = (() => {
       ['Links you shared', '', () => window.Shell.openPage('activity', 'shared'), 'upload'],
       ['Timeline of this project, and security check', '', () => window.Shell.openPage('activity', 'timeline'), 'history'],
       ['Import a shared session…', '', () => importSession(), 'download'],
-      ['New session in its own git worktree (parallel agent)', '', () => newWorktreeSession(), 'branch'],
+      ['New chat in its own git worktree', '', () => newWorktreeSession(), 'branch'],
       ['Lessons learned', '', () => lessonsBox(), 'brain'],
       ['Dream Mode: Morning Brief and run now', '', () => dreamBox(), 'moon'],
       ['Reconnect MCP servers', '', async () => { const st = await api.mcpReconnect(); toast(`MCP: ${st.filter((x) => x.status === 'connected').length}/${st.length} connected`); }, 'refresh'],
@@ -2473,11 +2474,11 @@ const Panels = (() => {
       ['Open Interactive Terminal', '', () => switchTab('terminal'), 'terminal'],
       ['Open Tasks & Schedules', '', () => switchTab('tasks'), 'list'],
       ['Open Session Changes', '', () => switchTab('changes'), 'diff'],
-      ['Open Codebase Impact Map', '', () => switchTab('map'), 'network'],
+      ['Open Code Map', '', () => switchTab('map'), 'network'],
       ['Open Session Usage & Telemetry', '', () => switchTab('usage'), 'gauge'],
       ['Workspace: Focus mode (zen chat)', 'Ctrl Shift F', () => setLens(S.lens === 'focus' ? 'default' : 'focus'), 'minimize'],
       ['Workspace: Studio wide workbench', 'Ctrl Shift S', () => setLens(S.lens === 'studio' ? 'default' : 'studio'), 'panelRight'],
-      ['Workspace: Mission Control fleet deck', 'Ctrl Shift M', () => setLens(S.lens === 'mission' ? 'default' : 'mission'), 'grid'],
+      ['Workspace: Mission Control', 'Ctrl Shift M', () => setLens(S.lens === 'mission' ? 'default' : 'mission'), 'grid'],
       ['Initialize project memory (DROPs.md)', '/init', () => sendText('/init'), 'bookmark'],
       ['Review uncommitted changes', '/review', () => sendText('/review'), 'eye'],
     ];
@@ -2524,7 +2525,7 @@ const Panels = (() => {
     };
     input.oninput = () => { idx = 0; draw(); };
     input.onkeydown = (e) => {
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
       else if (e.key === 'ArrowDown') { idx = Math.min(items.length - 1, idx + 1); e.preventDefault(); $$('.opt', list).forEach((x, j) => x.classList.toggle('on', j === idx)); $$('.opt', list)[idx]?.scrollIntoView({ block: 'nearest' }); }
       else if (e.key === 'ArrowUp') { idx = Math.max(0, idx - 1); e.preventDefault(); $$('.opt', list).forEach((x, j) => x.classList.toggle('on', j === idx)); $$('.opt', list)[idx]?.scrollIntoView({ block: 'nearest' }); }
       else if (e.key === 'Enter') { const it = items[idx]; if (it) { close(); it.run(); } }

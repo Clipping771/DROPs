@@ -277,3 +277,41 @@ test('an old tab that DROPs opens again for the phone view is no problem of the 
     assert.match(page.text, /Could not reopen/, 'it is still said');
   } finally { await browser.act(id, { action: 'close' }); await stop(now); }
 });
+
+// A free model, asked to "remove files nobody needs", deleted the owner's own notes (28 December 2026).
+test('a clean-up leaves the notes of a person, unless the user names them', async () => {
+  const files = { 'index.js': "console.log('a');\n", 'notes-owner.txt': 'Call the bank on Monday.\n', 'old.bak': 'x', 'tmp/list.txt': 'x', 'empty.txt': '' };
+  const calls = [use('d1', 'delete_file', { path: 'notes-owner.txt' }), use('d2', 'delete_file', { path: 'old.bak' }), use('d3', 'delete_file', { path: 'tmp/list.txt' }),
+    use('d4', 'delete_file', { path: 'empty.txt' }), say('Cleaned up; notes-owner.txt is kept.')];
+  await job(files, 'Clean up this project: remove files nobody needs.', calls, ({ dir, result }) => {
+    assert.match(result('d1').content, /only the user knows whether someone still needs it/);
+    assert.deepEqual(Object.keys(files).filter((f) => fs.existsSync(path.join(dir, f))), ['index.js', 'notes-owner.txt']);
+  });
+  for (const words of ['Delete notes-owner.txt', 'delete my notes please', 'Remove all .txt files', 'shob kichu muche dao']) {
+    await job(files, words, [calls[0], say('Deleted.')], ({ dir }) => assert.ok(!fs.existsSync(path.join(dir, 'notes-owner.txt')), words));
+  }
+});
+
+// A free model made two saves at once safe and kept the empty catch: a damaged file was still wiped by the next save.
+test('a damaged data file that is read as empty and written over is named', () => {
+  const lost = (code) => silentSlips(code).filter((s) => /read as empty/.test(s)).length;
+  for (const code of [
+    "async function add(file,item){let a=[];try{a=JSON.parse(await fs.readFile(file,'utf8'))}catch{}\n a.push(item);await fs.writeFile(file,JSON.stringify(a));}",
+    "function load() {\n  try {\n    return JSON.parse(fs.readFileSync(FILE, 'utf8'));\n  } catch (e) {\n    return [];\n  }\n}\nconst save = (l) => fs.writeFileSync(FILE, JSON.stringify(l));",
+    "try { a = JSON.parse(await fs.readFile(file, 'utf8')); } catch { a = {}; }\nawait fs.writeFile(tmp, x); await fs.rename(tmp, file);",
+  ]) assert.equal(lost(code), 1, code);
+  for (const code of [
+    "try { a = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }\nfs.writeFileSync(file, x);",
+    "try { a = JSON.parse(fs.readFileSync(config, 'utf8')); } catch {}\nfs.writeFileSync(report, x);",
+    "try { a = JSON.parse(text); } catch {}\nfs.writeFileSync(file, x);",
+  ]) assert.equal(lost(code), 0, code);
+});
+
+// A free model lowered scrypt from its default to N: 16, because the last check allowed each case 1.5 seconds.
+test('a password hash made weak is named, and the last check asks for fewer inputs, not for weaker work', () => {
+  const weak = (code) => silentSlips(code).filter((s) => /easy to guess/.test(s)).length;
+  for (const code of ['const O = { N: 16, r: 8, p: 1 };\ncrypto.scryptSync(p, s, 32, O);', 'scrypt(p, s, 32, { cost: 2 ** 10 }, cb)', "crypto.pbkdf2Sync(p, s, 1_000, 32, 'sha256')"]) assert.equal(weak(code), 1, code);
+  for (const code of ['crypto.scryptSync(p, s, 32);', 'crypto.scryptSync(p, s, 32, { N: 16384, r: 8, p: 1 });', 'scrypt(p, s, 32, { N: 2 ** 15 }, cb)', "crypto.pbkdf2Sync(p, s, 210000, 32, 'sha512')", 'const box = { N: 16 };',
+    "const { test } = require('node:test');\ncrypto.scryptSync(p, s, 32, { N: 16 });"]) assert.equal(weak(code), 0, code);
+  assert.match(fs.readFileSync(path.join(__dirname, '../src/main/agent-completion.js'), 'utf8'), /take fewer inputs; never make the work itself weaker/);
+});

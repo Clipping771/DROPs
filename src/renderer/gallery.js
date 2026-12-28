@@ -43,7 +43,7 @@
     glass.append(
       UI.IconButton({ icon: 'menu', label: 'Menu' }),
       UI.IconButton({ icon: 'search', label: 'Search' }),
-      UI.IconButton({ icon: 'panelRight', label: 'Session details' }),
+      UI.IconButton({ icon: 'panelRight', label: 'Chat details' }),
       UI.TextButton({ text: 'Undo to checkpoint' }),
       UI.SegmentedControl({
         activeId: 'preview',

@@ -59,6 +59,9 @@ const copy = ${JSON.stringify(COPY_MARK)};
 if (copy) process.chdir(path.resolve(copy));
 const own = require('node:module').createRequire(path.resolve('qa.js'));
 const lost = (m) => Object.assign(new Error(m), { lost: true });
+// assert.rejects does not look at an error that is thrown at once. A spec says "refused with an error", not which of the two.
+const rejects = assert.rejects;
+assert.rejects = (what, ...rest) => rejects(typeof what === 'function' ? async () => what() : what, ...rest);
 async function load(name) {
   const base = path.resolve(String(name));
   const file = ['', '.js', '.cjs', '.mjs', '/index.js'].map((x) => base + x).find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } });

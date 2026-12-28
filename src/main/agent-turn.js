@@ -101,6 +101,18 @@ function noteUserRequest(session, t) {
 /** A question about how something on a web page moves. Small models fetch the page's code for it and never look. */
 const asksAboutMotion = (text) => /https?:\/\//i.test(text) && /\b(?:animat\w*|motion|moves?|moving|movement|nore|norche|norachora|ghore|ghurche)\b|অ্যানিমেশন|এনিমেশন|নড়ে|নড়ে|ঘোরে/i.test(text);
 
+/** Before a new page: the need in a few lines and a picture of real ones. Without an answer the work starts as before. */
+async function pageStudy(session, t, userBlocks) {
+  const model = t.opts.model || session.data.model;
+  // Written requirements say what is needed already.
+  if (!model || typeof session.requestModel !== 'function' || specPlanNote(session.data.projectDir, t.text)) return;
+  const mayLook = (t.opts.mode === 'yolo' || session.alwaysAllow?.has('search')) && require('./harness-discipline').canSeeImages(model);
+  const study = await require('./design-study').forPage(session, t.text, { model, signal: t.signal, mayLook, say: (words) => session.emit('doing', { text: words }) });
+  if (!study) return;
+  userBlocks.push({ type: 'text', text: study.text });
+  if (study.image) userBlocks.push({ type: 'image', source: study.image.source, _toolImage: true });
+}
+
 async function buildUserBlocks(session, t, images) {
   const { text, s, signal } = t;
   if (t.wake) {
@@ -128,6 +140,7 @@ async function buildUserBlocks(session, t, images) {
   t.lookWork = !s.hostedReview && !session.data.bitGuardrails && !isReviewMode(t.opts.mode) && !images.length && require('./design-idea').isLookWork(text);
   if (t.lookWork) session.data.lookWork = true;
   if (t.lookWork) userBlocks.push({ type: 'text', text: require('./design-idea').brief(session.data, text, { taste: s.lessons !== false }) });
+  if (t.lookWork && (!session.data.designIdea || require('./design-idea').isAnew(text)) && !t.opts.scheduleId && !session.data.isSubagent) await pageStudy(session, t, userBlocks);
   if (asksAboutMotion(text) && require('./browser').available()) userBlocks.push({ type: 'text', text: '[DROPs] To see how something on a page moves: `browser` open the address, then `browser` action `watch` (give a target for one part of the page). It shows the movement as pictures in a row. Do this first and answer from it; fetching the page or its frames does not show movement.' });
   // Repo instruction files the user has not trusted stay out of the prompt: say so once per session.
   if (!session._untrustedInstructionsNoticed && !session.data.bitGuardrails && s.trustedInstructionHashes !== undefined) {

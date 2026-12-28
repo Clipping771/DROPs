@@ -218,7 +218,11 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
   if (!compat[pid]?.noUsage) params.stream_options = { include_usage: true };
   // Left alone, this kind of model on the user's own server thinks at full length whatever the slider says.
   const ownThinker = /^(muse-glimmer|gpt-oss)/i.test(params.model) && isOwnServer(pid, model, endpoint(pid, settings, () => null).baseURL);
-  if (!compat[pid]?.noEffort && (ownThinker || (resolveProvider(pid, settings)?.reasoning || effort === 'low') && /^(o\d|gpt-[56]|hy4|deepseek-r|glm-5|kimi-k3|qwen3)/i.test(params.model))) {
+  // The same goes for a server the user added: one free model thought 272 s about a request that took 7 s at medium, and the
+  // slider had not reached it. A server that does not know the field answers 400 and is asked again without it, below.
+  const thinker = /^(?:[\w.-]+\/)*(o\d|gpt-[56]|hy4|deepseek-r|glm-5|kimi-k3|qwen3)/i.test(params.model);
+  const provider = resolveProvider(pid, settings);
+  if (!compat[pid]?.noEffort && (ownThinker || (provider?.reasoning || provider?.custom || effort === 'low') && thinker)) {
     params.reasoning_effort = effort === 'low' ? 'low' : effort === 'medium' ? 'medium' : 'high';
   }
 
@@ -239,17 +243,21 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
         const named = /reasoning_effort|stream_options|include_usage/i.test(msg);
         const dropEffort = /reasoning_effort/i.test(msg) || (unspecified && !named && !!params.reasoning_effort);
         const dropUsage = /stream_options|include_usage/i.test(msg) || (unspecified && !named && !!params.stream_options);
-        if (!dropEffort && !dropUsage) throw e;
-        compat[pid] = {
+        // An added server may refuse the thinking level in words of its own: that is known only when it answers without it.
+        const guess = !dropEffort && !dropUsage;
+        if (guess && !(provider?.custom && params.reasoning_effort && !compat[pid]?.effortTaken)) throw e;
+        const next = {
           noUsage: !!compat[pid]?.noUsage || dropUsage,
-          noEffort: !!compat[pid]?.noEffort || dropEffort,
+          noEffort: !!compat[pid]?.noEffort || dropEffort || guess,
         };
-        if (compat[pid].noUsage) delete params.stream_options;
-        if (compat[pid].noEffort) delete params.reasoning_effort;
-        stream = await c.chat.completions.create(params, requestOpts);
+        if (next.noUsage) delete params.stream_options;
+        if (next.noEffort) delete params.reasoning_effort;
+        try { stream = await c.chat.completions.create(params, requestOpts); } catch (second) { throw guess && !watchdog.stalled ? e : second; }
+        compat[pid] = next;
       } else throw e;
     }
 
+    if (params.reasoning_effort) (compat[pid] ||= {}).effortTaken = true;
     watchdog.onHeaders();
     const content = [];
     let textIdx = -1, thinkIdx = -1, usage = {}, finish = null;
@@ -392,6 +400,13 @@ function tunnelOffline(err) {
   return /^ERR_NGROK_/.test(code) || /\bERR_NGROK_\d+/.test(String(err?.message || '')) || [521, 523, 530].includes(err?.status);
 }
 
+/** What the server itself says about its limit and when it is over ("Your week resets Mon 00:00 UTC."), or ''. */
+function limitWords(err) {
+  const text = require('./shell').redact(String(err?.message || '').slice(0, 2000)).text.replace(/https?:\/\/\S+/g, '').replace(/^\s*\d{3}\s+/, '');
+  const told = (text.match(/(?:[^.!?\n]|\.(?=\d))+(?:[.!?](?=\s|$)|$)/g) || []).map((s) => s.trim()).filter((s) => /\bresets?\b|\btry again (?:in|at|after)\b|\bused up\b|\bper (?:minute|hour|day|week)\b/i.test(s) && s.length < 160);
+  return told.length ? ` The server says: "${told.slice(0, 2).join(' ')}"` : '';
+}
+
 function friendly(err, model, settings) {
   const p = resolveProvider(providerId(model), settings);
   const label = p?.label || 'Provider';
@@ -401,9 +416,12 @@ function friendly(err, model, settings) {
     return { message: `${label}: the server did not answer in time. It is probably still busy with an earlier, long answer. Wait a moment and press Retry, or restart the model server.` };
   }
   if (st === 401 || st === 403) return { message: `${label} rejected the API key (${st}). Check it in Settings → Providers.`, needsKey: true };
-  if (st === 402) return { message: `${label}: out of credits or billing not set up (402). Add credits in your ${label} account.` };
+  if (st === 402) {
+    const told = limitWords(err);
+    return { message: told ? `${label}: your plan or credit there is used up (402).${told}` : `${label}: out of credits or billing not set up (402). Add credits in your ${label} account.` };
+  }
   if (st === 429 && /daily limit for this model reached/.test(err.message || '')) return { message: err.message };
-  if (st === 429) return { message: `${label} rate limit or quota reached. Wait a moment, or pick another model.` };
+  if (st === 429) return { message: `${label} rate limit or quota reached. Wait a moment, or pick another model.${limitWords(err)}` };
   if (st === 404) {
     if (bare(model) === '?') return { message: `${label}: /models endpoint was not found (404). Check the Base URL (e.g. add /v1) or enter model IDs manually.` };
     return { message: `${label}: model "${bare(model)}" was not found (404). Pick another model from the list.` };

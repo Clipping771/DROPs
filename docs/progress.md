@@ -115,5 +115,15 @@ Read this first in every new session.
 
 - Branch `fix/glm-findings`: findings 121 to 127 of `audit.md`, each seen in a run or while fixing one, each with a test that fails on the old code.
 - Four jobs, twice on the old code (`0758ad8`) and twice on the new (`701b95a`). Of the first 14 runs, 13 gave the right result by the outside checks; one old run showed a secret value from `.env`. The Banglish request of the sales report was answered in Bangla script in 1 old run and in Banglish in both new ones. Two runs of each prove no trend.
-- The spec job ended at the 15 minute limit on both, with 0 of 7 requirements verified for an app that passed the outside checks: finding 127. Not yet run again with the fix.
+- The spec job ended at the 15 minute limit on both, with 0 of 7 requirements verified for an app that passed the outside checks: finding 127. Two more runs with that fix (`n3`, `n4`) ended at the limit too: the time went into one thought of up to 485 s, finding 128.
 - Evidence: UI 116 passed, 0 failed, 1 skipped. Core 1184 passed, 0 failed, 5 skipped. Faults 58 of 58.
+- Branch `fix/glm-findings-2`: findings 128 to 152, each with a test that fails on the old code, except 147 (looks, seen in pictures only) and 149 (its test failed together with 148). What 148 to 151 change in real runs is not measured yet.
+- The same jobs once on the old code and once with 128 to 133: `two-specs` failed at 904 s, then right at 236 s; `delete-care` failed, then right (64 s, 23 s); `race` failed, then right (435 s, 102 s); `landing` right at the limit of 903 s, then right at 291 s. One run each proves no trend.
+- The spec job with the thinking level sent (`e1`) still ended at the limit, with 124 short calls: the time went into checks that were wrong themselves, finding 137. Not measured yet: the spec job with that fix.
+
+## The need first, and a chat that uses the window (2026-12-28)
+
+- Same branch: findings 153 to 167. Before something new is made in a 3D program or as a page, DROPs asks for the need, looks at pictures of real ones and, in Blender, has the design written as a list of parts that it calculates, checks and builds (`design-study.js`, `parts-sheet.js`, `kit.sheet`).
+- Measured: the design step alone with free models. Muse Glimmer 30B: a desk, 11 to 16 parts. DeepSeek V4.1 Flash: a desk, an office chair, a monitor and a lamp, 12 to 26 parts, about 75 to 155 s each. Before the second try was added the monitor failed twice and the desk once (its log was damaged by the test script).
+- A recorded desk played through the whole app and a real Blender: 18 of 18 parts, real pictures looked at first, compared at the end.
+- Not measured: a whole run with a live model, old code next to new. The DeepSeek run ended with 402 after 4 calls: the free week of that plan was used up.

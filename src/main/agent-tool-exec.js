@@ -341,6 +341,7 @@ function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
     return;
   }
   if (u.name === 'delete_file' && !isError && (prep.madeHere || keys.every((k) => run.createdFiles.has(fileKey(k))))) {
+    for (const k of keys) (run.removedOwn ||= new Set()).add(k);
     scratchDeleted(run, keys);
     settleDeletedScripts(session.data, run);
   } else {
@@ -371,6 +372,11 @@ function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
   }
 }
 
+/** A page without what follows ? or #; empty when the address is none. */
+function pageOf(url) {
+  try { const u = new URL(url); return u.origin + u.pathname; } catch { return ''; }
+}
+
 /** Browser steps: looking at the app counts as the UI check; what it showed stays open until fixed. */
 async function trackBrowser(session, { u, run, ctx }, res, isError, text) {
   // Looking at the app in the browser after the last page change counts as the UI check.
@@ -387,8 +393,11 @@ async function trackBrowser(session, { u, run, ctx }, res, isError, text) {
   if (u.input.action !== 'close') await session.emitFrame(session.data.projectDir, u.input.action);
   let issue = pageProblem(res, run);
   if (issue && run.edited && await require('./old-page').deadBefore(session, run, issue, ctx?.signal)) issue = null; // as before this request
-  if (issue) run.uiIssue = issue;
-  // Only a click or Enter that worked clears it; re-opening a page proves nothing.
+  const loads = ['open', 'reload'].includes(u.input.action), page = loads ? pageOf(res?.url || u.input.url) : '';
+  if (issue) { run.uiIssue = issue; run.issueOnLoad = page ? { page, gen: run.cross?.gen } : null; }
+  // Only a click or Enter that worked clears it; re-opening a page proves nothing. But a fault that came with the page
+  // itself is gone when that page comes without it after a change.
+  else if (!isError && page && run.uiIssue && run.issueOnLoad?.page === page && run.issueOnLoad.gen !== run.cross?.gen) run.uiIssue = null;
   else if (!isError && !res?.still && ['click', 'double_click', 'press'].includes(u.input.action)) run.uiIssue = null;
   // A plain site has no tests or build: using the page and seeing it work is its real check.
   if (!isError && ['click', 'double_click', 'press', 'fill', 'play'].includes(u.input.action)) run.pageUsed = true;
@@ -563,6 +572,10 @@ function runPreparedTool(session, call) {
     if (prep.preview) meta.diff = prep.preview;
     session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: prep.summary, diff: prep.preview });
     if (prep.kind !== 'read') {
+      if (u.name === 'delete_file' && !prep.madeHere && !prep.scratchFolder && !needsApproval(session, u, prep, { mode: session.data.mode, cmd: '', dangerous: false, autoCheck: false, allowHit: false, isFetch: false })) {
+        const kept = require('./own-notes').keepReason(`${require('./user-goal').goalText(session.data, 8000)} ${session.data.lastUserGoal?.full || ''}`, path.relative(session.data.projectDir, prep.abs), fs.statSync(prep.abs, { throwIfNoEntry: false })?.size);
+        if (kept) return fail(kept);
+      }
       const refused = await authorize(session, call, prep);
       if (refused) return refused;
     }
@@ -578,4 +591,4 @@ function runPreparedTool(session, call) {
   });
 }
 
-module.exports = { pageProblem, trackEdit, runPreparedTool, keepNamedScreenshot, assessRisk, needsApproval };
+module.exports = { pageProblem, trackBrowser, trackEdit, runPreparedTool, keepNamedScreenshot, assessRisk, needsApproval };

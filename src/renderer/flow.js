@@ -98,6 +98,9 @@ window.Flow = (() => {
       stop.running = stop.tools.some((t) => t.classList.contains('running'));
       const paths = new Set(stop.tools.map((t) => t.dataset.path || t.dataset.sum).filter(Boolean)).size;
       let label = word(stop.kind);
+      // A program over MCP has a name: "Blender", not "Tool".
+      const programs = new Set(stop.tools.map((t) => (nameOf(t).startsWith('mcp__') ? mcpWords(nameOf(t))[0] : '')));
+      if (stop.kind === 'other' && programs.size === 1 && !programs.has('')) label = [...programs][0];
       if (stop.kind === 'edit' && edited && failed) label = word('again');
       if (stop.kind === 'test' && stop.bad) { label = word('testbad'); failed = true; }
       if (['edit', 'create'].includes(stop.kind)) edited = true;
@@ -122,7 +125,7 @@ window.Flow = (() => {
   const away = (v) => on && !!v?.flow && (!!v.flow.head || (v.flow.stop !== null && v.busy));
   function latest(v) { if (v.flow && !atLatest(v)) { v.flow.head = null; v.flow.stop = null; if (v === currentView()) draw(); } }
 
-  function openTurn(v, i, stop = null, reading = false) {
+  function openTurn(v, i, stop = null, reading = false, fromBelow = false) {
     let turns = turnsOf(v);
     const turn = turns[i];
     if (!turn) return;
@@ -140,6 +143,8 @@ window.Flow = (() => {
     // at work, the newest starts at its top too: its end would be a jump over the whole answer.
     if (at.head || stop !== null || (reading && !v.busy)) { setChatFollow(v, false); draw(); wrap.scrollTop = 0; v.scroll.top = 0; updateFloatIsland(); }
     else { draw(); autoScroll(v, true); updateFloatIsland(); }
+    // Scrolled up into an older request: reading goes on at its end, right above where it came from.
+    if (fromBelow && wrap.scrollHeight > wrap.clientHeight) { setChatFollow(v, false); wrap.scrollTop = wrap.scrollHeight; v.scroll.top = wrap.scrollTop; updateFloatIsland(); }
   }
   /** Brings any element of a chat on screen: its request, and its step when it is part of one. */
   function show(el) {
@@ -228,6 +233,22 @@ window.Flow = (() => {
 
   // ---------- drawing ----------
   const mark = (el, name, yes) => { if (el.classList.contains(name) !== yes) el.classList.toggle(name, yes); };
+  /** What was made in a program (Blender, Unity) stands with the answer as a picture: the last one its steps brought. */
+  function drawMade(turn, stops, done) {
+    const body = turn.els.filter((el) => el.classList.contains('agent-turn-row')).at(-1)?.querySelector(':scope > .agent-turn-body');
+    if (!body) return;
+    const from = done ? stops.flatMap((s) => s.tools).filter((t) => nameOf(t).startsWith('mcp__') && !/This step has NOT run yet/.test(outputOf(t))).map((t) => [...t.querySelectorAll(':scope > .tool-shots img')].at(-1)).filter(Boolean).at(-1) : null;
+    const old = /** @type {HTMLImageElement | null} */ (body.querySelector(':scope > .flow-made > img'));
+    if (!from) { old?.parentElement?.remove(); return; }
+    const src = /** @type {HTMLImageElement} */ (from).src;
+    if (old) { if (old.src !== src) old.src = src; return; }
+    const box = h('div', 'flow-made'), img = h('img');
+    img.src = src; img.alt = bn() ? 'যা বানানো হয়েছে তার ছবি' : 'Picture of what was made';
+    img.onclick = () => openImageLightbox(img);
+    box.appendChild(img);
+    const answer = body.querySelector(':scope > .chat-answer');
+    if (answer) answer.before(box); else body.append(box);
+  }
   function drawStage(v, turns, i) {
     const at = spot(v), turn = turns[i], stops = stopsOf(turn), last = i === turns.length - 1, busy = v.busy && last;
     if (typeof at.stop === 'number' && at.stop >= stops.length) at.stop = null;
@@ -279,6 +300,7 @@ window.Flow = (() => {
       }
     }
     for (const el of turn.els) if (el.matches('.is-comparison') || el.querySelector?.('.is-comparison')) for (const g of el.matches('.is-comparison') ? [el] : el.querySelectorAll('.is-comparison')) compare(g);
+    drawMade(turn, stops, !busy);
     mark(v.el, 'flow-side', !stop && turn.els.filter((el) => el.classList.contains('flow-compared')).length === 1);
     drawFilm(v, turn, stops, busy, shown, last);
     return stops;
@@ -451,18 +473,27 @@ window.Flow = (() => {
       if (to === undefined || !tabs[to]) return;
       e.preventDefault(); seek(tabs[to]); film.querySelector('[aria-selected="true"]')?.focus();
     });
-    // The wheel turns the cards only where there is nothing to scroll.
-    let turned = 0;
+    // The whole chat is one way up and down: at the upper or lower end of a request the wheel goes on to the next one.
+    // Not with the same turn of the wheel that reached the end, so nobody flies past it.
+    let turned = 0, moved = 0;
     deck.addEventListener('wheel', (e) => {
       const v = currentView();
       if (!on || !v || e.ctrlKey || Math.abs(e.deltaY) < 8) return;
       const inside = wrap.contains(/** @type {Node} */ (e.target));
-      if (inside && wrap.scrollHeight > wrap.clientHeight + 2) return;
-      if (inside && (/** @type {Element} */ (e.target)).closest('pre, .diff, .flow-list')) return;
-      if (e.timeStamp - turned < 420) return;
+      const up = e.deltaY < 0, room = (/** @type {Element} */ el) => (up ? el.scrollTop > 1 : el.scrollHeight - el.clientHeight - el.scrollTop > 1);
+      const long = wrap.scrollHeight > wrap.clientHeight + 2;
+      if (inside) {
+        // Something under the pointer that still scrolls by itself: a long list, a big piece of code.
+        for (let el = /** @type {Element | null} */ (e.target); el && el !== wrap; el = el.parentElement) {
+          if (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY) && room(el)) { moved = e.timeStamp; return; }
+        }
+        if (long && room(wrap)) { moved = e.timeStamp; return; }
+        if (e.timeStamp - moved < 260) { moved = e.timeStamp; return; }
+      }
+      if (e.timeStamp - turned < 420) { moved = e.timeStamp; return; }
       const turns = turnsOf(v), i = where(v, turns) + Math.sign(e.deltaY);
       if (i < 0 || i >= turns.length) return;
-      turned = e.timeStamp; openTurn(v, i, null, true);
+      turned = moved = e.timeStamp; openTurn(v, i, null, true, inside && up);
     }, { passive: true });
     // Measured here, after the layout: asking for the width while drawing made the page lay itself out twice.
     new ResizeObserver((seen) => { const w = seen.at(-1).contentRect.width; if (w && w !== filmWidth) { filmWidth = w; fitNames(); } }).observe(film);

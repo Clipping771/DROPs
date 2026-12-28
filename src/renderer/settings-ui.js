@@ -9,9 +9,9 @@ window.SettingsUI = (() => {
   "docs": { "url": "https://example.com/mcp", "trust": true }
 }`;
   const SHORTCUTS = [
-    ['Command palette', 'Ctrl K'], ['New session', 'Ctrl N'], ['Open project', 'Ctrl O'], ['Settings', 'Ctrl ,'],
-    ['Toggle sidebar', 'Ctrl B'], ['Toggle right panel', 'Ctrl J'], ['Split view (two sessions)', 'Ctrl \\'], ['Focus the message box', 'Ctrl L'],
-    ['Light / dark theme', 'Ctrl Shift L'], ['Focus mode (zen chat)', 'Ctrl Shift F'], ['Studio mode (wide workbench)', 'Ctrl Shift S'], ['Mission Control (fleet deck)', 'Ctrl Shift M'],
+    ['Command palette', 'Ctrl K'], ['New chat', 'Ctrl N'], ['Open project', 'Ctrl O'], ['Settings', 'Ctrl ,'],
+    ['Toggle sidebar', 'Ctrl B'], ['Toggle right panel', 'Ctrl J'], ['Two chats side by side', 'Ctrl \\'], ['Focus the message box', 'Ctrl L'],
+    ['Light / dark theme', 'Ctrl Shift L'], ['Focus mode', 'Ctrl Shift F'], ['Studio mode', 'Ctrl Shift S'], ['Mission Control', 'Ctrl Shift M'],
     ['Inline AI edit in editor', 'Ctrl K'], ['Save file in editor', 'Ctrl S'], ['Cycle permission mode', 'Shift Tab'],
     ['New line in a message', 'Shift Enter'], ['Stop the agent', 'Esc'], ['While the agent works: queue a message for later (Enter sends now)', 'Ctrl Enter'],
   ];
@@ -102,7 +102,7 @@ window.SettingsUI = (() => {
         ${say('At fixed points of the work, run these hooks:', 'SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop. Each gets the event as JSON on stdin. Exit code 2 blocks, and what it prints to stderr is the reason; stdout is added as context.', { below: `${area('setHooks', 'Hooks (JSON)', 5, '{"hooks": {"PostToolUse": [{"matcher": "write_file|edit_file", "command": "npm run lint --silent"}]}}')}${status('hooksErr')}` })}
         ${say('Each file in your commands folder is a /command.', '<code>.drops/commands/review-pr.md</code> becomes <code>/review-pr</code>. <code>$ARGUMENTS</code> is what you type after it.', { acts: act('openUserCmds', 'Open my folder') + act('openProjCmds', 'Open project folder'), find: 'slash commands' })}
         <h3>Time limits</h3>
-        ${say(`A command may run for ${field('setToolTimeoutSeconds', 'Shell tool timeout (seconds)', 'type="number" min="0" max="600" step="1"')} seconds.`, '0 uses the default. A single call can ask for up to 600.', { find: 'timeout' })}
+        ${say(`A command may run for ${field('setToolTimeoutSeconds', 'Shell tool timeout (seconds)', 'type="number" min="1" max="600" step="1" placeholder="usual"')} seconds.`, 'Empty: the usual time. A single call can ask for up to 600.', { find: 'timeout' })}
         ${say('Single providers and models can wait differently:', 'In milliseconds: connectionTimeoutMs, responseHeaderTimeoutMs, firstTokenTimeoutMs, streamStallMs, requestTimeoutMs. Use providers for a provider ID, or models for a full model ID.', { below: `${area('setProviderTimeouts', 'Provider and model overrides', 4, '')}<span class="set-say err-text" id="setTimeoutError" role="status" hidden></span>`, find: 'timeout' })}
         <h3>Errors from production</h3>
         ${say(`For errors in production, DROPs ${pick('setHealLevel', 'Self-Healing Production', [['H0', 'watches'], ['H1', 'tries a fix aside'], ['H2', 'tests it on a few'], ['H3', 'fixes more itself']])}.`)}
@@ -291,7 +291,7 @@ window.SettingsUI = (() => {
     const timeoutField = $('#setProviderTimeouts', m);
     timeoutField.placeholder = '{"models":{"custom:my-model":{"firstTokenTimeoutMs":300000}}}';
     timeoutField.value = Object.keys(s.providerTimeouts || {}).length ? JSON.stringify(s.providerTimeouts, null, 2) : '';
-    val('#setToolTimeoutSeconds', s.toolTimeoutSeconds || 0);
+    val('#setToolTimeoutSeconds', s.toolTimeoutSeconds || '');
     val('#setOllamaUrl', s.ollamaUrl || 'http://127.0.0.1:11434'); val('#setOllamaCtx', s.ollamaCtx || ''); val('#setSandboxImg', s.sandboxImage || 'node:22-bookworm'); val('#setOsSandbox', s.osSandbox || 'off');
     val('#setPredictLevel', s.predictEnabled === false ? 'off' : (s.predictLevel || 'L1'));
     val('#setHealLevel', s.healLevel || 'H1');
