@@ -169,6 +169,21 @@ How to read the marks:
 | 150 | "Build it with Three.js" was held to be a file `three.js` that was never changed: right work called unfinished | `g-3d-car`, `g-3d-room` m2 | Fixed: a library is no file unless the project has one of that name. `harness-discipline.test.js` |
 | 151 | A fault that came with the page stayed on the card although the changed page loaded without it | `g-3d-room` m2: clean loads after the change | Fixed: gone with the first clean load after a change; the fault of a click still needs the click. `harness-discipline.test.js` |
 | 152 | Choices of a question sent as objects were refused: one request lost | a scripted run | Fixed: taken as their words. `capabilities.test.js` |
+| 153 | The chat was a narrow column in a wide window and looked small | the owner's report, seen at 1536 px | Fixed: it uses the window, and the box you type in has the same edges at every size. `ui.test.js` |
+| 154 | The wheel did nothing over the edges of the chat, the title and the box you type in | the owner's report | Fixed: it scrolls the chat from anywhere in the page. `ui.test.js` |
+| 155 | "Make a table for a PC" gave four sticks and a plate: nobody asked what it is for, how big such a thing is or what real ones look like | the owner's report, runs of `bo-desk` | Fixed: before something new is made in a 3D program or as a page, DROPs asks for the need in a few lines, looks at pictures of real ones and keeps both for the last check. `design-study.test.js` |
+| 156 | A small model writes scene code by hand: half sizes, floating parts | `bo-desk` new1: the plate hung in the air, the table was half as big | Fixed: it gives a list of parts, DROPs calculates where they stand, checks gaps, overlaps and sizes, and builds them. `design-study.test.js` |
+| 157 | The picture of a real one was trimmed away after one step, so the result was never held against it | `bo-desk` new1 | Fixed: it is shown again at the last look |
+| 158 | Work in a connected program did not count for the plan: right steps were called "not done" | `bo-desk` new1 | Fixed. `harness-discipline.test.js`, `design-study.test.js` |
+| 159 | A tool name the model made up was answered with "its server is not connected": the open program was left alone and a script file written instead | `bo-desk` old1 | Fixed: the real tools are named. `design-study.test.js` |
+| 160 | "Legs/frame objects created" in a plan was taken for a command to run | `bo-desk` new1 | Fixed |
+| 161 | A picture of a step was 110 px high, a picture of what was made did not stand with the answer | seen on screen | Fixed. `ui.test.js` |
+| 162 | The working line said the program's name twice ("Blender: Blender: ...") | seen on screen | Fixed |
+| 163 | Esc on the open "+" menu or the search stopped the whole work | seen on screen | Fixed: an Esc closes one thing. `ui.test.js` |
+| 164 | What was made stood as a dot in the picture: the start camera of a new Blender scene is 11 m away | a recorded design played through the app and a real Blender | Fixed: camera, light and the 3D window go to it, only where nobody has set up a scene. Checked in Blender 5.3, no automatic test |
+| 165 | A model that thought until its room for the answer was used up gave no design at all | the monitor, twice | Fixed: asked once more for a shorter list. `design-study.test.js` |
+| 166 | The feet of a star base were called "in the same place"; arm rests hung beside a soft seat | the office chair | Fixed. `design-study.test.js` |
+| 167 | A used up free plan was told as "Add credits", though the server had said when the plan starts again | a run that ended with 402 | Fixed: its own words are shown. `provider-timeout.test.js` |
 
 ## Part 3: subsystem by subsystem
 

@@ -2525,7 +2525,7 @@ const Panels = (() => {
     };
     input.oninput = () => { idx = 0; draw(); };
     input.onkeydown = (e) => {
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
       else if (e.key === 'ArrowDown') { idx = Math.min(items.length - 1, idx + 1); e.preventDefault(); $$('.opt', list).forEach((x, j) => x.classList.toggle('on', j === idx)); $$('.opt', list)[idx]?.scrollIntoView({ block: 'nearest' }); }
       else if (e.key === 'ArrowUp') { idx = Math.max(0, idx - 1); e.preventDefault(); $$('.opt', list).forEach((x, j) => x.classList.toggle('on', j === idx)); $$('.opt', list)[idx]?.scrollIntoView({ block: 'nearest' }); }
       else if (e.key === 'Enter') { const it = items[idx]; if (it) { close(); it.run(); } }

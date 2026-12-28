@@ -699,7 +699,8 @@ window.DROPS_SHORTCUTS = { DEFAULT_SHORTCUTS, formatShortcutEvent, getShortcutCo
       if (inTerm) return;
       e.preventDefault(); $('#input').focus();
     }
-    else if (e.key === 'Escape' && !document.querySelector('.overlay, .settings-page, .bit-page')) {
+    // An Esc that closed a menu or a box is used up: it must not stop the work as well.
+    else if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.overlay, .settings-page, .bit-page')) {
       if ((document.body.classList.contains('menu-open') && !window.Shell.docked()) || document.body.classList.contains('details-open')) {
         const focusInDetails = $('#inspector').contains(document.activeElement);
         Panels.closeSide();

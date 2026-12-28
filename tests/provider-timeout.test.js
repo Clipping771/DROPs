@@ -432,3 +432,12 @@ test('a slow server that answers the small question gets its answer through', as
     assert.deepEqual([questions, chats], [1, 1], 'asked once, and the work was not started again');
   } finally { server.closeAllConnections(); server.close(); }
 });
+
+test('a used up plan is told with the words of the server: when it is over', () => {
+  const { friendly } = require('../src/main/oai');
+  const at = (status, message) => friendly(Object.assign(new Error(message), { status }), 'deepseek:x', {}).message;
+  assert.match(at(402, '402 Your Free week is used up: 166K real tokens, 27.1% cached. Your week resets Mon 00:00 UTC. See https://example.com/pricing for more.'), /used up \(402\)\. The server says: "Your Free week is used up: 166K real tokens, 27\.1% cached\. Your week resets Mon 00:00 UTC\."/);
+  assert.match(at(402, 'Payment required'), /Add credits/);
+  assert.match(at(429, 'Too many requests. Please try again in 20s.'), /The server says: "Please try again in 20s\."/);
+  assert.doesNotMatch(at(429, 'Too many requests'), /server says/);
+});

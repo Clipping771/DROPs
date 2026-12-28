@@ -400,6 +400,13 @@ function tunnelOffline(err) {
   return /^ERR_NGROK_/.test(code) || /\bERR_NGROK_\d+/.test(String(err?.message || '')) || [521, 523, 530].includes(err?.status);
 }
 
+/** What the server itself says about its limit and when it is over ("Your week resets Mon 00:00 UTC."), or ''. */
+function limitWords(err) {
+  const text = require('./shell').redact(String(err?.message || '').slice(0, 2000)).text.replace(/https?:\/\/\S+/g, '').replace(/^\s*\d{3}\s+/, '');
+  const told = (text.match(/(?:[^.!?\n]|\.(?=\d))+(?:[.!?](?=\s|$)|$)/g) || []).map((s) => s.trim()).filter((s) => /\bresets?\b|\btry again (?:in|at|after)\b|\bused up\b|\bper (?:minute|hour|day|week)\b/i.test(s) && s.length < 160);
+  return told.length ? ` The server says: "${told.slice(0, 2).join(' ')}"` : '';
+}
+
 function friendly(err, model, settings) {
   const p = resolveProvider(providerId(model), settings);
   const label = p?.label || 'Provider';
@@ -409,9 +416,12 @@ function friendly(err, model, settings) {
     return { message: `${label}: the server did not answer in time. It is probably still busy with an earlier, long answer. Wait a moment and press Retry, or restart the model server.` };
   }
   if (st === 401 || st === 403) return { message: `${label} rejected the API key (${st}). Check it in Settings → Providers.`, needsKey: true };
-  if (st === 402) return { message: `${label}: out of credits or billing not set up (402). Add credits in your ${label} account.` };
+  if (st === 402) {
+    const told = limitWords(err);
+    return { message: told ? `${label}: your plan or credit there is used up (402).${told}` : `${label}: out of credits or billing not set up (402). Add credits in your ${label} account.` };
+  }
   if (st === 429 && /daily limit for this model reached/.test(err.message || '')) return { message: err.message };
-  if (st === 429) return { message: `${label} rate limit or quota reached. Wait a moment, or pick another model.` };
+  if (st === 429) return { message: `${label} rate limit or quota reached. Wait a moment, or pick another model.${limitWords(err)}` };
   if (st === 404) {
     if (bare(model) === '?') return { message: `${label}: /models endpoint was not found (404). Check the Base URL (e.g. add /v1) or enter model IDs manually.` };
     return { message: `${label}: model "${bare(model)}" was not found (404). Pick another model from the list.` };

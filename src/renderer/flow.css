@@ -7,18 +7,20 @@ body:not(.flow) :is(.flow-peeks, .flow-film, .flow-rail, .flow-work), .flow-film
 /* ---------- the deck ---------- */
 body.flow .chat { padding: 0 !important; background: var(--f-bg) !important; }
 /* No card: the request lies on the page itself, so what stood out against the card stands out against the page. */
-body.flow .flow-deck { --f-1: var(--f-bg); --f-code: var(--f-well); position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; margin: 16px 56px 0; padding-top: 0; container: deck / inline-size; }
+/* Words, steps and message box share one wide column in the middle of the window. */
+body.flow { --col: 1080px; --side: 40px; } [data-chat-width="wide"] body.flow { --col: 1500px; }
+body.flow .flow-deck { --f-1: var(--f-bg); --f-code: var(--f-well); position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; margin: 10px var(--side) 0; padding-top: 0; container: deck / inline-size; }
 [data-theme="light"] body.flow .flow-deck { --f-1: #f5f5f7; --f-2: #e8e8ec; } /* the light page is this grey */
 body.flow .flow-deck[data-behind="1"] { padding-top: 30px; }
 body.flow .flow-deck[data-behind="2"] { padding-top: 58px; }
 body.flow .flow-card { position: relative; z-index: 3; display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; color: var(--f-t); font: var(--f-w) 15.5px/1.65 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.009em; font-synthesis: none; }
 .flow-peeks { position: absolute; z-index: 1; inset: 0 0 auto; height: 0; }
-.flow-peek { position: absolute; top: 0; left: 0; right: 0; height: 28px; display: flex; align-items: center; gap: 10px; padding: 0 34px; border: 0; background: none; color: var(--f-low); font: var(--f-w) 13.5px/20px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; text-align: left; cursor: pointer; }
+.flow-peek { position: absolute; top: 0; left: 0; right: 0; height: 28px; display: flex; align-items: center; gap: 10px; padding: 0 max(34px, calc(50cqw - var(--col) / 2)); border: 0; background: none; color: var(--f-low); font: var(--f-w) 13.5px/20px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; text-align: left; cursor: pointer; }
 .flow-deck[data-behind="2"] .flow-peek[data-deep="1"] { top: 28px; }
 .flow-peek:is(:hover, :focus-visible) b { color: var(--f-hi); }
 .flow-peek b { min-width: 0; font-weight: inherit; transition: color .15s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .flow-peek .ok, .flow-peek .ok svg { color: var(--f-ok); } .flow-peek svg { width: 15px; height: 15px; stroke-width: 2.4; vertical-align: -3px; }
-.flow-rail { position: absolute; z-index: 5; right: -44px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: flex-end; }
+.flow-rail { position: absolute; z-index: 5; right: calc(-1 * var(--side)); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: flex-end; }
 .flow-rail button { position: relative; width: 32px; height: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
 .flow-rail button::before { content: ""; position: absolute; right: 4px; top: 9px; width: 12px; height: 2px; border-radius: 1px; background: var(--f-low); transition: width .2s, background .2s; }
 .flow-rail button:hover::before { width: 20px; background: var(--f-hi); } .flow-rail button[aria-current="true"]::before { width: 24px; background: var(--f-hi); }
@@ -29,8 +31,8 @@ body.flow .thread-wrap { flex: 1; min-height: 0; padding: 0 !important; scrollba
 body.flow .thread-wrap::-webkit-scrollbar-thumb { background: var(--f-3); }
 body.flow .thread-wrap:focus-visible { outline: 0; }
 body.flow #threads { min-height: 100%; display: flex; flex-direction: column; box-sizing: border-box; }
-body.flow .thread:not([hidden]) { position: relative; display: flex; flex: 1; flex-direction: column; width: 100%; max-width: none; box-sizing: border-box; margin: 0; padding: 0 34px 18px; gap: 0; }
-body.flow .thread::before, body.flow .thread::after { content: ""; flex: none; height: 0; margin-top: auto; }
+body.flow .thread:not([hidden]) { position: relative; display: flex; flex: 1; flex-direction: column; width: 100%; max-width: none; box-sizing: border-box; margin: 0; padding: 0 max(34px, calc(50cqw - var(--col) / 2)) 18px; gap: 0; }
+body.flow .thread::before, body.flow .thread::after { content: ""; flex: none; height: 0; margin-top: auto; } body.flow .thread:not(.flow-live, .flow-think)::before { margin-top: 0; } /* a finished answer stands right under its request */
 body.flow .thread > :not(.flow-on):not(.working), body.flow .history-page.flow-on > :not(.flow-on),
 body.flow .step-group:not(.flow-on, .flow-notes), body.flow .step-group.flow-on > .steps-body > :not(.flow-on), body.flow .step-group.flow-on > .steps-head,
 body.flow .flow-past .flow-on:is(.thread > *, .history-page > *):not(.flow-head, .agent-turn-row, .turn-footer, .history-page), body.flow .flow-past .agent-turn-body > :not(.step-group), body.flow .agent-turn-orb { display: none !important; }
@@ -40,17 +42,17 @@ body.flow .agent-turn-row, body.flow .agent-turn-body { display: block; min-widt
 body.flow .thread > .flow-on:not(.flow-head, .agent-turn-row, .turn-footer) { margin-top: 18px !important; }
 
 /* the request is the title */
-body.flow .msg-user.flow-head { order: -1 !important; align-self: stretch !important; position: sticky !important; top: 0 !important; z-index: 4 !important; display: flex !important; flex-direction: column !important; align-items: stretch !important; width: auto !important; max-width: none !important; margin: 0 -34px !important; padding: 24px 268px 16px 34px !important; background: var(--f-1) !important; }
+body.flow .msg-user.flow-head { order: -1 !important; align-self: stretch !important; position: relative !important; z-index: 4 !important; display: flex !important; flex-direction: column !important; align-items: stretch !important; width: auto !important; max-width: none !important; margin: 0 !important; padding: 20px 234px 14px 0 !important; background: var(--f-1) !important; }
 body.flow .msg-user.flow-head > .bubble { width: auto !important; max-width: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; color: var(--f-hi) !important; font: 500 23px/1.3 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif !important; letter-spacing: -.025em !important; text-align: left !important; text-wrap: pretty !important; }
-body.flow .msg-user.flow-head.flow-long { position: relative !important; } body.flow .msg-user.flow-head.flow-long > .bubble { font-size: 16px !important; font-weight: 400 !important; line-height: 1.6 !important; letter-spacing: -.012em !important; }
+body.flow .msg-user.flow-head.flow-long > .bubble { font-size: 16px !important; font-weight: 400 !important; line-height: 1.6 !important; letter-spacing: -.012em !important; }
 body.flow .msg-user.flow-head > .imgs { order: 2 !important; justify-content: flex-start !important; margin-top: 12px !important; }
-body.flow .msg-user.flow-head > .tools { width: auto !important; position: absolute !important; top: 22px !important; right: calc(24px + 35px * var(--acts, 0)) !important; display: flex !important; gap: 1px !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; opacity: 1 !important; visibility: visible !important; box-shadow: none !important; }
+body.flow .msg-user.flow-head > .tools { width: auto !important; position: absolute !important; top: 18px !important; right: calc(35px * var(--acts, 0) - 10px) !important; display: flex !important; gap: 1px !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; opacity: 1 !important; visibility: visible !important; box-shadow: none !important; }
 body.flow .msg-user.flow-head > .tools > :not([aria-label="Edit message"]) { opacity: 0 !important; pointer-events: none !important; }
 body.flow .msg-user.flow-head > .tools:is(:hover, :focus-within) { padding-left: 40px !important; background: linear-gradient(90deg, transparent, var(--f-1) 36px) !important; }
 body.flow .msg-user.flow-head > .tools:not(:hover, :focus-within) > :not([aria-label="Edit message"]) { position: absolute !important; }
 body.flow .msg-user.flow-head > .tools:is(:hover, :focus-within) > * { opacity: 1 !important; pointer-events: auto !important; }
 body.flow .msg-user.flow-head > .tools > .msg-time { align-self: center !important; margin-right: 6px !important; color: var(--f-low) !important; }
-body.flow .thread .turn-footer { order: -2 !important; position: sticky !important; top: 22px !important; z-index: 5 !important; align-self: flex-end !important; display: flex !important; flex-wrap: nowrap !important; align-items: center !important; gap: 1px !important; height: 34px !important; margin: 0 -10px -34px 0 !important; padding: 0 !important; border: 0 !important; opacity: .85 !important; }
+body.flow .thread .turn-footer { order: -2 !important; position: relative !important; top: 18px !important; z-index: 5 !important; align-self: flex-end !important; display: flex !important; flex-wrap: nowrap !important; align-items: center !important; gap: 1px !important; height: 34px !important; margin: 0 -10px -34px 0 !important; padding: 0 !important; border: 0 !important; opacity: .85 !important; }
 body.flow :is(.turn-footer > .btn, .flow-head > .tools > .btn) { display: grid !important; place-items: center !important; width: 34px !important; min-width: 0 !important; height: 34px !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 50% !important; background: none !important; color: var(--f-low) !important; font-size: 0 !important; box-shadow: none !important; }
 body.flow :is(.turn-footer > .btn, .flow-head > .tools > .btn):hover { background: var(--f-2) !important; color: var(--f-hi) !important; }
 body.flow :is(.turn-footer, .flow-head > .tools) > .btn svg { width: 18px !important; height: 18px !important; margin: 0 !important; stroke-width: 1.75 !important; }
@@ -59,14 +61,14 @@ body.flow .turn-footer > .chat-response-sources { position: relative !important;
 body.flow .chat-response-sources > .chat-source-links { position: absolute; top: 38px; right: 0; width: 300px; max-height: 260px; margin: 0; padding: 12px 16px 12px 30px; overflow: auto; border-radius: 16px; background: var(--f-3); }
 
 /* words */
-body.flow .thread :is(.md, .chat-answer, .step-note) { max-width: 720px !important; color: var(--f-t) !important; font: var(--f-w) 15.5px/1.65 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif !important; letter-spacing: -.009em !important; }
+body.flow .thread :is(.md, .chat-answer, .step-note) { max-width: none !important; color: var(--f-t) !important; font: var(--f-w) 16px/1.65 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif !important; letter-spacing: -.009em !important; }
 body.flow .thread .md :is(strong, b, th) { font-weight: 500; color: var(--f-hi); }
 body.flow .thread .md :is(h1, h2, h3, h4) { font-size: 17px; font-weight: 500; letter-spacing: -.018em; color: var(--f-hi); }
 body.flow .chat-answer :is(.tw-body, :not(.tw-body)):first-child:is(p), body.flow .chat-answer > p:first-child, body.flow .chat-answer > .tw-body > p:first-child { font-size: 18px !important; line-height: 1.55 !important; letter-spacing: -.016em !important; color: var(--f-hi) !important; }
 body.flow .thread .md pre { max-width: 100%; border: 0; border-radius: 20px; background: var(--f-code); } body.flow .thread .md pre code { font: 400 13px/1.75 'JetBrains Mono', Consolas, monospace; letter-spacing: 0; font-variant-ligatures: none; }
 
 /* the result: quiet pills */
-body.flow .result-card { max-width: 720px !important; margin-top: 22px !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; }
+body.flow .result-card { max-width: none !important; margin-top: 22px !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; }
 body.flow .result-card .rc-head { display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px !important; padding: 0 !important; border: 0 !important; }
 body.flow .result-card :is(.rc-state, .rc-reqs-toggle, .rc-head .done-changes) { display: inline-flex !important; align-items: center !important; gap: 8px !important; min-height: 36px !important; margin: 0 !important; padding: 0 15px !important; border: 0 !important; border-radius: 18px !important; background: var(--f-2) !important; color: var(--f-t) !important; font: var(--f-w) 13.5px/20px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif !important; letter-spacing: -.009em !important; }
 body.flow .result-card .rc-head { position: relative !important; } body.flow .result-card .rc-mark { position: absolute !important; left: 15px !important; top: 10px !important; z-index: 1 !important; width: 16px !important; height: 16px !important; } body.flow .result-card .rc-head > .rc-state { padding-left: 39px !important; }
@@ -99,7 +101,7 @@ body.flow .tool.flow-solo > .tool-body > .diff { padding-inline: 0 !important; }
 body.flow .tool.flow-solo .diff .ln { padding: 0 22px 0 10px !important; line-height: 26px !important; } body.flow .tool.flow-solo .diff .no { color: var(--f-low) !important; opacity: .7 !important; }
 body.flow .tool.flow-solo .diff .ln.a { background: color-mix(in srgb, var(--f-ok) 15%, transparent) !important; box-shadow: inset 2px 0 0 var(--f-ok) !important; }
 body.flow .tool.flow-solo .diff .ln.d { background: color-mix(in srgb, var(--f-bad) 13%, transparent) !important; box-shadow: inset 2px 0 0 var(--f-bad) !important; color: var(--f-low) !important; } body.flow .tool.flow-solo .diff .ln.d > span:last-child { background: linear-gradient(color-mix(in srgb, var(--f-bad) 60%, transparent), color-mix(in srgb, var(--f-bad) 60%, transparent)) 0 55% / 100% 1px no-repeat !important; }
-body.flow .tool.flow-solo > .tool-shots { display: flex !important; justify-content: center !important; gap: 26px !important; margin: 0 0 12px !important; } body.flow .tool.flow-solo > .tool-shots img { width: auto !important; max-width: min(100%, 720px) !important; max-height: max(200px, calc(100vh - 500px)) !important; border-radius: 18px !important; border: 0 !important; box-shadow: 0 0 0 1px var(--f-3) !important; object-fit: contain !important; }
+body.flow .tool.flow-solo > .tool-shots { display: flex !important; justify-content: center !important; gap: 26px !important; margin: 0 0 12px !important; } body.flow .tool.flow-solo > .tool-shots img { width: auto !important; height: auto !important; max-width: min(100%, 720px) !important; max-height: max(220px, calc(100vh - 420px)) !important; border-radius: 18px !important; border: 0 !important; box-shadow: 0 0 0 1px var(--f-3) !important; object-fit: contain !important; }
 body.flow .tool.flow-solo > .tool-head > .st.done { display: none; }
 .flow-raw { justify-self: start; margin-top: 20px; padding: 5px 13px; border: 0; border-radius: 15px; background: var(--f-2); color: var(--f-low); font: var(--f-w) 13px/20px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; cursor: pointer; } .flow-raw:hover { background: var(--f-3); color: var(--f-hi); }
 .flow-tests, .flow-found { display: none; } body.flow .flow-solo.flow-dressed .flow-tests { display: block; } body.flow .flow-solo.flow-dressed .flow-found { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
@@ -121,6 +123,10 @@ body.flow .flow-solo .flow-tests { padding-top: 14px; }
 /* names of files in an answer: quiet, without the colours of file types */
 body.flow .thread .md :is(.md-file-ref, :not(pre) > code) { background: var(--f-2) !important; border-color: transparent !important; color: var(--f-hi) !important; } body.flow .thread .md-file-ref::before { color: var(--f-low) !important; background: none !important; }
 
+/* what was made in a program: with the answer, and under the code while the work goes on and the view follows its end */
+.flow-made { display: none; } body.flow .thread:not(.flow-past) .flow-made { display: block; margin: 4px 0 18px; } .flow-made img { display: block; max-width: 100%; max-height: max(240px, calc(100vh - 500px)); border-radius: 18px; box-shadow: 0 0 0 1px var(--f-3); cursor: zoom-in; }
+body.flow .flow-live .step-group.flow-on > .steps-body > .tool.flow-solo[data-name^="mcp__"] { display: flex !important; flex-direction: column; } body.flow .flow-live .tool.flow-solo[data-name^="mcp__"] > .tool-shots { order: 9; margin: 12px 0 0 !important; }
+
 /* before and after, under one finger */
 @property --x { syntax: '<percentage>'; inherits: true; initial-value: 34%; }
 .flow-ba { display: none; } body.flow .flow-compared { display: block; } body.flow .flow-compared > figure { display: none; }
@@ -132,7 +138,7 @@ body.flow .flow-ba { --ratio: .575; position: relative; display: block; height: 
 .flow-ba.play { animation: flow-sweep 1.5s .7s both cubic-bezier(.6, 0, .2, 1); } @keyframes flow-sweep { from { --x: 100%; } to { --x: 34%; } }
 
 /* ---------- the line of steps ---------- */
-.flow-film { position: relative; display: flex; flex: none; height: 74px; margin: 0 34px; touch-action: none; cursor: ew-resize; user-select: none; }
+.flow-film { position: relative; display: flex; flex: none; height: 74px; margin: 0 max(34px, calc(50cqw - var(--col) / 2)); touch-action: none; cursor: ew-resize; user-select: none; }
 .flow-film::before, .flow-film .fill { content: ""; position: absolute; top: 25px; left: calc(50% / var(--n)); right: calc(50% / var(--n)); height: 2px; border-radius: 1px; background: var(--f-3); }
 .flow-film .fill { right: auto; width: calc((100% / var(--n)) * var(--at)); background: var(--f-low); transition: width .42s var(--f-ease); }
 .flow-film button { position: relative; flex: 1; min-width: 0; padding: 40px 4px 0; border: 0; outline: 0; background: none; color: var(--f-low); font: var(--f-w) 13px/20px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.009em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: color .25s; animation: flow-in .45s; }
@@ -155,7 +161,7 @@ body.flow .flow-think > .working :is(.wl-label, .wl-meta) { position: absolute; 
 /* the graph of flow-graph.js stands here; its lines become the words of the answer */
 .flow-graph { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; } .flow-card:has(> .flow-graph) .tw-stop-btn { visibility: hidden; }
 body.flow .thread.flow-think:not(.flow-stage) > .working { min-height: 190px; } body.flow .flow-think.flow-live:not(.flow-stage) .chat-answer { visibility: hidden; }
-body:is(.flow, .two-chats) .composer-wrap { width: min(720px, calc(100% - 40px)); max-width: none; margin: 16px auto 18px; padding: 0; border: 0; }
+body:is(.flow, .two-chats) .composer-wrap { width: min(var(--col, 1080px), calc(100% - 2 * var(--side, 40px) - 68px)); max-width: none; margin: 10px auto 16px; padding: 0; border: 0; }
 body:is(.flow, .two-chats) .composer { width: 100%; max-width: none; min-height: 60px; padding: 9px !important; gap: 0 6px; align-items: flex-end; border: 0 !important; border-radius: 30px !important; background: var(--f-2) !important; backdrop-filter: none; box-shadow: inset 0 1px 0 var(--f-lit), inset 0 0 0 1px var(--f-line), 0 16px 44px var(--f-shade) !important; transition: box-shadow .2s; }
 [data-theme="light"] body:is(.flow, .two-chats) .composer { background: #fff !important; }
 body:is(.flow, .two-chats) .composer:focus-within { box-shadow: inset 0 1px 0 var(--f-lit), inset 0 0 0 1px color-mix(in srgb, var(--f-low) 55%, transparent), 0 16px 44px var(--f-shade) !important; }
@@ -197,23 +203,23 @@ body.flow .flow-now .flow-bars i { transform-origin: 0 50%; animation: flow-bar 
 
 /* ---------- a narrow chat ---------- */
 @container deck (max-width: 700px) {
-  body.flow .thread:not([hidden]) { padding: 0 24px 12px; } body.flow .msg-user.flow-head { margin: 0 -24px !important; padding: 46px 24px 12px !important; } body.flow .msg-user.flow-head > .bubble { font-size: 20px !important; }
-  body.flow .thread .turn-footer { top: 8px !important; } body.flow .msg-user.flow-head > .tools { top: 8px !important; right: calc(14px + 35px * var(--acts, 0)) !important; } .flow-film { margin: 0 14px; } .flow-big b { font-size: 76px; } .flow-bars { gap: 3px; }
-  .flow-peek { padding-inline: 20px; }
+  body.flow .thread:not([hidden]) { padding: 0 34px 12px; } body.flow .msg-user.flow-head { padding: 46px 0 12px !important; } body.flow .msg-user.flow-head > .bubble { font-size: 20px !important; }
+  body.flow .thread .turn-footer { top: 8px !important; } body.flow .msg-user.flow-head > .tools { top: 8px !important; right: calc(35px * var(--acts, 0) - 10px) !important; } .flow-film { margin: 0 34px; } .flow-big b { font-size: 76px; } .flow-bars { gap: 3px; }
+  .flow-peek { padding-inline: 34px; }
 }
-@media (max-width: 1100px) { body.flow .flow-deck { margin: 12px 24px 0; } .flow-rail { right: -24px; } .flow-rail button { width: 24px; } .flow-rail button[aria-current="true"]::before { width: 17px; } .flow-rail button:hover::before { width: 15px; } }
+@media (max-width: 1100px) { body.flow { --side: 24px; } body.flow .flow-deck { margin: 12px 24px 0; } .flow-rail { right: -24px; } .flow-rail button { width: 24px; } .flow-rail button[aria-current="true"]::before { width: 17px; } .flow-rail button:hover::before { width: 15px; } }
 body.flow:not(.stage-hidden) .flow-deck { margin: 12px 24px 0; } body.flow:not(.stage-hidden) .flow-rail { right: -24px; } body.flow:not(.stage-hidden) .flow-rail button { width: 24px; } body.flow:not(.stage-hidden) .flow-rail button[aria-current="true"]::before { width: 17px; }
-body:is(.flow, .two-chats):not(.stage-hidden) .composer-wrap { width: calc(100% - 24px); } body:is(.flow, .two-chats):not(.stage-hidden) .composer .home-pickers { max-width: 40%; }
+body:is(.flow, .two-chats):not(.stage-hidden) .composer-wrap { width: calc(100% - 24px); } body:is(.flow, .two-chats):not(.stage-hidden) .composer .home-pickers { max-width: 46%; } body.flow:not(.stage-hidden) .thread:not([hidden]) { padding-inline: 4px; } body.flow:not(.stage-hidden) .flow-peek { padding-inline: 4px; }
 /* A short box: the words to type stay on one line, a long model name ends in dots. */
 body:is(.flow, .two-chats) #input:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body:is(.flow, .two-chats) .composer .home-pickers #homeModelBtn { display: block; line-height: 42px; }
 /* Shorter still: the model and what DROPs may do get a line of their own, so nothing is cut. */
 body:is(.flow, .two-chats) .composer-wrap { container: box / inline-size; }
-@container box (max-width: 520px) { body:is(.flow, .two-chats) .composer .home-pickers { order: 6; flex: 0 0 100%; max-width: none !important; margin-top: -4px; padding-left: 35px; } body:is(.flow, .two-chats) .composer .home-pickers .ui-text-btn { height: 34px; line-height: 34px !important; } }
+@container box (max-width: 470px) { body:is(.flow, .two-chats) .composer .home-pickers { order: 6; flex: 0 0 100%; max-width: none !important; margin-top: -4px; padding-left: 35px; } body:is(.flow, .two-chats) .composer .home-pickers .ui-text-btn { height: 34px; line-height: 34px !important; } }
 /* A low, stacked window: the words come first; older requests stay on the rail. */
 @media (max-width: 820px) and (max-height: 720px) {
   body.flow:not(.stage-hidden) .flow-deck { margin-top: 6px; padding-top: 0; } body.flow:not(.stage-hidden) .flow-peeks { display: none; }
   body.flow:not(.stage-hidden) .flow-film { height: 54px; } body.flow:not(.stage-hidden) .flow-film button { padding-top: 32px; } body.flow:not(.stage-hidden) :is(.flow-film::before, .flow-film .fill) { top: 17px; } body.flow:not(.stage-hidden) .flow-film button::before { top: 14px; } body.flow:not(.stage-hidden) .flow-here { top: 11px; }
-  body:is(.flow, .two-chats):not(.stage-hidden) .composer-wrap { margin-block: 8px; } body.flow:not(.stage-hidden) .msg-user.flow-head { padding: 12px 240px 8px 24px !important; } body.flow:not(.stage-hidden) :is(.thread .turn-footer, .msg-user.flow-head > .tools) { top: 6px !important; } body.flow:not(.stage-hidden) .msg-user.flow-head > .bubble { font-size: 17px !important; }
+  body:is(.flow, .two-chats):not(.stage-hidden) .composer-wrap { margin-block: 8px; } body.flow:not(.stage-hidden) .msg-user.flow-head { padding: 12px 216px 8px 0 !important; } body.flow:not(.stage-hidden) :is(.thread .turn-footer, .msg-user.flow-head > .tools) { top: 6px !important; } body.flow:not(.stage-hidden) .msg-user.flow-head > .bubble { font-size: 17px !important; }
 }
 @media (prefers-reduced-motion: reduce) { .flow-deck *, .flow-deck *::before, .flow-deck *::after, .flow-work, .flow-work * { animation: none !important; transition: none !important; } }

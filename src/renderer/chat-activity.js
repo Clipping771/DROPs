@@ -449,7 +449,7 @@ function onEvent(ev) {
       const u = v.el.querySelector('.msg-user.pending');
       if (u) { u.classList.remove('pending'); u.querySelector('.tag')?.remove(); addRewind(v, u, ev.turnIndex); }
       v.data.title = ev.title;
-      if (cur) $('#sessionTitle').textContent = ev.title;
+      if (cur) $('#sessionTitle').textContent = chatName(ev.title);
       v.el.querySelector('.plan-cta')?.remove();
       Panels.renderSessions();
       if (cur) Panels.renderStatus();
@@ -457,7 +457,7 @@ function onEvent(ev) {
     }
     case 'session-title':
       v.data.title = ev.title;
-      if (cur) $('#sessionTitle').textContent = ev.title;
+      if (cur) $('#sessionTitle').textContent = chatName(ev.title);
       Panels.renderSessions();
       break;
     case 'status':
@@ -659,6 +659,8 @@ function onEvent(ev) {
     }
     case 'tool-running': v.tools.get(ev.id)?.setStatus('running'); break;
     case 'tool-output': v.tools.get(ev.id)?.appendOutput(ev.chunk); break;
+    // A step DROPs takes itself before the model works, in words.
+    case 'doing': if (v.busy) setWorking(v, true, ev.text); break;
     case 'mcp-call-start': {
       v.activeMcpCall = { id: ev.id, started: Date.now() };
       setWorking(v, true, mcpWords(ev.name ? `mcp__${v.tools.get(ev.id)?.name.split('__')[1] || ''}__${ev.name}` : '').join(': '));

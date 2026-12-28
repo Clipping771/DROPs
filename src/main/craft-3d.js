@@ -106,12 +106,15 @@ function hiddenCopy(run, uses, servers) {
 const list = (names) => names.slice(0, 8).join(', ') + (names.length > 8 ? ` and ${names.length - 8} more` : '');
 
 /** What the measuring found, in words the model can act on; '' when nothing is wrong. */
-function measured(m, last = true) {
+function measured(m, last = true, projectDir = '') {
   if (!m || m.error) return '';
   const say = [];
   for (const g of m.loose || []) say.push(`${list(g.parts)}${g.more ? ` (+${g.more})` : ''}: touches nothing else${g.to ? `, ${g.gap_mm} mm away from ${g.to}` : ''}${g.move ? `. Nearest point: ${g.part} at world (${g.at.join(', ')}) must reach ${g.move.map((n) => (n >= 0 ? '+' : '') + n).join(', ')} m further in x, y, z` : ''}`);
   if (m.buried?.length) say.push(`cannot be seen or flicker, because the outer faces lie in or just under the neighbour (raise them at least 2 mm above it; fine only for what is meant to be hidden, like a body under clothes): ${m.buried.slice(0, 14).map((b) => `${b.part} (${b.share}% covered, by ${b.by})`).join(', ')}${m.buried.length > 14 ? ` and ${m.buried.length - 14} more` : ''}`);
   if (m.unsaved) say.push('nothing of this is saved in a file yet: save it now, and again after every stage, or a crash takes all of it');
+  if (last && m.plain?.length > 2 && m.plain.length >= m.parts * 0.4) say.push(`${m.plain.length} of ${m.parts} parts are bare boxes with razor-sharp edges, which is what makes a model look like a toy: ${list(m.plain)}. Give each the shape and rounded edges of the real part`);
+  const path = require('node:path'), away = m.file && projectDir ? path.relative(projectDir, m.file) : '';
+  if (last && away && (away.startsWith('..') || path.isAbsolute(away))) say.push(`the file is saved outside the project, at ${m.file}. Save it in ${projectDir} and tell the user the full path`);
   // Small things only at the end: named in the middle of the work they draw a small model away from a shape that is still bad.
   if (last && m.lod?.length) say.push(`lighter versions that no longer match the full one (build them again from it, as the last step): ${m.lod.slice(0, 6).map((l) => `${l.name} is ${l.size.join(' x ')} m, ${l.full} is ${l.should.join(' x ')} m`).join('; ')}`);
   if (last && m.flat_uv?.length) say.push(`texture squeezed to a line, because the UVs of these faces have no area (unwrap them again): ${m.flat_uv.slice(0, 8).map((f) => `${f.part} (${f.faces} of ${f.of} faces)`).join(', ')}`);
@@ -144,6 +147,29 @@ async function measure(mcp, server, signal, fullAuto = false) {
   }
 }
 
+/**
+ * Blender opens in a grey view without materials: the user saw no colour on a coloured table and asked where it was.
+ * At the finish every grey 3D view shows the materials, seen through no other change.
+ */
+async function showColours(mcp, server, signal, fullAuto = false) {
+  const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
+  if (!tool || (tool.annotations?.destructiveHint && !fullAuto)) return false;
+  const code = "import bpy\nif any(s.material for o in bpy.data.objects if o.type == 'MESH' for s in o.material_slots):\n    for w in bpy.context.window_manager.windows:\n        for a in w.screen.areas:\n            if a.type == 'VIEW_3D' and a.spaces.active.shading.type == 'SOLID':\n                a.spaces.active.shading.type = 'MATERIAL'\nprint('DROPS_VIEW ok')";
+  try { return /DROPS_VIEW ok/.test((await mcp.call(`mcp__${server}__${tool.name}`, { code }, signal))?.text || ''); }
+  catch (e) { if (signal?.aborted) throw e; return false; }
+}
+
+/** What stands in the open scene, for the design of something new: the meshes with their boxes, without DROPs' studio and the start cube. */
+async function sceneList(mcp, server, signal, fullAuto = false) {
+  const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
+  if (!tool || (tool.annotations?.destructiveHint && !fullAuto)) return [];
+  const code = "import bpy, json\nfrom mathutils import Vector\nr = []\nfor o in bpy.context.scene.objects:\n    if o.type != 'MESH' or o.name.startswith('Studio_') or o.name == 'Cube': continue\n    c = [o.matrix_world @ Vector(v) for v in o.bound_box]\n    r.append({'name': o.name, 'lo': [round(min(p[i] for p in c), 3) for i in range(3)], 'hi': [round(max(p[i] for p in c), 3) for i in range(3)]})\nr.sort(key=lambda x: -sum(b - a for a, b in zip(x['lo'], x['hi'])))\nprint('DROPS_SCENE ' + json.dumps(r[:60]))";
+  try {
+    const text = String((await mcp.call(`mcp__${server}__${tool.name}`, { code }, signal))?.text || ''), at = text.lastIndexOf('DROPS_SCENE ');
+    return at < 0 ? [] : JSON.parse(text.slice(at + 12).split(/\r?\n/)[0]);
+  } catch (e) { if (signal?.aborted) throw e; return []; }
+}
+
 /** The tool that runs Python in the open Blender, when this server has one. */
 function codeTool(tools, server) {
   const tool = (tools || []).find((t) => /^execute_(?:blender_)?code$/.test(t.name) && t.inputSchema?.properties?.code);
@@ -151,11 +177,11 @@ function codeTool(tools, server) {
 }
 
 /** Puts the building tools into the open program before the model's first code, and again when the program was started anew. */
-async function giveKit(run, mcp, server, name, signal, again = false) {
+async function giveKit(run, mcp, server, name, signal, again = false, sheet = null) {
   const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
   if (!tool || !run || name !== `mcp__${server}__${tool.name}` || (!again && run.mcpKit?.has(server))) return false;
   (run.mcpKit ||= new Set()).add(server);
-  const code = `import sys, types\n_m = types.ModuleType('drops_kit')\nexec(compile(${JSON.stringify(require('./craft-3d-kit'))}, 'drops_kit', 'exec'), _m.__dict__)\nsys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
+  const code = `import sys, types, json as _json\n_m = types.ModuleType('drops_kit')\nexec(compile(${JSON.stringify(require('./craft-3d-kit'))}, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}sys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
   try { return /DROPS_KIT ready/.test((await mcp.call(name, { code }, signal))?.text || ''); }
   catch (e) { if (signal?.aborted) throw e; return false; }
 }
@@ -221,4 +247,4 @@ const busy = (server, message) => (PROGRAM.test(server) && /timed out|timeout/i.
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };

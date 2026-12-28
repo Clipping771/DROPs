@@ -460,6 +460,88 @@ def glass(name, colour=(0.8, 0.9, 0.95), alpha=0.25, roughness=0.03):
     if hasattr(m, 'surface_render_method'): m.surface_render_method = 'BLENDED'
     m.diffuse_color = (*colour[:3], alpha); return m
 
+SHEETS = {}
+_KIND = {'wood': (0, 0.42, 0.16, 0.12, 'brushed'), 'metal': (1, 0.32, 0.05, 0.04, 'brushed'), 'painted': (0, 0.38, 0.03, 0.05, 'fine'), 'plastic': (0, 0.45, 0.03, 0.06, 'fine'), 'fabric': (0, 0.9, 0.1, 0.5, 'fine'),
+         'leather': (0, 0.5, 0.08, 0.3, 'even'), 'stone': (0, 0.4, 0.2, 0.1, 'even'), 'rubber': (0, 0.8, 0.04, 0.1, 'fine'), 'screen': (0, 0.08, 0.0, 0.0, 'even')}
+def _plate(x, y, r):
+    """The outline of a plate with rounded corners."""
+    r = min(r, x * 0.499, y * 0.499)
+    if r < 0.001: return [(-x / 2, -y / 2), (x / 2, -y / 2), (x / 2, y / 2), (-x / 2, y / 2)]
+    n = 6; return [(cx + r * math.cos(math.radians(a + 90 * i / n)), cy + r * math.sin(math.radians(a + 90 * i / n))) for cx, cy, a in ((x / 2 - r, y / 2 - r, 0), (-x / 2 + r, y / 2 - r, 90), (-x / 2 + r, -y / 2 + r, 180), (x / 2 - r, -y / 2 + r, 270)) for i in range(n + 1)]
+def _bend(points, r):
+    """Rounds the corners of a pipe."""
+    p = [_v(q) for q in points]; out = [p[0]]
+    for a, b, c in zip(p, p[1:], p[2:]):
+        d = min(4 * r, (a - b).length * 0.45, (c - b).length * 0.45); s = b + (a - b).normalized() * d; e = b + (c - b).normalized() * d
+        out += [s * (1 - t) ** 2 + b * 2 * t * (1 - t) + e * t * t for t in (0, 0.2, 0.4, 0.6, 0.8, 1)]
+    return out + [p[-1]]
+def _part(q, into):
+    x, y, z = q['size']; h = z / 2; at = (q['x'], q['y'], q['bottom'] + h); s = q['shape']; k = dict(into=into, material=q['_mat']); thin = min(x, y, z); n = q['name']
+    if s == 'box':
+        if q.get('corner', 0) < 0.001: return box(n, (x, y, z), at, bevel=0.004, **k)
+        i = [x, y, z].index(thin); a, b = [d for j, d in enumerate((x, y, z)) if j != i]
+        return panel(n, _plate(a, b, q['corner']), thin, at, 'XYZ'[i], bevel=0.004, **k)
+    if s == 'case':
+        w = q['wall']; no = set(q['open']); f = min(w, 0.018) if q['fronts'] else 0; p, g = [], []; y0, y1 = -y / 2 + f, y / 2
+        def board(a, b):
+            c = len(p); p.extend([(u, v, t) for t in (a[2], b[2]) for u, v in ((a[0], a[1]), (b[0], a[1]), (b[0], b[1]), (a[0], b[1]))])
+            g.extend([tuple(c + j for j in r) for r in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))])
+        # Each board ends at its neighbour: no two faces in one plane.
+        l = -x / 2 + (0 if 'left' in no else w); r = x / 2 - (0 if 'right' in no else w); lo = -h + (0 if 'bottom' in no else w); hi = h - (0 if 'top' in no else w); b0 = y1 - (0 if 'back' in no else w); a0 = y0 + (0 if 'front' in no or f else w)
+        if 'left' not in no: board((-x / 2, y0, -h), (l, y1, h))
+        if 'right' not in no: board((r, y0, -h), (x / 2, y1, h))
+        if 'bottom' not in no: board((l, y0, -h), (r, y1, lo))
+        if 'top' not in no: board((l, y0, hi), (r, y1, h))
+        if 'back' not in no: board((l, b0, lo), (r, y1, hi))
+        if 'front' not in no and not f: board((l, y0, lo), (r, a0, hi))
+        for j in range(q['shelves']): c = lo + (hi - lo) * (j + 1) / (q['shelves'] + 1); board((l, a0 + 0.002, c - w / 2), (r, b0, c + w / 2))
+        n_f = q['fronts']; step = z / n_f if n_f else 0
+        for j in range(n_f): board((-x / 2 + 0.0015, -y / 2, -h + j * step + 0.002), (x / 2 - 0.0015, y0 - 0.001, -h + (j + 1) * step - 0.002))
+        return mesh(n, p, g, at, bevel=min(0.0015, w * 0.2), **k)
+    if s == 'cylinder':
+        i = 'xyz'.index(q['axis']); l = (x, y, z)[i]; r = min(d for j, d in enumerate((x, y, z)) if j != i) / 2; c = min(0.003, r * 0.3, l * 0.3)
+        return lathe(n, [(0, -l / 2), (r - c, -l / 2), (r, c - l / 2), (r, l / 2 - c), (r - c, l / 2), (0, l / 2)], at, q['axis'], **k)
+    if s == 'taper':
+        e, (lx, ly), w = q['end'], q['lean'], 2 if q['round'] else 8; m = 32 if q['round'] else 24
+        return loft(n, [ring((lx, ly, -h), x * e, y * e, 'Z', m, w), ring((0, 0, h), x, y, 'Z', m, w)], at, subdiv=0, bevel=0.002, **k)
+    if s == 'frame':
+        i = 'xyz'.index(q['axis']); u, v = [j for j in range(3) if j != i]; d = q['size']; b = q['bar']; p = []
+        for side in (-1, 1):
+            for c in (0, b):
+                for su, sv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                    w = [0, 0, 0]; w[i] = side * d[i] / 2; w[u] = su * (d[u] / 2 - c); w[v] = sv * (d[v] / 2 - c); p.append(w)
+        f = []
+        for j in range(4):
+            g = (j + 1) % 4; f += [(j, g, 4 + g, 4 + j), (8 + j, 8 + g, 12 + g, 12 + j), (j, g, 8 + g, 8 + j), (4 + j, 4 + g, 12 + g, 12 + j)]
+        return mesh(n, p, f, at, bevel=min(0.003, b * 0.2, d[i] * 0.2), **k)
+    if s == 'tube': return _tube(q, n, at, h, k)
+    if s == 'turned':
+        p = [(r, a - h) for r, a in q['profile']]
+        if p[0][0] > 0: p = [(0, p[0][1])] + p
+        if p[-1][0] > 0: p = p + [(0, p[-1][1])]
+        return lathe(n, p, at, 'Z', 64, **k)
+    t = [-1, -0.94, -0.75, -0.4, 0, 0.4, 0.75, 0.94, 1]
+    return loft(n, [ring((0, 0, a * h), x * max(0.72, (1 - abs(a) ** 3) ** 0.33), y * max(0.72, (1 - abs(a) ** 3) ** 0.33), 'Z', 32, 5) for a in t], at, subdiv=1, smooth=80, **k)
+def _tube(q, n, at, h, k):
+    p = _bend([(a, b, c - h) for a, b, c in q['points']], q['radius']); r = q['radius']
+    return loft(n, [[tuple(c + (s * math.cos(2 * math.pi * i / 20) + u * math.sin(2 * math.pi * i / 20)) * r) for i in range(20)] for c, (s, u) in zip(p, _frames(p, Vector((0, 0, 1))))], at, subdiv=0, **k)
+def sheet(name):
+    """Builds a design that DROPs has written down as a list of parts, with materials; run again it replaces its own parts."""
+    d = SHEETS[name]; wipe(name); start = bpy.data.objects.get('Cube')
+    if start and start.type == 'MESH' and len(start.data.vertices) == 8 and max(abs(c) for c in start.location) < 1e-6 and all(abs(c - 2) < 1e-4 for c in start.dimensions): wipe('Cube')
+    mats = {}
+    for key, m in d['materials'].items():
+        c = [int(m['colour'][i:i + 2], 16) / 255 for i in (1, 3, 5)]; c = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c]; label = name + '_' + key
+        if m['kind'] == 'glass': mats[key] = glass(label, c); continue
+        metal, rough, wear, bumps, grain = _KIND[m['kind']]; mats[key] = surface(label, c, metal, rough, wear, bumps, grain, px=512)
+    on = bpy.data.objects.get(d['place']['on']); by = [d['place']['x'], d['place']['y'], 0]
+    if on: lo, hi, _ = size([on]); by = [(lo[0] + hi[0]) / 2 + by[0], (lo[1] + hi[1]) / 2 + by[1], hi[2] - 0.0005]
+    for q in d['parts']:
+        o = _part({**q, 'name': name + '_' + q['name'] if q['name'] in bpy.data.objects else q['name'], '_mat': mats[q['material']]}, name) # a part of something else keeps its name and its place
+        if any(by): o.location = o.location + _v(by)
+    bpy.context.view_layer.update(); lo, hi, s = size(name); _show()
+    return {'built': len(d['parts']), 'parts': [q['name'] for q in d['parts']], 'size_m': s}
+
 def help(name=None):
     """help('loft') prints how a tool is called and what it does; help() lists all."""
     import inspect
@@ -496,8 +578,7 @@ def lods(collection, ratios=(0.5, 0.2)):
         c['made_from_tris'] = tris(src); report[cn] = (tris(c), size(c)[2])
     return report
 
-def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), ground=(0.32, 0.31, 0.3)):
-    """Camera, three lights, ground and world for this model, then a rendered picture at path. view = direction the camera looks from. Only made once, run again freely."""
+def _studio(what, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), ground=(0.32, 0.31, 0.3)):
     wipe('Studio'); c = _coll('Studio'); lo, hi, s = size(what); mid = (_v(lo) + _v(hi)) / 2; r = _v(s).length / 2; sc = bpy.context.scene
     cam = bpy.data.objects.new('Studio_Camera', bpy.data.cameras.new('Studio_Camera')); c.objects.link(cam); cam.data.lens = 60; d = _v(view).normalized(); q = (-d).to_track_quat('-Z', 'Y'); cam.rotation_euler = q.to_euler(); sc.camera = cam
     sc.render.resolution_x, sc.render.resolution_y = res; sc.render.resolution_percentage = 100; ax = q @ Vector((1, 0, 0)); ay = q @ Vector((0, 1, 0)); tx = 18 / cam.data.lens * fill; ty = tx * res[1] / res[0]; tx, ty = (tx, ty) if res[0] >= res[1] else (tx * res[0] / res[1], tx)
@@ -507,6 +588,24 @@ def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), groun
     g = lathe('Studio_Ground', [(0, 0), (r * 5, 0), (r * 5, -r * 0.01), (0, -r * 0.01)], (mid.x, mid.y, lo[2]), into='Studio', sides=96); gm = bpy.data.materials.get('Studio_Ground') or bpy.data.materials.new('Studio_Ground'); gm.use_nodes = True; b = next(n for n in gm.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'); b.inputs['Base Color'].default_value = (*ground, 1); b.inputs['Roughness'].default_value = 0.8; paint(g, gm)
     w = sc.world or bpy.data.worlds.new('Studio'); sc.world = w; w.use_nodes = True; bg = next((n for n in w.node_tree.nodes if n.type == 'BACKGROUND'), None)
     if bg: bg.inputs[0].default_value = (0.55, 0.62, 0.7, 1); bg.inputs[1].default_value = 0.45
+    return c, sc
+def _show():
+    """Camera, light and the 3D window on what was made: from the start camera a table is a dot. Only where nobody has set up a scene."""
+    mine = bpy.data.collections.get('Studio'); mine = set(mine.objects) if mine else set(); rest = [o for o in bpy.data.objects if o not in mine]
+    cams = [o for o in rest if o.type == 'CAMERA']; lamps = [o for o in rest if o.type == 'LIGHT']; made = [o for o in rest if o.type in {'MESH', 'CURVE'} and not o.hide_render]
+    if not made or any((o.location - _v((7.3589, -6.9258, 4.9583))).length > 0.01 for o in cams) or any((o.location - _v((4.0762, 1.0055, 5.9039))).length > 0.01 for o in lamps): return False
+    _, sc = _studio(made)
+    for o in lamps: o.hide_render = True
+    lo, hi, s = size(made)
+    for w in bpy.context.window_manager.windows:
+        for a in w.screen.areas:
+            if a.type != 'VIEW_3D': continue
+            v = a.spaces.active; v.region_3d.view_perspective = 'PERSP'; v.region_3d.view_location = (_v(lo) + _v(hi)) / 2; v.region_3d.view_rotation = sc.camera.matrix_basis.to_quaternion(); v.region_3d.view_distance = _v(s).length * 1.6
+            if v.shading.type == 'SOLID': v.shading.type = 'MATERIAL'
+    return True
+def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), ground=(0.32, 0.31, 0.3)):
+    """Camera, three lights, ground and world for this model, then a rendered picture at path. view = direction the camera looks from. Only made once, run again freely."""
+    c, sc = _studio(what, view, fill, res, ground)
     inside = set(_objs(what)); keep = {o: o.hide_render for o in bpy.data.objects}
     for o in bpy.data.objects:
         if o.type in {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META', 'LIGHT'} and o not in inside and o.name not in c.objects: o.hide_render = True

@@ -123,7 +123,9 @@ function isNoOpCommand(cmd) {
   return parts.length > 0 && parts.every((x) => NO_OP_PART.test(x));
 }
 function noteWork(run, toolName, isError, input) {
-  if (!run || isError || !WORK_TOOLS.has(toolName)) return;
+  // What is built in another program (Blender, Unity, a tracker) is work as well; its looking tools are not.
+  const program = /^mcp__.+?__(.+)$/.exec(toolName)?.[1];
+  if (!run || isError || (program ? isLookTool(program) || /^(?:get|list|search|find|read|describe|fetch|browse|view)(?:_|[A-Z]|$)/.test(program) : !WORK_TOOLS.has(toolName))) return;
   if ((toolName === 'shell' || toolName === 'powershell') && isNoOpCommand(input?.command)) return;
   run.work = (run.work || 0) + 1;
 }

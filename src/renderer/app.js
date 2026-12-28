@@ -424,7 +424,7 @@ const toolInfo = (name) => TOOL_INFO[name] || (name.startsWith('mcp__') ? [mcpWo
 function mcpWords(name) {
   const [, server = '', ...rest] = String(name).split('__'), flat = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim(), cap = (s) => s && s[0].toUpperCase() + s.slice(1);
   const program = flat(server).replace(/^mcp\s+|\s+mcp$/i, '') || 'MCP', all = flat(rest.join('__'));
-  const own = all.toLowerCase().startsWith(program.toLowerCase() + ' ') ? all.slice(program.length + 1) : all;
+  const own = all.split(' ').filter((w) => w.toLowerCase() !== program.toLowerCase()).join(' ') || all; // "Blender: Execute code", its name once
   return [cap(program), cap(own.toLowerCase())];
 }
 function summarize(name, input = {}) {
@@ -2264,8 +2264,8 @@ function insertComposerTrigger(token) {
         openPlus(false);
         const list = items();
         (e.key === 'ArrowDown' ? list[0] : list[list.length - 1])?.focus();
-      } else if (e.key === 'Escape') {
-        closePlus(true);
+      } else if (e.key === 'Escape' && !plusMenu.hidden) {
+        e.preventDefault(); closePlus(true);
       }
     });
     plusMenu.addEventListener('keydown', (e) => {

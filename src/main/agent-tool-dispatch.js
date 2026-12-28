@@ -581,7 +581,7 @@ async function dispatchTool(session, call) {
   }
   const handler = TOOL_HANDLERS[u.name];
   if (handler) return handler(session, call);
-  if (u.name.startsWith('mcp__')) return session.runMcp(u, meta, ctx, run, fail);
+  if (u.name.startsWith('mcp__')) return session.runMcp(u, meta, ctx, run, fail, call.opts);
   return runPreparedTool(session, call);
 }
 

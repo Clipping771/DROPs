@@ -50,6 +50,8 @@ const unquoted = (text) => text.replace(/"[^"]*"|'[^']*'/g, '""');
 function looksLikeCommand(text) {
   if ((SENTENCE.test(unquoted(text)) || BANGLISH.test(unquoted(text))) && !/^(?:echo|write-(?:host|output)|git commit)\b/i.test(text)) return false;
   if (NO_SCRIPT.test(text)) return false;
+  // "Legs/frame objects created", "Input/output present": two words with a slash, then what became of them.
+  if (/^[A-Za-z]+\/[A-Za-z]+\s/.test(text) && /\s(?:is|are|created|exists?|present|visible|applied|added|placed|built|done|ready|works?|looks?|correct|complete[d]?)\b[^|&]*$/i.test(text) && !/\s--?\w/.test(text)) return false;
   const [word = '', ...rest] = text.split(/\s+/);
   // "git repository is initialised", "node server starts": a sentence that happens to begin with a tool's name.
   if (/^(?:is|are|was|the|all|should|must|can|has|works?|server|project|repository|starts?|runs?)\b(?![\\/.]\w|\s+-)/i.test(rest.join(' ')) && rest[0] !== 'run') return false;

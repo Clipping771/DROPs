@@ -33,6 +33,9 @@ function isLookWork(text) {
   return NEW_THING.test(t) || (LOOK.test(t) && CHANGE.test(t));
 }
 
+/** The user wants another look than the one there is. */
+const isAnew = (text) => ANEW.test(String(text || ''));
+
 const line = (text, max = 240) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 /** The saved idea in a few lines; '' without one. */
@@ -186,4 +189,4 @@ const SCHEMA = {
   required: ['idea'],
 };
 
-module.exports = { isLookWork, ideaText, tasteIn, learnTaste, tasteOf, brief, keep, lateNote, pageMarks, checkNote, SCHEMA };
+module.exports = { isAnew, isLookWork, ideaText, tasteIn, learnTaste, tasteOf, brief, keep, lateNote, pageMarks, checkNote, SCHEMA };

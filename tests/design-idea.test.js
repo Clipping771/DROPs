@@ -71,7 +71,7 @@ let calls = 0;
 const use = (name, input) => chunk({ role: 'assistant', tool_calls: [{ index: 0, id: `c${++calls}`, type: 'function', function: { name, arguments: JSON.stringify(input) } }] }) + chunk({}, 'tool_calls') + END;
 const say = (text) => chunk({ role: 'assistant', content: text }) + chunk({}, 'stop') + END;
 
-async function play(t, request, steps) {
+async function play(t, request, steps, need = '') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-idea-')), asked = [];
   let i = 0;
   const server = http.createServer((req, res) => {
@@ -81,7 +81,7 @@ async function play(t, request, steps) {
       const sent = JSON.parse(Buffer.concat(body).toString());
       asked.push(sent);
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.end(sent.tools?.length ? steps[Math.min(i++, steps.length - 1)] : say('{"done":true,"remaining":[]}'));
+      res.end(sent.tools?.length ? steps[Math.min(i++, steps.length - 1)] : say(need && /what a user really needs/.test(JSON.stringify(sent.messages)) ? need : '{"done":true,"remaining":[]}'));
     });
   });
   await new Promise((ready) => { server.listen(0, '127.0.0.1', () => ready(undefined)); });
@@ -99,9 +99,10 @@ const page = use('write_file', { path: 'index.html', content: '<!doctype html><t
 
 test('the agent is asked for the idea with the request, and it is kept', { timeout: 60_000 }, async (t) => {
   const plan = use('todo_write', { todos: [{ content: 'Write the page', status: 'in_progress' }, { content: 'Open and check it', status: 'pending' }], design: TEA });
-  const { asked, data, text, dir } = await play(t, 'make a website for my tea shop', [plan, page, say('The page is written.')]);
-  assert.match(JSON.stringify(asked[0].messages), /DROPs design\] Decide what the look is about/);
-  assert.ok(asked[0].tools.find((x) => x.function.name === 'todo_write').function.parameters.properties.design, 'the field for it is offered');
+  const { asked, data, text, dir } = await play(t, 'make a website for my tea shop', [plan, page, say('The page is written.')], '{"new": true, "thing": "a site for a tea shop", "purpose": "a customer on a phone", "search": "", "must": ["opening hours"]}');
+  assert.match(JSON.stringify(asked[1].messages), /DROPs design\] Decide what the look is about/);
+  assert.match(JSON.stringify(asked[1].messages), /what this user needs[\s\S]*customer on a phone[\s\S]*opening hours/, 'and what the user needs goes with it');
+  assert.ok(asked[1].tools.find((x) => x.function.name === 'todo_write').function.parameters.properties.design, 'the field for it is offered');
   assert.equal(data.designIdea.idea, TEA.idea);
   assert.doesNotMatch(text, /nothing says what its look is about/);
   assert.ok(fs.existsSync(path.join(dir, 'index.html')));

@@ -308,7 +308,7 @@ async function selfCheckFindings(session, t, findings, images) {
   // A problem DROPs saw stays open: finishing again without fixing it gets the UI check's reminder.
   if (look.issue) { run.uiIssue = look.issue; run.ownIssue = { text: look.issue, gen: run.cross?.gen }; }
   const withImage = look.images.length > 0 && discipline.canSeeImages(t.opts?.model);
-  findings.push(discipline.selfCheckMessage(look, goalText(session.data, 300), withImage) + require('./old-page').olderNote(look) + (look.issue || look.errors?.length ? '' : require('./design-idea').checkNote(session.data, run)));
+  findings.push(discipline.selfCheckMessage(look, goalText(session.data, 300), withImage) + (session.data.designStudy?.page ? require('./design-study').checkNote(session.data) : '') + require('./old-page').olderNote(look) + (look.issue || look.errors?.length ? '' : require('./design-idea').checkNote(session.data, run)));
   if (withImage) images.push(...look.images);
   session.emit('notice', { internal: true, message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
   // Errors first: a design opinion on a page that is broken would only distract from the fix.
@@ -457,6 +457,7 @@ async function mcpLookFindings(session, t, findings, images) {
     let res;
     const craft = require('./craft-3d');
     const numbers = await craft.measure(mcp, server, t.signal, session.data.mode === 'yolo');
+    if (numbers) await craft.showColours(mcp, server, t.signal, session.data.mode === 'yolo');
     try { res = await mcp.call(full, canSee ? craft.aim(hit.tool, discipline.mcpLookArgs(hit.tool), numbers) : {}, t.signal); } catch (e) {
       if (t.signal?.aborted) throw e;
       res = { text: String(e?.message || e), isError: true };
@@ -475,8 +476,9 @@ async function mcpLookFindings(session, t, findings, images) {
         logger.quiet('agent', 'mcp-look-list')(e);
       }
     }
-    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0, scene }, goalText(session.data, 400)) + (craft.measured(numbers) ? `\n\n${craft.measured(numbers)}` : ''));
+    findings.push(discipline.mcpLookMessage({ server, tool: hit.tool.name, text: res.text, isError: !!res.isError, withImage: shots.length > 0, scene }, goalText(session.data, 400)) + require('./design-study').checkNote(session.data) + (craft.measured(numbers, true, session.data.projectDir) ? `\n\n${craft.measured(numbers, true, session.data.projectDir)}` : ''));
     images.push(...shots);
+    if (shots.length && run.designPicture?.source) { images.push({ type: 'image', source: run.designPicture.source }); findings.push('[DROPs] The last attached picture is not your work: it shows the real designs this was to follow. Compare the two.'); }
     session.emit('notice', { internal: true, message: `DROPs looked at the result in ${server} itself (${hit.tool.name}).` });
     return;
   }

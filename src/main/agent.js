@@ -78,6 +78,14 @@ const untrustedInFullAuto = (server) => `Full auto asks nothing, so it uses only
   + `Tell the user: open Plugins, press "Asks first" beside ${server}, then "Let it"; or switch from Full auto to Ask first. Do not call this server again before that.`;
 
 const SKILLS_LISTED = 60; // skills named in every request; the rest only when they fit it
+/** A made-up name must not read as "not connected": the model then left an open Blender alone and wrote a script file instead. */
+function noSuchMcpTool(mcp, name) {
+  const server = [...(mcp?.servers?.values?.() || [])].find((s) => s.status === 'connected' && name.startsWith(`mcp__${String(s.name).replace(/[^\w-]/g, '_')}__`));
+  if (!server) return `MCP tool ${name} is not available — its server is not connected.`;
+  const names = (mcp.toolDefs?.(new Set()) || []).filter((d) => d._mcp?.server === server.name).map((d) => d.name);
+  return `There is no tool ${name}. The server "${server.name}" IS connected; its tools are: ${names.slice(0, 40).join(', ')}${names.length > 40 ? ` and ${names.length - 40} more` : ''}. Use one of these.`;
+}
+
 class AgentSession {
   isSpecLocked() {
     const mode = this.data?.mode;
@@ -2380,12 +2388,12 @@ class AgentSession {
     } catch (e) { return fail('MCP resource request failed: ' + shell.redact(e.message).text); }
   }
 
-  async runMcp(u, meta, ctx, run, fail) {
+  async runMcp(u, meta, ctx, run, fail, opts = undefined) {
     const hit = this.deps.mcp?.find(u.name);
     const label = hit ? `${hit.server.name} · ${hit.tool.name}` : u.name;
     meta.summary = label;
     this.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: label, mcp: true });
-    if (!hit) return fail(`MCP tool ${u.name} is not available — its server is not connected.`);
+    if (!hit) return fail(noSuchMcpTool(this.deps.mcp, u.name));
     const resets = require('./craft-3d').resetsProgram(u.input, this.data.projectDir);
     if (resets) return fail(resets);
     const trusted = !!hit.server.config.trust;
@@ -2429,9 +2437,17 @@ class AgentSession {
     }
     try {
       loadMcpSchema(run, u.name);
+      const study = await require('./design-study').before(this, run, hit, { model: opts?.model || this.data.model, signal: ctx.signal, mayLook: (query) => this.mayLookAtDesigns(u, query),
+        say: (words) => this.emit('mcp-call-start', { id: u.id, name: words }), build: !!require('./craft-3d').codeTool([hit.tool], hit.server.name), sees: require('./harness-discipline').canSeeImages(opts?.model || this.data.model), scene: () => require('./craft-3d').sceneList(this.deps.mcp, hit.server.name, ctx.signal, mode === 'yolo') });
+      if (study) {
+        meta.status = 'done'; meta.summary = study.image ? `Real designs: ${study.query}` : 'What is needed'; meta.output = study.text;
+        const images = study.image ? [{ type: 'image', source: study.image.source, _toolImage: true }] : [];
+        this.emit('tool-end', { id: u.id, ok: true, output: study.text, summary: meta.summary, ...(images.length ? { images: images.map((b) => ({ source: b.source })) } : {}) });
+        return { type: 'tool_result', tool_use_id: u.id, content: study.text + this.mcpManual(run, hit.server.name), ...(images.length ? { _images: images } : {}) };
+      }
       const res = await this.withFileLocks(isReadOnlyMcp ? [] : ['*'], ctx.signal,
         async () => {
-          await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal);
+          await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, false, run?.designSheet);
           this.emit('mcp-call-start', { id: u.id, name: hit.tool.name });
           if (run) run.mcpCallAt = Date.now();
           return this.deps.mcp.call(u.name, u.input, ctx.signal, { elicit: (request) => this.answerElicitation(u, request, ctx.signal),
@@ -2448,7 +2464,7 @@ class AgentSession {
           sessionId: this.data?.id,
         });
       }
-      const kitBack = !!res.isError && require('./craft-3d').noKit(res.text || '') && await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, true);
+      const kitBack = !!res.isError && require('./craft-3d').noKit(res.text || '') && await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, true, run?.designSheet);
       const red = shell.redact(res.text);
       const text = red.text.length > 60000 ? red.text.slice(0, 60000) + '\n…(truncated)' : red.text;
       // With the text: only so the guard sees that a repaired script now fails for another reason (progress, not a loop).
@@ -2498,6 +2514,15 @@ class AgentSession {
       if (signal?.aborted) throw e;
       return news;
     } finally { craft.took(run, server, Date.now() - from); }
+  }
+  /** A picture search sends a few words to the web: allowed like any web search, a no only leaves the pictures out. */
+  async mayLookAtDesigns(u, query) {
+    if (this.data.mode === 'yolo' || this.alwaysAllow.has('search')) return true;
+    if (this.data.scheduleId || !require('./browser').available()) return false;
+    const r = await this.askPermission(u, { kind: 'search', summary: query }, false, 'Looks at pictures of real designs first');
+    if (r.decision === 'always') this.alwaysAllow.add('search');
+    if (r.decision !== 'deny') this.emit('tool-running', { id: u.id });
+    return r.decision !== 'deny';
   }
   /** The server's own notes on how to use it, once per run and only when the server is used. */
   mcpManual(run, server) {

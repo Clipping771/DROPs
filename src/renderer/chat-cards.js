@@ -50,7 +50,7 @@ function renderToc(v) {
     });
     document.addEventListener('keydown', (e) => {
       const l = $('#toc .toc-list');
-      if (e.key === 'Escape' && l && !l.hidden) l.hidden = true;
+      if (e.key === 'Escape' && l && !l.hidden) { e.preventDefault(); l.hidden = true; }
     });
   }
 }

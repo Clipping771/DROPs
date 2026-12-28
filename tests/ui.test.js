@@ -1335,7 +1335,14 @@ test('while the agent works: Ctrl+Enter queues (Send now, Cancel), Enter tells i
     const plusMenu = win.locator('#plusMenu');
     await plusMenu.getByRole('menuitem', { name: /Queue/ }).waitFor();
     await plusMenu.getByRole('menuitem', { name: /Steer/ }).waitFor();
-    await win.locator('#plusBtn').click();
+    // Esc closes what is open and only that: the work goes on.
+    await win.keyboard.press('Escape');
+    await plusMenu.waitFor({ state: 'hidden' });
+    await win.keyboard.press('Control+k');
+    await win.locator('.palette').waitFor();
+    await win.keyboard.press('Escape');
+    await win.locator('.palette').waitFor({ state: 'detached' });
+    assert.doesNotMatch(await win.textContent('.working'), /Stopping/, 'closing a menu does not stop the work');
     await win.locator('#input').focus();
     await win.keyboard.press('Control+Enter');
     await win.waitForSelector('#queueBar .queue-item', { state: 'visible' });
@@ -5848,12 +5855,17 @@ test('a program over MCP: its code reads as code, its name stands on the line, i
     const shown = await code.innerText();
     assert.doesNotMatch(shown, /\\n|\{"code"/, 'not the raw data');
     assert.match(shown, /import bpy[\s\S]*\n[\s\S]*for i in range\(3\):/);
-    assert.match(await win.locator('.tool .tool-out:not(.cmd)').first().textContent(), /"status": "ok",\n/, 'the answer has its lines');
+    assert.match(await win.locator('.tool:has(.cmd-code:visible) .tool-out:not(.cmd)').first().textContent(), /"status": "ok",\n/, 'the answer has its lines');
     assert.deepEqual(await win.locator('#flowFilm').innerText().then((s) => s.split('\n').filter(Boolean)[0]), 'Blender');
+    const seen = await win.locator('.tool-shots img:visible').first().boundingBox();
+    assert.ok(seen.height > 200 && Math.abs(seen.width / seen.height - 1.25) < 0.05, `large enough to judge, and not squeezed: ${JSON.stringify(seen)}`);
     await win.locator('.tool-shots img:visible').first().click();
     const at = await win.locator('.img-lightbox img').evaluate((i) => { const r = i.getBoundingClientRect(); return { left: r.left, top: r.top, right: innerWidth - r.right, bottom: innerHeight - r.bottom, width: r.width }; });
     assert.ok(at.width > 200 && Math.min(at.left, at.top, at.right, at.bottom) >= 0, `the whole picture is inside: ${JSON.stringify(at)}`);
     await win.keyboard.press('Escape');
+    await win.evaluate(() => { ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text: 'The desk is ready.' }); ev('block-stop', { index: 0 }); ev('status', { busy: false }); ev('done', {}); });
+    await win.locator('.flow-made img:visible').waitFor();
+    assert.equal(await win.locator('.flow-made').count(), 1, 'the answer shows what was made, once');
   } finally { await endPlayed(); }
 });
 
@@ -5887,6 +5899,41 @@ test('an approval and a notice cover neither the steps nor the message box', asy
     const [note, box] = await Promise.all([win.locator('#toast').boundingBox(), win.locator('.composer-wrap').boundingBox()]);
     assert.ok(note.y + note.height <= box.y, 'the notice stands above the message box');
   } finally { await endPlayed(); }
+});
+
+test('the chat uses the width of the window, and the wheel goes through all of it', async () => {
+  await playedChat('ui-wide');
+  try {
+    await resizeWindow(1536, 816);
+    await win.evaluate(() => {
+      const v = currentView(), long = (n) => Array.from({ length: 30 }, (_, i) => `Line ${n}.${i} of the answer`).join('\n\n');
+      for (const n of [1, 2]) {
+        v.data.messages.push({ role: 'user', content: `Request ${n}` }); v.data.turns.push({ msgIndex: v.data.messages.length - 1, files: {} });
+        appendUser(v, `Request ${n}`, null); showCurrent();
+        ev('turn-start', { turnIndex: v.data.turns.length - 1 }); ev('status', { busy: true }); ev('iteration-start');
+        ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text: long(n) }); ev('block-stop', { index: 0 });
+        v.data.messages.push({ role: 'assistant', content: [{ type: 'text', text: long(n) }] }); ev('status', { busy: false }); ev('done', {});
+      }
+    });
+    const at = () => win.evaluate(() => { const w = document.querySelector('#threadWrap'); return { asked: [...document.querySelectorAll('.flow-head .bubble')].find((e) => e.offsetParent)?.textContent.trim(), top: w.scrollTop, end: w.scrollHeight - w.clientHeight }; });
+    await win.waitForFunction(() => { const w = document.querySelector('#threadWrap'); return w.scrollHeight > w.clientHeight + 300 && w.scrollHeight - w.clientHeight - w.scrollTop < 3; });
+    const wide = await win.evaluate(() => { const r = (s) => [...document.querySelectorAll(s)].find((e) => e.offsetParent).getBoundingClientRect(), a = r('.thread .md'), c = r('.composer'), d = r('.flow-deck'); return { share: a.width / d.width, left: Math.abs(a.left - c.left), right: Math.abs(a.right - c.right) }; });
+    assert.ok(wide.share > 0.85, `the answer fills the room: ${wide.share}`);
+    assert.ok(wide.left < 14 && wide.right < 14, `answer and message box stand on the same edges: ${JSON.stringify(wide)}`);
+    const box = await win.locator('#threadWrap').boundingBox();
+    await win.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < 60 && (await at()).top >= 1; i++) { await win.mouse.wheel(0, -400); await win.waitForTimeout(40); }
+    await win.mouse.wheel(0, -120); // the same turn, a little too far
+    await win.waitForFunction(() => document.querySelector('#threadWrap').scrollTop < 1);
+    assert.equal((await at()).asked, 'Request 2', 'the same turn of the wheel stops at the top');
+    await win.waitForTimeout(450); await win.mouse.wheel(0, -120);
+    await win.waitForFunction(() => /Request 1/.test([...document.querySelectorAll('.flow-head .bubble')].find((e) => e.offsetParent)?.textContent));
+    const older = await at();
+    assert.ok(older.end > 300 && older.end - older.top < 3, `the older request is entered at its end: ${JSON.stringify(older)}`);
+    await win.waitForTimeout(700); await win.mouse.wheel(0, 120);
+    await win.waitForFunction(() => /Request 2/.test([...document.querySelectorAll('.flow-head .bubble')].find((e) => e.offsetParent)?.textContent));
+    assert.ok((await at()).top < 3, 'and the way down goes on at the top of the next');
+  } finally { await resizeWindow(1280, 720); await endPlayed(); }
 });
 
 test('two chats side by side share the width, and each says which one it is', async () => {

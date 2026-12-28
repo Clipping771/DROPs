@@ -19,7 +19,9 @@ async function session({ lead, worker = () => say('Done.'), mode = 'yolo', data:
   const original = providers.callModel;
   let turn = 0;
   providers.callModel = async ({ system, messages, tools }) => (String(system).includes('You are an edit sub-agent')
-    ? worker(messages, tools) : lead(++turn, messages));
+    ? worker(messages, tools)
+    // Asked before a new page: what the user needs. It is no turn of the lead.
+    : String(system).includes('what a user really needs') ? say('{"new": false}') : lead(++turn, messages));
   const data = Object.assign(cli.initSessionData({ project: dir, mode }), initial);
   const agent = new AgentSession(data, {
     send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false, completionAudit: false }),
