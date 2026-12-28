@@ -52,9 +52,15 @@ async function guardRedirects(browser, { isLoopback, hostAllowed }) {
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
 }
 
+const isLoopbackHost = (h) => /^(?:127(?:\.\d{1,3}){3}|localhost|\[?::1\]?|0\.0\.0\.0)$/i.test(String(h || ''));
+
 /** Remembers a local address that the user or the agent opened, so that a sign-in elsewhere can return to it. */
 function rememberOpened(browser, address) {
-  try { opened.get(browser)?.add(portOf(new URL(address))); } catch { /* not an address */ }
+  try {
+    const u = new URL(address);
+    if (!isLoopbackHost(u.hostname)) return;
+    opened.get(browser)?.add(portOf(u));
+  } catch { /* not an address */ }
 }
 
 module.exports = { guardRedirects, rememberOpened };

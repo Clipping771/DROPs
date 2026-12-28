@@ -165,11 +165,6 @@ function markStallCooldown(model, ttlMs = STALL_COOLDOWN_MS, now = Date.now()) {
 // Streams one turn, falling back to another model if the first can't serve it.
 async function streamTurn(opts, { waits = RETRY_WAITS_S, once = streamOnce } = {}) {
   const budgetMs = opts.maxRetryBudgetMs !== undefined ? Number(opts.maxRetryBudgetMs) : Infinity;
-  if (budgetMs === 0) {
-    const res = await once({ ...opts, apiVersion: opts.getApiVersion?.(opts.model) || 'v1beta' });
-    res.model = opts.model;
-    return res;
-  }
   let chain = [opts.model, ...FALLBACKS.filter((m) => m !== opts.model)];
   if (once === streamOnce) {
     const fresh = chain.filter((m) => !isDailyExhausted(m) && !isStallCooledDown(m));

@@ -209,7 +209,8 @@ test('quitting waits until the processes it stops have ended', { timeout: 30000 
     assert.match(quit, /allSettled\(tasks\)\.then\(\(\) => require\('\.\/shell'\)\.killsSettled\(\)\)/);
   } finally {
     if (server && isAlive(server)) process.kill(server, 'SIGKILL');
-    fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    // Not rmSync: it gives up at once when Windows still holds the folder, whatever maxRetries says.
+    await fs.promises.rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 

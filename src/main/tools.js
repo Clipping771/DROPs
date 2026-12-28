@@ -980,17 +980,15 @@ async function prepare(ctx, name, input) {
     if (name === 'shell' || name === 'powershell') {
       const check = isBitAllowedShellCommand(input?.command);
       if (!check.allowed) throw new Error(`Bit guardrail blocked command: ${check.reason}`);
-    } else if (['write_file', 'edit_file', 'delete_file'].includes(name) && isBitProtectedPath(input?.path, root)) {
+    } else if (['write_file', 'edit_file', 'delete_file', 'multi_edit', 'notebook_edit'].includes(name) && isBitProtectedPath(input?.path, root)) {
       throw new Error(`Bit guardrail blocked write to protected path: ${input?.path}`);
-    } else if (name === 'rename_file' && (isBitProtectedPath(input?.from, root) || isBitProtectedPath(input?.to, root))) {
+    } else if ((name === 'move_file' || name === 'rename_file') && (isBitProtectedPath(input?.from, root) || isBitProtectedPath(input?.to, root))) {
       throw new Error('Bit guardrail blocked rename on protected path');
-    } else if (name === 'multi_edit' && Array.isArray(input?.edits)) {
-      for (const e of input.edits) {
-        if (isBitProtectedPath(e?.path, root)) throw new Error(`Bit guardrail blocked multi_edit on protected path: ${e?.path}`);
-      }
-    } else if (name === 'apply_patch' && Array.isArray(input?.edits)) {
-      for (const e of input.edits) {
-        if (isBitProtectedPath(e?.file, root)) throw new Error(`Bit guardrail blocked apply_patch on protected path: ${e?.file}`);
+    } else if (name === 'rename_symbol' && isBitProtectedPath(input?.file || input?.path, root)) {
+      throw new Error(`Bit guardrail blocked rename_symbol on protected path: ${input?.file || input?.path}`);
+    } else if (name === 'apply_patch' && typeof input?.patch === 'string') {
+      for (const op of parseApplyPatch(input.patch)) {
+        if (isBitProtectedPath(op?.path, root)) throw new Error(`Bit guardrail blocked apply_patch on protected path: ${op?.path}`);
       }
     }
   }

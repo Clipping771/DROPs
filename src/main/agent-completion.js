@@ -792,6 +792,9 @@ function givenUpFindings(session, t, replyText) {
   if (run.uiDirty && run.uiNudges && session.uiCheckOn?.(s)) {
     out.push('the changed pages were never opened in a browser');
   }
+  if (run.lastChecked && !(session.data.verificationChecks || []).some((c) => (c.checkedAt || 0) >= (run.startedAt || 0) && /\btmp-check\./.test(c.display || ''))) {
+    out.push('the adversarial last check (tmp-check) was requested but never run');
+  }
   return out;
 }
 

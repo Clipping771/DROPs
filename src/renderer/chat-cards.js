@@ -436,6 +436,8 @@ function openPlanPreviewModal(v, box) {
   const bg = h('div', 'overlay center');
   bg.style.zIndex = '1300';
   const mod = h('div', 'modal');
+  mod.setAttribute('role', 'dialog');
+  mod.setAttribute('aria-modal', 'true');
   mod.style.width = 'min(700px, 94vw)';
   const mh = h('div', 'modal-head');
   mh.append(h('h2', '', 'Implementation Plan'));
@@ -480,13 +482,13 @@ function openPlanPreviewModal(v, box) {
     await api?.revokeSpec?.(v.id).catch(() => {});
     v.data.specApproved = false;
     box?.remove();
-    bg.remove();
+    closeModal();
     toast('Plan rejected — tell DROPs what to change');
   };
   const go = h('button', 'btn primary sm');
   go.innerHTML = icon('play', 'xs') + 'Approve & execute';
   go.onclick = async () => {
-    bg.remove();
+    closeModal();
     await approveAndRunPlan(v, box);
   };
   foot.append(rej, go);
