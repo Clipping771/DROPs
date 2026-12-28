@@ -306,7 +306,11 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
       throw e;
     }
     watchdog.signal.throwIfAborted();
-    if (!finish && (calls.size || !content.length || content.some((b) => b.type === 'text' && b.text.includes('<tool_call>')))) throw Object.assign(new Error('Provider stream ended before a complete response.'), { code: 'EINCOMPLETESTREAM' });
+    // Some small servers never say that they are finished: their plain text counts. From a model that did say so before,
+    // the missing mark means a cut-off answer.
+    const ends = (compat[pid] ||= {}).ends ||= {};
+    if (finish) ends[model] = true;
+    if (!finish && (ends[model] || calls.size || !content.length || content.some((b) => b.type === 'text' && b.text.includes('<tool_call>')))) throw Object.assign(new Error('Provider stream ended before a complete response.'), { code: 'EINCOMPLETESTREAM', partialStream: emitted });
     if (textIdx >= 0) emit('block-stop', { index: textIdx }); else if (thinkIdx >= 0) emit('block-stop', { index: thinkIdx });
     for (const c2 of calls.values()) {
       const b = content[c2.blockIndex];

@@ -205,7 +205,7 @@ class Helper {
         return { ok: true, esc: false, cursor: [0, 0], foreground: proc ? { hwnd: 0, pid: 0, process: proc, title: proc } : null };
       }
       if (op === 'focus') {
-        if (args.process || args.title) await runCmd('osascript', ['-e', `tell application "${String(args.process || args.title).replace(/"/g, '')}" to activate`]);
+        if (args.process || args.title) await runCmd('osascript', ['-e', `tell application "${String(args.process || args.title).replace(/[\\"]/g, '')}" to activate`]);
         return { ok: true, window: { hwnd: args.hwnd || 0, pid: args.hwnd || 0, process: args.process || 'app', title: args.title || '', rect: [0, 0, 1280, 800] } };
       }
       if (op === 'launch') {

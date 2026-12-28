@@ -154,7 +154,8 @@ test('an agent type check can be stopped while its compiler is still running', {
     assert.equal(runs(), false, 'the compiler itself was stopped');
   } finally {
     stop.abort();
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    // Not rmSync: it gives up at once when Windows still holds the folder, whatever maxRetries says.
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

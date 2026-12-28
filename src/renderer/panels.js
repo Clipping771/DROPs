@@ -1270,7 +1270,8 @@ const Panels = (() => {
         summary.textContent = diags.length ? `${diags.length} problem${diags.length === 1 ? '' : 's'}` : (lines[0] || 'No problems found.');
         sendAllBtn.hidden = !diags.length;
         if (!diags.length) {
-          list.appendChild(h('p', 'empty', lines[0] || 'No errors found.'));
+          const failed = /^Project check failed:/i.test(lines[0] || '');
+          list.appendChild(h('p', failed ? 'empty prob-error' : 'empty', lines[0] || 'No errors found.'));
           return;
         }
         for (const d of diags) {
