@@ -7,6 +7,7 @@ const STOPPED_BY_ERROR = '[DROPs] Stopped by an error:';
 function modelSeesImages(model) {
   const m = String(model || '').toLowerCase();
   if (m.startsWith('ollama:') || m.startsWith('lmstudio:')) return /vision|llava|-vl\b|vl:|minicpm-v|moondream|gemma3|gemma4|llama3\.2-vision|granite.*vision|qwen2\.5vl|qwen3-vl/.test(m);
+  if (/[-_/.](?:vl|vision)(?=$|[-_:.])/.test(m)) return true; // a picture model of a family that is text only otherwise
   if (/deepseek|nemotron|kimi|minimax|glm-(?!.*v)|qwen3(?!.*vl)|qwq|llama-3\.[13]|mistral-(small|nemo)|gpt-oss/.test(m)) return false;
   return true;
 }
