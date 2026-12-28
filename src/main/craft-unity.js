@@ -24,7 +24,8 @@ const NOTES = `A game is judged by playing it, in this order:
 8. Looks: colours that belong together, player and goal in the strongest contrast, soft shadows, a sky or background that is not the grey default, not everything a bare cube or ball. Materials use the project's own shader; a wrong one is pink.
 9. UI text on a Canvas with a CanvasScaler (scale with screen size), big enough to read, tied to its corner.
 10. Save the scene in the project (name and path), and again after each stage. Leave play mode before you change the scene: what is changed while it plays is lost.
-11. Trying it out by code: game time may stand still behind other windows. Set EditorApplication.isPaused = true, then EditorApplication.Step() once per frame, instead of pushing the same thing again and again. DROPs plays the scene itself when you finish and tells you what each key did.`;
+11. Trying it out by code: game time may stand still behind other windows. Set EditorApplication.isPaused = true, then EditorApplication.Step() once per frame, instead of pushing the same thing again and again. DROPs plays the scene itself when you finish and tells you what each key did.
+12. Real-world places or maps (town, city, village, terrain): call search_tools { query: "unity_world_gen" } and use unity_world_gen to fetch OpenStreetMap roads, buildings, water, landuse and DEM heightmap into Assets/WorldData/<place>/ + Assets/Editor/DropsWorldGenerator.cs, then run DropsWorldGenerator.Generate(...) via execute_code.`;
 
 // C# 6 at most: without Roslyn in the project Unity compiles these with the old compiler.
 const FACTS = `var set = UnityEditor.AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset");
