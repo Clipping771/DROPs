@@ -109,3 +109,11 @@ test('a line whose test command found no tests is not shown as "Tests"', () => {
   recordVerification(data, state, { command, passed: true, output: '# tests 2\n# pass 2\n# fail 0' });
   assert.equal(card(), 'Tests');
 });
+
+test('a question is not "failed" because the project has no tests; a change still is', () => {
+  const none = { display: 'node -v; npm run test', failure: 'the test command found no tests at all', empty: true, checkedAt: 2000, toolId: 't9' };
+  const asked = { turn: { at: 1000, files: {} }, run: run({ edited: false }) };
+  assert.equal(turnResult({ ...asked, checks: [none] }), null);
+  assert.equal(turnResult({ ...asked, checks: [none, fail] }).state, 'failed', 'a real failure still shows');
+  assert.equal(state({ checks: [none] }), 'failed');
+});
