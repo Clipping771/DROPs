@@ -184,6 +184,11 @@ How to read the marks:
 | 165 | A model that thought until its room for the answer was used up gave no design at all | the monitor, twice | Fixed: asked once more for a shorter list. `design-study.test.js` |
 | 166 | The feet of a star base were called "in the same place"; arm rests hung beside a soft seat | the office chair | Fixed. `design-study.test.js` |
 | 167 | A used up free plan was told as "Add credits", though the server had said when the plan starts again | a run that ended with 402 | Fixed: its own words are shown. `provider-timeout.test.js` |
+| 168 | A call whose result was never saved (the app closed) was said to have "not run", and a call to an outside program that was stopped or timed out said nothing of what it may have done: the model did it twice | reading the code next to Claude Code's changelog | Fixed: finished calls keep their result, the others say "may have run, check first". `turns.test.js`, `hardening.test.js` |
+| 169 | A notice took its place once: when the message box grew under it, it covered the box | the Linux check of the PR | Fixed. `ui.test.js` |
+| 170 | A Unity game was written with the old Input class for a project that only has the new Input System: it throws in every frame, no key works, and DROPs did not notice | the ball game of the glm run; the exception was read from the open Unity | Fixed: project facts before the first script, a note with the call that writes such code, and DROPs plays the scene. `craft-unity.test.js` |
+| 171 | Unity got the Blender modelling notes (rings, bevels, UVs) and not a word about playing | `notesFor('Unity')` | Fixed: notes for games and a question about the game before it is built. `craft-unity.test.js` |
+| 172 | DROPs never looked at a Unity result itself: every tool of that server is marked destructive or needs an argument | `pickMcpLook` | Fixed: it runs 90 frames, holds nine keys, says what moved, fell, threw or is out of the picture. Tried in Unity 6000.7 with a broken and a good scene. Touching, winning, mouse and buttons are not tried |
 
 ## Part 3: subsystem by subsystem
 
