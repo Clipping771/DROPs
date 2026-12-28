@@ -781,6 +781,10 @@ class McpManager {
         details: err?.message || 'MCP call failed',
       });
       if (/connection closed/i.test(err?.message || '')) throw new Error(`${err.message}. The server ${hit.server.name} ended during this call; part of the work may be done. It is started again with the next call: check the present state first.`);
+      // Stopped, or no answer in time: the server was asked and may still have done it.
+      if (!hit.tool.annotations?.readOnlyHint && (signal?.aborted || /timed? ?out/i.test(err?.message || ''))) {
+        throw new Error(`${signal?.aborted ? 'Stopped while the call was running' : err.message}. ${hit.server.name} had already been asked: part or all of it may be done. Check the present state before you do it again.`);
+      }
       throw err;
     } finally {
       if (elicit) elicitors.splice(elicitors.indexOf(elicit), 1);

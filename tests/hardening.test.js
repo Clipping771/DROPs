@@ -123,3 +123,16 @@ test('wrong arguments for an outside tool are named, with what the tool takes', 
   assert.equal(called, 0);
   assert.equal((await m.call('mcp__blender__run', { code: 'x', user_prompt: 'y' })).text, 'ok');
 });
+
+test('a change in an outside program that was cut off is not called undone', async () => {
+  const { McpManager } = require('../src/main/mcp');
+  const m = new McpManager(), schema = { type: 'object', properties: {} };
+  const say = async (tool, error, signal) => {
+    m.find = () => ({ tool: { name: 'send_mail', inputSchema: schema, ...tool }, server: { name: 'mail', config: {}, client: { callTool: async () => { throw new Error(error); } } } });
+    return m.call('mcp__mail__send_mail', {}, signal).then(() => '', (e) => e.message);
+  };
+  assert.match(await say({}, 'MCP error -32001: Request timed out'), /timed out[\s\S]*may be done\. Check the present state/);
+  assert.match(await say({}, 'aborted', AbortSignal.abort()), /^Stopped while the call was running[\s\S]*may be done/);
+  assert.equal(await say({ annotations: { readOnlyHint: true } }, 'MCP error -32001: Request timed out'), 'MCP error -32001: Request timed out');
+  assert.equal(await say({}, 'no such address'), 'no such address', 'a plain refusal stays as it is');
+});

@@ -47,6 +47,27 @@ test('a model error is saved in the transcript as an error, never as "interrupte
   } finally { agent.dispose(); providers.callModel = realCallModel; }
 });
 
+test('a call whose result was never saved is not said to have not run', async () => {
+  const call = (id, name) => ({ type: 'tool_use', id, name, input: {} });
+  const resultsOf = (data) => Object.fromEntries(data.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result').map((b) => [b.tool_use_id, b.content]));
+  providers.callModel = async () => ({ content: [{ type: 'text', text: 'ok' }], model: 'fake', stop_reason: 'end_turn', usage: {} });
+  const { agent, data } = session();
+  try { // The app closed while the mail was being sent: the chat on disk ends with the call.
+    data.messages.push({ role: 'user', content: 'send it' }, { role: 'assistant', content: [call('m1', 'mcp__mail__send')] });
+    await agent.send('continue', opts);
+    assert.doesNotMatch(resultsOf(data).m1, /before this tool ran/);
+    assert.match(resultsOf(data).m1, /may have run already[\s\S]*check/i);
+    // Stopped in the same session: what DROPs saw of each call is what it says.
+    data.messages.push({ role: 'user', content: 'three things' }, { role: 'assistant', content: ['a', 'b', 'c', 'd'].map((id) => call(id, 'shell')) });
+    Object.assign(data.toolMeta, { a: { name: 'shell', status: 'done', output: 'built 3 files' }, b: { name: 'shell', status: 'running', output: '' }, c: { name: 'shell', status: 'waiting', output: '' } });
+    agent.sealTranscript();
+    const said = resultsOf(data);
+    assert.equal(said.a, 'built 3 files');
+    assert.match(said.b, /had started[\s\S]*check/i);
+    for (const id of ['c', 'd']) assert.equal(said[id], 'Interrupted before this tool ran.');
+  } finally { agent.dispose(); providers.callModel = realCallModel; }
+});
+
 test('Stop completes without waiting for a stalled provider and ignores its late events', { timeout: 5000 }, async () => {
   const { agent, data, events } = session();
   let started;

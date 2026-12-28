@@ -477,6 +477,19 @@ class AgentSession {
     else if (Array.isArray(last?.content) && last.content.some((b) => b.type === 'tool_use')) this.sealTranscript(NO_REPLY);
     msgs.push({ role: 'user', content });
   }
+  /**
+   * The result of a call that has none in the transcript. Saying "it did not run" about a call that may have run makes
+   * the model do it twice: a second mail, a second row, the same objects again in an open scene.
+   * @param {boolean} closed The app closed or crashed: the call was saved, what became of it was not.
+   */
+  unsavedResult(id, closed) {
+    const meta = this.data.toolMeta?.[id], ended = ['done', 'error'].includes(meta?.status);
+    const content = ended ? String(meta.output || '(no output)')
+      : meta?.status === 'running' ? '[DROPs] This call had started and was cut off: part or all of it may be done. Check the present state before you do it again.'
+        : closed && !meta ? '[DROPs] No result was saved: the app closed or the request failed at this call. It may have run already. Check the present state before you do it again.'
+          : 'Interrupted before this tool ran.';
+    return { type: 'tool_result', tool_use_id: id, ...(meta?.status === 'done' ? {} : { is_error: true }), content };
+  }
   /** Leaves the transcript valid after a turn ends early. `note` says why: the user's stop (default) or an error. */
   sealTranscript(note = INTERRUPTED) {
     const msgs = this.data.messages;
@@ -485,7 +498,7 @@ class AgentSession {
     if (last.role === 'assistant') {
       const uses = (Array.isArray(last.content) ? last.content : []).filter((b) => b.type === 'tool_use');
       if (uses.length) {
-        msgs.push({ role: 'user', content: uses.map((u) => ({ type: 'tool_result', tool_use_id: u.id, is_error: true, content: 'Interrupted before this tool ran.' })) });
+        msgs.push({ role: 'user', content: uses.map((u) => this.unsavedResult(u.id, note === NO_REPLY)) });
         msgs.push({ role: 'assistant', content: [{ type: 'text', text: note }] });
       } else if (note !== INTERRUPTED) msgs.push({ role: 'user', content: [{ type: 'text', text: '[DROPs] The turn stopped early.' }] }, { role: 'assistant', content: [{ type: 'text', text: note }] });
     } else msgs.push({ role: 'assistant', content: [{ type: 'text', text: note }] });
