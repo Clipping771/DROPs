@@ -357,7 +357,7 @@ registerDef({
     properties: {
       systems: {
         type: 'array',
-        items: { type: 'string', enum: ['controller', 'camera', 'health', 'pool', 'hud', 'atmosphere', 'interaction', 'save'] },
+        items: { type: 'string', enum: ['controller', 'camera', 'health', 'pool', 'hud', 'atmosphere', 'interaction', 'save', 'instancing'] },
         description: 'Which systems to install (default: all)',
       },
     },

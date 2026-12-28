@@ -163,10 +163,120 @@ function detectMissingGameSystems(prompt, existingFiles = []) {
   return missing;
 }
 
+/** @type {Array<{ id: string, triggers: RegExp, pipelines: string[], cost: string, prevent: string, verify: string }>} */
+const GRAPHICS_KB = [
+  {
+    id: 'gpu_instancing',
+    triggers: /\b(grass|tree|vegetation|forest|crowd|prop|scatter|instance|instancing|draw call|batch|lod|cull|streaming)\b/i,
+    pipelines: ['Unity', 'URP', 'HDRP', 'Three.js'],
+    cost: 'low (saves draw calls)',
+    prevent: 'Use Graphics.DrawMeshInstanced / Material.enableInstancing + LODGroup in Unity, or THREE.InstancedMesh in Three.js; vary yaw/scale with seeded PRNG and never mix Three.js APIs into Unity.',
+    verify: 'Measure active renderers and FPS before and after scattering.',
+  },
+  {
+    id: 'pbr_materials',
+    triggers: /\b(pbr|material|texture|albedo|roughness|smoothness|metallic|normal|ao|plastic|chrome|tiling|stretch|realistic|aaa)\b/i,
+    pipelines: ['Unity', 'URP', 'HDRP', 'Three.js', 'Blender'],
+    cost: 'low',
+    prevent: 'Use sRGB for albedo/emissive and linear (non-color) for roughness/normal/AO; vary roughness per surface (never one preset for all), keep metallic albedo >= 0.08, and match UV/world scale.',
+    verify: 'Inspect metallic/smoothness contrast and confirm 0 pink/missing shaders.',
+  },
+  {
+    id: 'reflection_strategy',
+    triggers: /\b(reflection|probe|cubemap|planar|ssr|wet|puddle|chrome|glass|water|night|driving|car)\b/i,
+    pipelines: ['Unity', 'URP', 'HDRP', 'Three.js'],
+    cost: 'medium (high if realtime every frame)',
+    prevent: 'Use baked/OnAwake ReflectionProbes by default; reserve SSR/Planar reflections for desktop/high-end wet roads or water, and avoid >1 EveryFrame realtime probe.',
+    verify: 'Check ReflectionProbe count >= 1 for metallic scenes and <= 1 realtime probe.',
+  },
+  {
+    id: 'emissive_bloom',
+    triggers: /\b(emissive|emission|bloom|neon|headlight|taillight|glow|hdr|night|cyber|sign)\b/i,
+    pipelines: ['Unity', 'URP', 'HDRP', 'Three.js'],
+    cost: 'low-medium',
+    prevent: 'Drive bloom with HDR emission (>1.0) and bloom threshold >= 1.0 + ACES tonemapping so headlights/neon glow without washing out white walls or UI; use real Lights only where scene illumination is needed.',
+    verify: 'Check screenshot for readable text/highlights without blown-out white clipping.',
+  },
+  {
+    id: 'volumetric_atmosphere',
+    triggers: /\b(fog|volumetric|god.?ray|light shaft|atmosphere|sky|weather|rain|mist|dust|indoor|outdoor|immersive)\b/i,
+    pipelines: ['Unity', 'URP', 'HDRP', 'Three.js'],
+    cost: 'low (exp fog) to high (volumetric)',
+    prevent: 'Use ExponentialSquared height/distance fog + light cookies/additive shaft cards on Built-in/URP/mobile; reserve true Volumetric Fog for HDRP/high-end desktop.',
+    verify: 'Verify RenderSettings.fog is enabled with depth separation and FPS stays within budget.',
+  },
+  {
+    id: 'color_grading_cine',
+    triggers: /\b(cinematic|color.?grad|tone.?map|aces|exposure|contrast|lut|vignette|dof|depth of field|motion blur|realistic)\b/i,
+    pipelines: ['Unity', 'URP', 'HDRP', 'Blender'],
+    cost: 'low (ACES) to medium (DOF)',
+    prevent: 'Use ACES tonemapping + balanced exposure and subtle vignette (<=0.2); preserve natural cultural/environmental colors instead of forcing teal-and-orange.',
+    verify: 'Compare before/after screenshots for natural shadow/highlight detail.',
+  },
+];
+
+const GRAPHICS_INTENT_RE = /\b(realistic|realism|cinematic|aaa|improve(?: the)? graphics|better graphics|immersive|photoreal\w*|look(?:s)? (?:flat|plastic|cheap|professional)|lighting|atmosphere|post.?processing)\b/i;
+
+/** Translate vague graphics/realism requests into adaptive pipeline + quality guidance. */
+function detectGraphicsIntent(prompt, { unityFacts = null, target = 'desktop' } = {}) {
+  const p = String(prompt || '');
+  if (!GRAPHICS_INTENT_RE.test(p)) return null;
+  const hw = /\b(mobile|android|ios|low.?end|phone)\b/i.test(p) ? 'mobile'
+    : /\b(high.?end|ultra|cinematic|4k|rtx)\b/i.test(p) ? 'high'
+    : target;
+  const pipe = unityFacts?.pipeline
+    ? (/Universal/.test(unityFacts.pipeline) ? 'URP' : /HD/.test(unityFacts.pipeline) ? 'HDRP' : 'Built-in')
+    : (/\bthree\.?js|webgl\b/i.test(p) ? 'Three.js' : /\bblender|eevee|cycles\b/i.test(p) ? 'Blender' : 'Unity');
+  const budget = hw === 'mobile'
+    ? 'shadowDist<=40m, baked ReflectionProbe, Exp2 fog, no SSR/volumetrics, LODs + instancing'
+    : hw === 'high'
+    ? 'shadowDist 120m, ACES + Bloom(threshold>=1.05), ReflectionProbe + SSR/Volumetric if HDRP/URP'
+    : 'shadowDist 85m, soft shadows, OnAwake ReflectionProbe, Exp2 fog, ACES + subtle Bloom/Vignette';
+  const kb = retrieveGraphicsKnowledge({ text: p, maxItems: 4 });
+  return {
+    hardware: hw,
+    pipeline: pipe,
+    budget,
+    kb,
+    note: `[DROPs graphics plan (${pipe}, ${hw})]\n1. Baseline first: capture screenshot + measure FPS/renderers/colliders before editing.\n2. Budget: ${budget}.\n3. Apply one controlled improvement at a time, then re-capture and compare FPS + look.\n${kb.map((k) => `- ${k.id}: ${k.prevent}`).join('\n')}`,
+  };
+}
+
+/** Retrieve relevant graphics engineering rules for a prompt/code context. */
+function retrieveGraphicsKnowledge({ text = '', maxItems = 4 } = {}) {
+  const t = String(text || '');
+  if (!t.trim()) return [];
+  const hits = [];
+  for (const g of GRAPHICS_KB) {
+    if (g.triggers.test(t)) hits.push(g);
+    if (hits.length >= maxItems) break;
+  }
+  return hits;
+}
+
+/** Deterministically identify scene visual & performance deficiencies from Unity playtest telemetry. */
+function inspectSceneDeficiencies(play, _unityFacts = null) {
+  if (!play) return [];
+  const issues = [];
+  if (play.light === 'none') issues.push('flat/unlit scene: no Directional Light found');
+  if (play.shadows === 0) issues.push('missing shadows: QualitySettings shadows are disabled');
+  if (play.fog === 0) issues.push('missing atmospheric depth: RenderSettings.fog is off');
+  if (play.pink > 0) issues.push(`${play.pink} pink/missing shader material(s)`);
+  if (play.metals > 0 && play.probe === 0) issues.push(`${play.metals} metallic material(s) with 0 ReflectionProbes (plastic/dark chrome risk)`);
+  if ((play.probeRt || 0) > 1) issues.push(`${play.probeRt} realtime ReflectionProbes active (high GPU cost; prefer 1 or baked)`);
+  if (play.perf && play.perf.fps > 0 && play.perf.fps < 30) issues.push(`low framerate (~${play.perf.fps} FPS with ${play.perf.rends} renderers): add LODs, instancing, or pooling`);
+  if (play.audio === 'none') issues.push('missing AudioListener in scene');
+  return issues;
+}
+
 module.exports = {
   GAME_KB,
+  GRAPHICS_KB,
   retrieveGameKnowledge,
+  retrieveGraphicsKnowledge,
   formatKnowledgeNote,
   preflightUnityCode,
   detectMissingGameSystems,
+  detectGraphicsIntent,
+  inspectSceneDeficiencies,
 };

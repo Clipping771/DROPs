@@ -69,9 +69,13 @@ try {
   o += "\\nidle " + moved(first);
   var cam = UnityEngine.Camera.main; o += "\\ncamera " + (cam == null ? "none" : "ok");
   o += "\\nlight " + (UnityEngine.Object.FindFirstObjectByType<UnityEngine.Light>() == null ? "none" : "ok");
+  o += "\\nfog " + (UnityEngine.RenderSettings.fog ? "1" : "0");
+  o += "\\nshadows " + (UnityEngine.QualitySettings.shadows != UnityEngine.ShadowQuality.Disable ? "1" : "0");
   o += "\\naudio " + (UnityEngine.Object.FindFirstObjectByType<UnityEngine.AudioListener>() == null ? "none" : "ok");
   o += "\\naudio_src " + UnityEngine.Object.FindObjectsByType<UnityEngine.AudioSource>(UnityEngine.FindObjectsSortMode.None).Length;
-  o += "\\nprobe " + UnityEngine.Object.FindObjectsByType<UnityEngine.ReflectionProbe>(UnityEngine.FindObjectsSortMode.None).Length;
+  var probes = UnityEngine.Object.FindObjectsByType<UnityEngine.ReflectionProbe>(UnityEngine.FindObjectsSortMode.None);
+  int rtProbes = 0; foreach (var pr in probes) if (pr.mode == UnityEngine.Rendering.ReflectionProbeMode.Realtime && pr.refreshMode == UnityEngine.Rendering.ReflectionProbeRefreshMode.EveryFrame) rtProbes++;
+  o += "\\nprobe " + probes.Length + "\\nprobe_rt " + rtProbes;
   int pink = 0, rends = 0, metals = 0;
   foreach (var rr in UnityEngine.Object.FindObjectsByType<UnityEngine.Renderer>(UnityEngine.FindObjectsSortMode.None)) {
     if (!rr.enabled || !rr.gameObject.activeInHierarchy) continue;
@@ -168,7 +172,7 @@ function inputNote(run, input) {
 
 /** What the try-out returned, as an object. */
 function readPlay(text) {
-  const say = { frames: 0, who: [], idle: {}, camera: 'ok', light: 'ok', audio: 'ok', audioSrc: null, probe: null, pink: 0, metals: 0, perf: null, mouse: '', unseen: [], keys: {}, bad: [] };
+  const say = { frames: 0, who: [], idle: {}, camera: 'ok', light: 'ok', fog: null, shadows: null, audio: 'ok', audioSrc: null, probe: null, probeRt: 0, pink: 0, metals: 0, perf: null, mouse: '', unseen: [], keys: {}, bad: [] };
   const moves = (/** @type {string} */ s) => Object.fromEntries(s.split(';').filter(Boolean).map((m) => { const [i, v] = m.split('='); return [i, v === 'gone' ? null : v.split(',').map(Number)]; }));
   for (const l of String(text).split(/\r?\n/)) {
     const [, word, rest] = /^(\w+) ?(.*)$/.exec(l) || [];
@@ -177,9 +181,12 @@ function readPlay(text) {
     else if (word === 'idle') say.idle = moves(rest);
     else if (word === 'camera') say.camera = rest;
     else if (word === 'light') say.light = rest;
+    else if (word === 'fog') say.fog = Number(rest);
+    else if (word === 'shadows') say.shadows = Number(rest);
     else if (word === 'audio') say.audio = rest;
     else if (word === 'audio_src') say.audioSrc = Number(rest);
     else if (word === 'probe') say.probe = Number(rest);
+    else if (word === 'probe_rt') say.probeRt = Number(rest) || 0;
     else if (word === 'pink') say.pink = Number(rest) || 0;
     else if (word === 'metals') say.metals = Number(rest) || 0;
     else if (word === 'perf') { const [fps, rends, cols] = rest.split('|').map(Number); say.perf = { fps, rends, cols }; }
@@ -201,6 +208,8 @@ function playNote(f, p) {
   if (p.audio === 'none') wrong.push('there is no AudioListener in the scene');
   if (p.pink > 0) wrong.push(`${p.pink} renderer material(s) are pink or missing (Hidden/InternalErrorShader)`);
   if (p.metals > 0 && p.probe === 0) wrong.push(`${p.metals} metallic material(s) in scene with 0 ReflectionProbes (vehicles/metal will look like plastic or dark chrome)`);
+  if (p.probeRt > 1) wrong.push(`${p.probeRt} realtime ReflectionProbes updating every frame (high GPU cost; use Baked or OnAwake)`);
+  if (p.fog === 0) wrong.push('atmospheric fog is off (RenderSettings.fog = false)');
   for (const [i, d] of Object.entries(p.idle)) if (d && d[1] < -5) wrong.push(`${p.who[i]} fell ${Math.abs(d[1]).toFixed(0)} m in 90 frames without any input: nothing holds it`);
   for (const i of p.unseen) if (!p.idle[i] || p.idle[i][1] >= -5) wrong.push(`${p.who[i]} is outside the camera's picture`);
   const names = Object.keys(p.keys);

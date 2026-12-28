@@ -326,45 +326,104 @@ namespace DROPsKit
 }
 `;
 
-const ATMOSPHERE_EDITOR_CS = `using UnityEditor;
+const ATMOSPHERE_EDITOR_CS = `using System;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 public static class DropsAtmosphereSetup
 {
     [MenuItem("DROPs/Setup AAA Atmosphere")]
-    public static string Apply()
+    public static string ApplyMenu() => Apply("desktop");
+
+    public static string Apply(string preset = "desktop")
     {
-        Light sun = Object.FindFirstObjectByType<Light>();
+        bool isMobile = preset == "mobile";
+        bool isNight = preset == "night";
+        bool isHigh = preset == "high";
+
+        Light sun = UnityEngine.Object.FindFirstObjectByType<Light>();
         if (sun == null || sun.type != LightType.Directional)
         {
             var sunObj = new GameObject("Directional Sun");
             sun = sunObj.AddComponent<Light>();
             sun.type = LightType.Directional;
         }
-        sun.transform.rotation = Quaternion.Euler(42f, -35f, 0f);
-        sun.color = new Color(1.0f, 0.94f, 0.84f);
-        sun.intensity = 1.35f;
-        sun.shadows = LightShadows.Soft;
+        sun.transform.rotation = Quaternion.Euler(isNight ? 20f : 42f, -35f, 0f);
+        sun.color = isNight ? new Color(0.55f, 0.68f, 0.92f) : new Color(1.0f, 0.94f, 0.84f);
+        sun.intensity = isNight ? 0.42f : 1.35f;
+        sun.shadows = isMobile ? LightShadows.Hard : LightShadows.Soft;
+        QualitySettings.shadowDistance = isMobile ? 40f : (isHigh ? 130f : 85f);
 
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogDensity = 0.0045f;
-        RenderSettings.fogColor = new Color(0.68f, 0.76f, 0.84f);
+        RenderSettings.fogDensity = isNight ? 0.011f : 0.0045f;
+        RenderSettings.fogColor = isNight ? new Color(0.06f, 0.08f, 0.14f) : new Color(0.68f, 0.76f, 0.84f);
         RenderSettings.ambientMode = AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(0.45f, 0.56f, 0.72f);
-        RenderSettings.ambientEquatorColor = new Color(0.32f, 0.34f, 0.38f);
-        RenderSettings.ambientGroundColor = new Color(0.16f, 0.14f, 0.12f);
+        RenderSettings.ambientSkyColor = isNight ? new Color(0.08f, 0.12f, 0.22f) : new Color(0.45f, 0.56f, 0.72f);
+        RenderSettings.ambientEquatorColor = isNight ? new Color(0.06f, 0.07f, 0.11f) : new Color(0.32f, 0.34f, 0.38f);
+        RenderSettings.ambientGroundColor = isNight ? new Color(0.03f, 0.03f, 0.05f) : new Color(0.16f, 0.14f, 0.12f);
 
-        if (Object.FindFirstObjectByType<ReflectionProbe>() == null)
+        if (UnityEngine.Object.FindFirstObjectByType<ReflectionProbe>() == null)
         {
             var probeObj = new GameObject("Global Reflection Probe");
             var probe = probeObj.AddComponent<ReflectionProbe>();
-            probe.mode = ReflectionProbeMode.Realtime;
+            probe.mode = isHigh ? ReflectionProbeMode.Realtime : ReflectionProbeMode.Baked;
+            probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
             probe.size = new Vector3(500f, 120f, 500f);
         }
 
-        return "AAA atmosphere applied: Directional Sun (soft shadows), exponential fog, trilight ambient, and ReflectionProbe.";
+        return "AAA atmosphere (" + preset + ") applied: Directional Sun, shadowDistance=" + QualitySettings.shadowDistance + "m, Exp2 fog, trilight ambient, ReflectionProbe.";
+    }
+}
+`;
+
+const INSTANCING_CS = `using System.Collections.Generic;
+using UnityEngine;
+
+namespace DROPsKit
+{
+    public class DropsInstancedScatter : MonoBehaviour
+    {
+        public Mesh mesh;
+        public Material material;
+        public int count = 400;
+        public float areaSize = 120f;
+        public int seed = 42;
+        public Vector2 scaleRange = new Vector2(0.8f, 1.35f);
+        public float maxRenderDistance = 110f;
+
+        private readonly List<Matrix4x4[]> _batches = new();
+
+        private void Start()
+        {
+            if (mesh == null || material == null) return;
+            material.enableInstancing = true;
+            var rng = new System.Random(seed);
+            var terrain = Terrain.activeTerrain;
+            var current = new List<Matrix4x4>(1023);
+            float half = areaSize * 0.5f;
+
+            for (int i = 0; i < count; i++)
+            {
+                float x = transform.position.x + (float)(rng.NextDouble() * areaSize - half);
+                float z = transform.position.z + (float)(rng.NextDouble() * areaSize - half);
+                float y = terrain != null ? terrain.SampleHeight(new Vector3(x, 0f, z)) + terrain.transform.position.y : transform.position.y;
+                float yaw = (float)(rng.NextDouble() * 360.0);
+                float sc = Mathf.Lerp(scaleRange.x, scaleRange.y, (float)rng.NextDouble());
+                current.Add(Matrix4x4.TRS(new Vector3(x, y, z), Quaternion.Euler(0f, yaw, 0f), Vector3.one * sc));
+                if (current.Count == 1023) { _batches.Add(current.ToArray()); current.Clear(); }
+            }
+            if (current.Count > 0) _batches.Add(current.ToArray());
+        }
+
+        private void Update()
+        {
+            if (mesh == null || material == null || _batches.Count == 0) return;
+            var cam = Camera.main;
+            if (cam != null && Vector3.Distance(cam.transform.position, transform.position) > maxRenderDistance + areaSize) return;
+            foreach (var batch in _batches) Graphics.DrawMeshInstanced(mesh, 0, material, batch);
+        }
     }
 }
 `;
@@ -491,6 +550,7 @@ const KIT_SYSTEMS = {
   atmosphere: { path: 'Assets/Editor/DropsAtmosphereSetup.cs', content: ATMOSPHERE_EDITOR_CS },
   interaction: { path: 'Assets/Scripts/DROPsKit/DropsInteractionManager.cs', content: INTERACTION_CS },
   save: { path: 'Assets/Scripts/DROPsKit/DropsSaveSystem.cs', content: SAVE_CS },
+  instancing: { path: 'Assets/Scripts/DROPsKit/DropsInstancedScatter.cs', content: INSTANCING_CS },
 };
 
 /** Select which kit files to install (default: all). */

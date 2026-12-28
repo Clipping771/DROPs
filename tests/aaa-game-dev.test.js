@@ -28,8 +28,8 @@ test('unity_game_kit installs all 8 AAA C# systems including interaction and sav
     const prep = await tools.prepare(ctx, 'unity_game_kit', {});
     assert.equal(prep.kind, 'edit');
     const out = await prep.run();
-    assert.match(out, /Installed 8 Unity AAA kit files/);
-    assert.equal(changes.length, 8);
+    assert.match(out, /Installed 9 Unity AAA kit files/);
+    assert.equal(changes.length, 9);
 
     for (const f of gameKit.selectKitFiles()) {
       const abs = path.join(dir, f.path);
