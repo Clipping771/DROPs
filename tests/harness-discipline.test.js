@@ -640,3 +640,20 @@ test('a plan step that names the data file of the program is not "never changed"
     assert.equal(said('Add the export to report.js'), 1, 'code is edited, not written by the program');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// 28 December 2026: DROPs asked for tmp-check.js, removed it after its good run, and then twice sent the agent back because
+// "tmp-check.js was never changed"; finished work was called unfinished.
+test('a throwaway script that was written, run and removed counts as written in the plan', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { trackEdit } = require('../src/main/agent-tool-exec');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-own-script-'));
+  try {
+    const run = /** @type {any} */ ({ editedFiles: new Set(['db.js']), createdFiles: new Set(), diagErrors: new Map(), work: 0 });
+    const step = (status) => [{ id: 'p', content: 'Write a probe tmp-check.js', status }], session = { data: { projectDir: root, verificationChecks: [] } };
+    discipline.notePlan(run, [], step('in_progress')); run.work++;
+    discipline.notePlan(run, [], step('completed'));
+    assert.equal(discipline.planProblems(run, root).unbacked.length, 1, 'not written yet');
+    trackEdit(session, { u: { name: 'delete_file', input: { path: 'tmp-check.js' } }, run }, { madeHere: true }, ['tmp-check.js'], false, '');
+    assert.deepEqual(discipline.planProblems(run, root).unbacked, []);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

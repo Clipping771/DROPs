@@ -341,6 +341,7 @@ function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
     return;
   }
   if (u.name === 'delete_file' && !isError && (prep.madeHere || keys.every((k) => run.createdFiles.has(fileKey(k))))) {
+    for (const k of keys) (run.removedOwn ||= new Set()).add(k);
     scratchDeleted(run, keys);
     settleDeletedScripts(session.data, run);
   } else {

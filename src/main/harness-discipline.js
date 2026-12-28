@@ -178,7 +178,8 @@ function planProblems(run, root = '') {
   const out = { unbacked: [], dropped: [] };
   if (!run?.plan) return out;
   const noWork = !run.plan.log && (run.work || 0) === run.plan.startWork;
-  const changed = new Set([...(run.editedFiles || []), ...(run.createdFiles || [])].map((f) => path.basename(String(f)).toLowerCase()));
+  // A throwaway check that was written, run and removed again, often by DROPs itself, was written all the same.
+  const changed = new Set([...(run.editedFiles || []), ...(run.createdFiles || []), ...(run.removedOwn || [])].map((f) => path.basename(String(f)).toLowerCase()));
   for (const step of run.plan.steps.values()) {
     if (step.dropped) { out.dropped.push(step.content); continue; }
     if (step.status !== 'completed') continue;

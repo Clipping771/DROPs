@@ -291,3 +291,18 @@ test('a clean-up leaves the notes of a person, unless the user names them', asyn
     await job(files, words, [calls[0], say('Deleted.')], ({ dir }) => assert.ok(!fs.existsSync(path.join(dir, 'notes-owner.txt')), words));
   }
 });
+
+// A free model made two saves at once safe and kept the empty catch: a damaged file was still wiped by the next save.
+test('a damaged data file that is read as empty and written over is named', () => {
+  const lost = (code) => silentSlips(code).filter((s) => /read as empty/.test(s)).length;
+  for (const code of [
+    "async function add(file,item){let a=[];try{a=JSON.parse(await fs.readFile(file,'utf8'))}catch{}\n a.push(item);await fs.writeFile(file,JSON.stringify(a));}",
+    "function load() {\n  try {\n    return JSON.parse(fs.readFileSync(FILE, 'utf8'));\n  } catch (e) {\n    return [];\n  }\n}\nconst save = (l) => fs.writeFileSync(FILE, JSON.stringify(l));",
+    "try { a = JSON.parse(await fs.readFile(file, 'utf8')); } catch { a = {}; }\nawait fs.writeFile(tmp, x); await fs.rename(tmp, file);",
+  ]) assert.equal(lost(code), 1, code);
+  for (const code of [
+    "try { a = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }\nfs.writeFileSync(file, x);",
+    "try { a = JSON.parse(fs.readFileSync(config, 'utf8')); } catch {}\nfs.writeFileSync(report, x);",
+    "try { a = JSON.parse(text); } catch {}\nfs.writeFileSync(file, x);",
+  ]) assert.equal(lost(code), 0, code);
+});
