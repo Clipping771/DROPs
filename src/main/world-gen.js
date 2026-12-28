@@ -177,36 +177,48 @@ function parseOverpassJson(data, centerLat, centerLon) {
   return { roads, buildings, water, landuse };
 }
 
-/** Sample a coarse 9x9 elevation grid from Open-Elevation; returns null on failure. */
+/** Sample a coarse 9x9 elevation grid from Open-Meteo (Copernicus DEM) with Open-Elevation fallback; returns null on failure. */
 async function fetchElevationGrid(bbox, gridSize = 9, signal = undefined) {
+  const lats = [];
+  const lons = [];
   const locs = [];
   for (let r = 0; r < gridSize; r++) {
     const lat = bbox.south + ((bbox.north - bbox.south) * r) / (gridSize - 1);
     for (let c = 0; c < gridSize; c++) {
       const lon = bbox.west + ((bbox.east - bbox.west) * c) / (gridSize - 1);
+      lats.push(lat.toFixed(5));
+      lons.push(lon.toFixed(5));
       locs.push(`${lat.toFixed(5)},${lon.toFixed(5)}`);
     }
   }
-  try {
-    const url = `https://api.open-elevation.com/api/v1/lookup?locations=${encodeURIComponent(locs.join('|'))}`;
-    const res = await safeFetch(url, {
-      headers: DEFAULT_HEADERS,
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000),
-    });
-    if (res.status !== 200) return null;
-    const json = JSON.parse(await res.text());
-    const results = json?.results;
-    if (!Array.isArray(results) || results.length !== gridSize * gridSize) return null;
+  const sig = () => (signal ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000));
+  const toGrid = (values) => {
+    if (!Array.isArray(values) || values.length !== gridSize * gridSize) return null;
     const grid = [];
     for (let r = 0; r < gridSize; r++) {
       const row = [];
       for (let c = 0; c < gridSize; c++) {
-        const val = Number(results[r * gridSize + c]?.elevation);
+        const val = Number(values[r * gridSize + c]);
         row.push(Number.isFinite(val) ? val : 0);
       }
       grid.push(row);
     }
     return grid;
+  };
+  try {
+    const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats.join(',')}&longitude=${lons.join(',')}`;
+    const res = await safeFetch(url, { headers: DEFAULT_HEADERS, signal: sig() });
+    if (res.status === 200) {
+      const g = toGrid(JSON.parse(await res.text())?.elevation);
+      if (g) return g;
+    }
+  } catch { /* try fallback */ }
+  try {
+    const url = `https://api.open-elevation.com/api/v1/lookup?locations=${encodeURIComponent(locs.join('|'))}`;
+    const res = await safeFetch(url, { headers: DEFAULT_HEADERS, signal: sig() });
+    if (res.status !== 200) return null;
+    const results = JSON.parse(await res.text())?.results;
+    return toGrid(Array.isArray(results) ? results.map((x) => x?.elevation) : null);
   } catch {
     return null;
   }
