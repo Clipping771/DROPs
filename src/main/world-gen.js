@@ -316,6 +316,7 @@ public static class DropsWorldGenerator
         GameObject root = GameObject.Find("DROPs_World");
         if (root != null) UnityEngine.Object.DestroyImmediate(root);
         root = new GameObject("DROPs_World");
+        if (GameObject.Find("DROPs_Manual") == null) new GameObject("DROPs_Manual");
 
         Terrain terrain = CreateTerrain(root.transform, data, rawPath, half);
         BuildRoads(root.transform, terrain, data.roads);

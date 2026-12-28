@@ -70,6 +70,19 @@ try {
   var cam = UnityEngine.Camera.main; o += "\\ncamera " + (cam == null ? "none" : "ok");
   o += "\\nlight " + (UnityEngine.Object.FindFirstObjectByType<UnityEngine.Light>() == null ? "none" : "ok");
   o += "\\naudio " + (UnityEngine.Object.FindFirstObjectByType<UnityEngine.AudioListener>() == null ? "none" : "ok");
+  o += "\\naudio_src " + UnityEngine.Object.FindObjectsByType<UnityEngine.AudioSource>(UnityEngine.FindObjectsSortMode.None).Length;
+  o += "\\nprobe " + UnityEngine.Object.FindObjectsByType<UnityEngine.ReflectionProbe>(UnityEngine.FindObjectsSortMode.None).Length;
+  int pink = 0, rends = 0, metals = 0;
+  foreach (var rr in UnityEngine.Object.FindObjectsByType<UnityEngine.Renderer>(UnityEngine.FindObjectsSortMode.None)) {
+    if (!rr.enabled || !rr.gameObject.activeInHierarchy) continue;
+    rends++;
+    foreach (var m in rr.sharedMaterials) {
+      if (m == null || m.shader == null || m.shader.name == "Hidden/InternalErrorShader") pink++;
+      else if (m.HasProperty("_Metallic") && m.GetFloat("_Metallic") > 0.5f) metals++;
+    }
+  }
+  int cols = UnityEngine.Object.FindObjectsByType<UnityEngine.Collider>(UnityEngine.FindObjectsSortMode.None).Length;
+  o += "\\npink " + pink + "\\nmetals " + metals + "\\nperf " + (UnityEngine.Time.deltaTime > 0f ? (1f / UnityEngine.Time.deltaTime).ToString("0", inv) : "0") + "|" + rends + "|" + cols;
   if (cam != null) for (int i = 0; i < who.Count; i++) { if (who[i] == null) continue; var q = cam.WorldToViewportPoint(who[i].position); if (q.z < 0 || q.x < 0 || q.x > 1 || q.y < 0 || q.y > 1) o += "\\nunseen " + i; }
 ${keys ? `  var kb = UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
   var rest = now();
@@ -135,17 +148,27 @@ async function learn(run, mcp, server, signal, allowed) {
   run.unity = await facts(mcp, server, signal);
 }
 
-/** A script that reads the old Input class in a project where that class throws: said with the call that wrote it. */
+/** Static C# preflight + input system check + relevant game engineering knowledge on script write/execute. */
 function inputNote(run, input) {
-  if (run?.unity?.input !== 1) return '';
   const code = Object.values(input || {}).filter((v) => typeof v === 'string').join('\n');
-  const hit = /(?<![\w.])(?:UnityEngine\.)?Input\.(?:Get\w+|mousePosition|anyKey\w*|touch\w*)/.exec(code);
-  return hit ? `\n\n[DROPs] This uses ${hit[0]}, but in this project ${NEW_ONLY}. Change it now.` : '';
+  const notes = [];
+  if (run?.unity?.input === 1) {
+    const hit = /(?<![\w.])(?:UnityEngine\.)?Input\.(?:Get\w+|mousePosition|anyKey\w*|touch\w*)/.exec(code);
+    if (hit) notes.push(`[DROPs] This uses ${hit[0]}, but in this project ${NEW_ONLY}. Change it now.`);
+  }
+  const gk = require('./game-knowledge');
+  for (const w of gk.preflightUnityCode(code, run?.unity)) notes.push(`[DROPs preflight] ${w}`);
+  if (run && !run.gameKbShown && code.length > 80) {
+    const kb = gk.retrieveGameKnowledge({ code, unityFacts: run.unity, maxItems: 3 });
+    const formatted = gk.formatKnowledgeNote(kb);
+    if (formatted) { run.gameKbShown = true; notes.push(formatted); }
+  }
+  return notes.length ? `\n\n${notes.join('\n')}` : '';
 }
 
 /** What the try-out returned, as an object. */
 function readPlay(text) {
-  const say = { frames: 0, who: [], idle: {}, camera: 'ok', light: 'ok', audio: 'ok', mouse: '', unseen: [], keys: {}, bad: [] };
+  const say = { frames: 0, who: [], idle: {}, camera: 'ok', light: 'ok', audio: 'ok', audioSrc: null, probe: null, pink: 0, metals: 0, perf: null, mouse: '', unseen: [], keys: {}, bad: [] };
   const moves = (/** @type {string} */ s) => Object.fromEntries(s.split(';').filter(Boolean).map((m) => { const [i, v] = m.split('='); return [i, v === 'gone' ? null : v.split(',').map(Number)]; }));
   for (const l of String(text).split(/\r?\n/)) {
     const [, word, rest] = /^(\w+) ?(.*)$/.exec(l) || [];
@@ -155,6 +178,11 @@ function readPlay(text) {
     else if (word === 'camera') say.camera = rest;
     else if (word === 'light') say.light = rest;
     else if (word === 'audio') say.audio = rest;
+    else if (word === 'audio_src') say.audioSrc = Number(rest);
+    else if (word === 'probe') say.probe = Number(rest);
+    else if (word === 'pink') say.pink = Number(rest) || 0;
+    else if (word === 'metals') say.metals = Number(rest) || 0;
+    else if (word === 'perf') { const [fps, rends, cols] = rest.split('|').map(Number); say.perf = { fps, rends, cols }; }
     else if (word === 'mouse') say.mouse = rest;
     else if (word === 'unseen') say.unseen.push(Number(rest));
     else if (word === 'key') { const [k, ...m] = rest.split(' '); say.keys[k] = moves(m.join(' ')); }
@@ -171,6 +199,8 @@ function playNote(f, p) {
   if (p.camera === 'none') wrong.push('there is no camera tagged MainCamera: the player sees nothing');
   if (p.light === 'none') wrong.push('there is no Light in the scene: add a Directional Light with soft shadows');
   if (p.audio === 'none') wrong.push('there is no AudioListener in the scene');
+  if (p.pink > 0) wrong.push(`${p.pink} renderer material(s) are pink or missing (Hidden/InternalErrorShader)`);
+  if (p.metals > 0 && p.probe === 0) wrong.push(`${p.metals} metallic material(s) in scene with 0 ReflectionProbes (vehicles/metal will look like plastic or dark chrome)`);
   for (const [i, d] of Object.entries(p.idle)) if (d && d[1] < -5) wrong.push(`${p.who[i]} fell ${Math.abs(d[1]).toFixed(0)} m in 90 frames without any input: nothing holds it`);
   for (const i of p.unseen) if (!p.idle[i] || p.idle[i][1] >= -5) wrong.push(`${p.who[i]} is outside the camera's picture`);
   const names = Object.keys(p.keys);
@@ -187,6 +217,7 @@ function playNote(f, p) {
     + `\n${wrong.length ? `Wrong:\n- ${wrong.join('\n- ')}` : 'No error, nothing fell out of the world.'}`
     + `${seen.length ? `\nWhat the keys did (metres, x y z):\n- ${seen.join('\n- ')}${dead.length ? `\n- nothing happened with ${dead.join(', ')}` : ''}` : ''}`
     + `${names.length ? '' : '\nKeys could not be pressed here (the scripts read the old Input class): say that the controls were not tried.'}`
+    + `${p.perf ? `\nPerformance snapshot: ~${p.perf.fps} FPS, ${p.perf.rends} active renderers, ${p.perf.cols} colliders.` : ''}`
     + '\nNot tried: touching things, winning, losing, the mouse and buttons. Check these by reading the code or by moving the player there, or say that they were not tried.'
     + `${f?.dirty || f?.scene === '' ? '\nThe scene is not saved: save it in the project under a name.' : ''}`;
 }

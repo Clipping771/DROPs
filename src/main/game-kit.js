@@ -369,6 +369,119 @@ public static class DropsAtmosphereSetup
 }
 `;
 
+const INTERACTION_CS = `using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace DROPsKit
+{
+    public interface IDropsInteractable
+    {
+        int InteractionPriority { get; }
+        string InteractionLabel { get; }
+        bool CanInteract(Transform actor);
+        void Interact(Transform actor);
+    }
+
+    public class DropsInteractionManager : MonoBehaviour
+    {
+        public float interactRadius = 3.2f;
+        public Key interactKey = Key.E;
+        public bool interactionLocked;
+        public IDropsInteractable CurrentTarget { get; private set; }
+
+        private readonly List<IDropsInteractable> _candidates = new();
+
+        private void Update()
+        {
+            if (interactionLocked) { CurrentTarget = null; return; }
+            CurrentTarget = FindBestTarget();
+            var kb = Keyboard.current;
+            if (CurrentTarget != null && kb != null && kb[interactKey].wasPressedThisFrame)
+            {
+                CurrentTarget.Interact(transform);
+            }
+        }
+
+        public IDropsInteractable FindBestTarget()
+        {
+            _candidates.Clear();
+            var hits = Physics.OverlapSphere(transform.position, interactRadius);
+            foreach (var h in hits)
+            {
+                if (h == null) continue;
+                foreach (var mb in h.GetComponentsInParent<MonoBehaviour>())
+                {
+                    if (mb is IDropsInteractable it && it.CanInteract(transform) && !_candidates.Contains(it))
+                    {
+                        _candidates.Add(it);
+                    }
+                }
+            }
+            IDropsInteractable best = null;
+            float bestScore = float.NegativeInfinity;
+            foreach (var c in _candidates)
+            {
+                var tr = (c as MonoBehaviour)?.transform;
+                float dist = tr != null ? Vector3.Distance(transform.position, tr.position) : interactRadius;
+                float score = c.InteractionPriority * 100f - dist * 5f;
+                if (score > bestScore) { bestScore = score; best = c; }
+            }
+            return best;
+        }
+    }
+}
+`;
+
+const SAVE_CS = `using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+
+namespace DROPsKit
+{
+    [Serializable]
+    public class DropsSaveData
+    {
+        public string sceneName;
+        public Vector3 playerPos;
+        public int currency;
+        public List<string> inventory = new();
+        public List<string> completedMissions = new();
+        public string savedAtIso;
+    }
+
+    public static class DropsSaveSystem
+    {
+        private static string SavePath(string slot = "slot1") =>
+            Path.Combine(Application.persistentDataPath, "drops_" + slot + ".json");
+
+        public static void Save(DropsSaveData data, string slot = "slot1")
+        {
+            if (data == null) return;
+            data.savedAtIso = DateTime.UtcNow.ToString("o");
+            string path = SavePath(slot);
+            string tmp = path + ".tmp";
+            string bak = path + ".bak";
+            File.WriteAllText(tmp, JsonUtility.ToJson(data, true));
+            if (File.Exists(path)) File.Copy(path, bak, true);
+            File.Copy(tmp, path, true);
+            File.Delete(tmp);
+        }
+
+        public static DropsSaveData Load(string slot = "slot1")
+        {
+            foreach (var p in new[] { SavePath(slot), SavePath(slot) + ".bak" })
+            {
+                if (!File.Exists(p)) continue;
+                try { return JsonUtility.FromJson<DropsSaveData>(File.ReadAllText(p)); } catch { }
+            }
+            return null;
+        }
+    }
+}
+`;
+
 const KIT_SYSTEMS = {
   controller: { path: 'Assets/Scripts/DROPsKit/DropsThirdPersonController.cs', content: CONTROLLER_CS },
   camera: { path: 'Assets/Scripts/DROPsKit/DropsOrbitCamera.cs', content: CAMERA_CS },
@@ -376,6 +489,8 @@ const KIT_SYSTEMS = {
   pool: { path: 'Assets/Scripts/DROPsKit/DropsObjectPool.cs', content: POOL_CS },
   hud: { path: 'Assets/Scripts/DROPsKit/DropsGameHUD.cs', content: HUD_CS },
   atmosphere: { path: 'Assets/Editor/DropsAtmosphereSetup.cs', content: ATMOSPHERE_EDITOR_CS },
+  interaction: { path: 'Assets/Scripts/DROPsKit/DropsInteractionManager.cs', content: INTERACTION_CS },
+  save: { path: 'Assets/Scripts/DROPsKit/DropsSaveSystem.cs', content: SAVE_CS },
 };
 
 /** Select which kit files to install (default: all). */
