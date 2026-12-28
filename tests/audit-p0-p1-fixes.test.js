@@ -128,3 +128,26 @@ test('givenUpFindings labels ignored lastCheck when tmp-check never ran', () => 
   );
   assert.ok(out.some((x) => /tmp-check.*never run/i.test(x)));
 });
+
+test('a plain answer without a finish mark counts from a server that never sends one, not from one that does', async () => {
+  const oai = require('../src/main/oai');
+  let end = false, words = 'All of it.';
+  const server = require('node:http').createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ id: '1', choices: [{ index: 0, delta: { content: words } }] })}\n\n`);
+    if (end) res.write(`data: ${JSON.stringify({ id: '1', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+    res.end(end ? 'data: [DONE]\n\n' : '');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+  const address = /** @type {import('node:net').AddressInfo} */ (server.address());
+  const state = {};
+  const ask = () => oai.streamOnce(/** @type {any} */ ({ model: 'custom:small', system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], tools: [], signal: new AbortController().signal, emit() {}, getKey: () => 'k', settings: { customBaseUrl: `http://127.0.0.1:${address.port}/v1` }, state }));
+  try {
+    assert.equal((await ask()).content[0].text, 'All of it.', 'a small server that never says it is finished');
+    end = true;
+    await ask();
+    end = false; words = 'Half of';
+    await assert.rejects(ask(), { code: 'EINCOMPLETESTREAM', partialStream: true }, 'this one does say so: the answer was cut off');
+  } finally { server.close(); }
+});
