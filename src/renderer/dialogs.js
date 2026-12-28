@@ -51,5 +51,8 @@ function toast(msg) {
   let t = $('#toast');
   if (!t) { t = h('div', 'toast'); t.id = 'toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t); }
   t.textContent = msg; t.hidden = false;
+  // Above the message box, never on the words being typed.
+  const box = document.body.classList.contains('is-home') ? null : $('.composer-wrap')?.getBoundingClientRect();
+  t.style.bottom = box?.height ? `${Math.max(40, Math.round(innerHeight - box.top + 12))}px` : '';
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2600);
 }

@@ -408,7 +408,7 @@ async function openSplitPicker() {
   const o = h('div', 'overlay center');
   const m = h('div', 'modal'); m.style.width = 'min(440px, 92vw)';
   m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
-  m.innerHTML = `<div class="modal-head"><h2>Show beside this session</h2><button type="button" class="icon-btn modal-close" title="Close">${icon('x', 'xs')}</button></div>`;
+  m.innerHTML = `<div class="modal-head"><h2>Show beside this chat</h2><button type="button" class="icon-btn modal-close" title="Close">${icon('x', 'xs')}</button></div>`;
   const list = h('div', 'split-list');
   let release = () => { };
   const close = () => { document.removeEventListener('keydown', onEsc, true); release(); o.remove(); };
@@ -419,7 +419,7 @@ async function openSplitPicker() {
     const live = S.views.get(s.id)?.data;
     const b = h('button', 'btn ghost split-item');
     b.innerHTML = `<span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><span class="muted" style="font-size:12px"></span>`;
-    $('.grow', b).textContent = live?.title || s.title || 'Untitled session';
+    $('.grow', b).textContent = chatName(live?.title || s.title || 'New session');
     $('.muted', b).textContent = timeAgo(live?.updated || s.updated);
     b.onclick = async () => { close(); if (!S.views.get(s.id)) { const data = await api.loadSession(s.id); if (data) makeView(data); } setSplit(s.id); };
     list.appendChild(b);
@@ -563,10 +563,11 @@ function renderApprovalDock() {
   const items = v?.pendingPrompts;
   if (!v || !items?.length || S.lens === 'mission') {
     dock.hidden = true;
-    return;
+  } else {
+    dock.hidden = false;
+    for (const it of items) dock.appendChild(it.el);
   }
-  dock.hidden = false;
-  for (const it of items) dock.appendChild(it.el);
+  Panels.renderStatus?.();
 }
 
 function notifyDesktop(title, body, sessionId = null, silent = false, replyable = false) {

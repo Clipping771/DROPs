@@ -293,18 +293,33 @@ function toolCard(v, id, name, parent) {
       for (const b of imgs.slice(-2)) {
         const i = h('img'); i.src = `data:${b.source.media_type};base64,${b.source.data}`; i.alt = 'Screenshot'; i.loading = 'lazy';
         i.title = 'Click to enlarge';
-        i.onclick = (e) => { e.stopPropagation(); box.classList.toggle('zoom'); };
+        i.onclick = (e) => { e.stopPropagation(); openImageLightbox(i); };
         box.appendChild(i);
       }
       head.after(box);
     },
     setCommand: (cmd) => { body.querySelector('.cmd')?.remove(); const p = h('pre', 'tool-out cmd', cmd); body.prepend(p); },
+    // What went to a program over MCP, as code and names, never as the raw data. Drawn when it comes into sight: a long chat has many.
+    setInput: (input) => {
+      body.querySelector('.cmd')?.remove();
+      if (!input || !Object.keys(input).length) return;
+      const p = h('pre', 'tool-out cmd cmd-code');
+      p.style.minHeight = '46px';
+      const eye = new IntersectionObserver((seen) => {
+        if (!seen.some((x) => x.isIntersecting)) return;
+        eye.disconnect();
+        window.LiveCode.view(p, name)(JSON.stringify(input));
+        p.scrollTop = 0;
+      });
+      eye.observe(p);
+      body.prepend(p);
+    },
     liveInput: (chunk) => {
       raw += chunk;
       if (!inputTimer) inputTimer = window.setTimeout(paintInput, inputWait);
     },
     clearLive: () => { discardPendingOutput(); clearTimeout(inputTimer); inputTimer = 0; out?.remove(); out = outputNode = drawInput = null; raw = ''; meta.textContent = ''; },
-    setOutput: (text) => { discardPendingOutput(); if (!out) { out = h('pre', 'tool-out'); body.appendChild(out); } out.className = 'tool-out'; out.textContent = text; outputNode = null; },
+    setOutput: (text) => { discardPendingOutput(); if (!out) { out = h('pre', 'tool-out'); body.appendChild(out); } out.className = 'tool-out'; out.textContent = name.startsWith('mcp__') ? readableJson(text) : text; outputNode = null; },
     appendOutput: (chunk) => {
       pendingOutput = (pendingOutput + chunk).slice(-60000);
       if (!outputFrame) outputFrame = requestAnimationFrame(paintOutput);
@@ -342,6 +357,13 @@ function toolCard(v, id, name, parent) {
   };
   v.tools.set(id, c);
   return c;
+}
+
+/** An answer that is one line of JSON, with its lines; anything else as it is. */
+function readableJson(text) {
+  const s = String(text ?? '');
+  if (!/^\s*[{[]/.test(s) || s.length > 200000) return s;
+  try { return JSON.stringify(JSON.parse(s), null, 2).replace(/\\n/g, '\n'); } catch { return s; }
 }
 
 function openDiffCommentBox(container, afterEl, filePath, lineNo, lineText) {
@@ -509,6 +531,7 @@ function onEvent(ev) {
           rec.card.setStatus('composing'); rec.card.setSummary('');
         }
         setWorking(v, true, toolInfo(ev.name)[0]);
+        if (ev.name?.startsWith('mcp__')) v.tools.get(ev.id)?.setSummary(summarize(ev.name));
       } else if (ev.blockType === 'server_tool_use') {
         rec.card = toolCard(v, ev.id, ev.name, g); rec.card.setStatus('running'); rec.card.collapse(true);
         v.lastWeb = rec.card;
@@ -578,10 +601,10 @@ function onEvent(ev) {
       // "step_3d: Build the board" is a plan step: its id means nothing to the user.
       const summary = ev.name === 'task' ? String(ev.summary || '').replace(/^[\w-]+: (?=\S)/, '')
         : ev.name === 'delete_file' ? String(ev.summary || '').replace(/^delete /, '') : ev.summary;
-      c.setSummary(summary || summarize(ev.name, ev.input));
+      c.setSummary((!ev.mcp && summary) || summarize(ev.name, ev.input));
       c.setStatus('running');
       if (isShellTool(ev.name) || ev.name === 'start_process') c.setCommand(ev.input.command);
-      if (ev.mcp) c.setCommand(JSON.stringify(ev.input));
+      if (ev.mcp) c.setInput(ev.input);
       if (ev.diff) c.setDiff(ev.diff);
       {
         const rawPath = ev.input?.path || ev.input?.file || ev.diff?.path;
@@ -615,7 +638,7 @@ function onEvent(ev) {
       }
       {
         const what = String(summary || '').replace(/\s+/g, ' ').slice(0, 60);
-        setWorking(v, true, isShellTool(ev.name) ? (what ? `Running ${what}` : 'Running a command') : ev.mcp ? 'Preparing MCP call' : ev.name === 'task' ? (what ? `Sub-agent: ${what}` : 'Sub-agent working') : what ? `${{ write_file: 'Writing', edit_file: 'Editing', multi_edit: 'Editing', delete_file: 'Deleting' }[ev.name] || toolInfo(ev.name)[0]} ${what}` : toolInfo(ev.name)[0]);
+        setWorking(v, true, isShellTool(ev.name) ? (what ? `Running ${what}` : 'Running a command') : ev.mcp ? mcpWords(ev.name).join(': ') : ev.name === 'task' ? (what ? `Sub-agent: ${what}` : 'Sub-agent working') : what ? `${{ write_file: 'Writing', edit_file: 'Editing', multi_edit: 'Editing', delete_file: 'Deleting' }[ev.name] || toolInfo(ev.name)[0]} ${what}` : toolInfo(ev.name)[0]);
       }
       break;
     }
@@ -638,7 +661,7 @@ function onEvent(ev) {
     case 'tool-output': v.tools.get(ev.id)?.appendOutput(ev.chunk); break;
     case 'mcp-call-start': {
       v.activeMcpCall = { id: ev.id, started: Date.now() };
-      setWorking(v, true, `MCP: ${ev.name}`);
+      setWorking(v, true, mcpWords(ev.name ? `mcp__${v.tools.get(ev.id)?.name.split('__')[1] || ''}__${ev.name}` : '').join(': '));
       break;
     }
     case 'tool-end': {

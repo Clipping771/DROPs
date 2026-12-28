@@ -98,6 +98,9 @@ window.Flow = (() => {
       stop.running = stop.tools.some((t) => t.classList.contains('running'));
       const paths = new Set(stop.tools.map((t) => t.dataset.path || t.dataset.sum).filter(Boolean)).size;
       let label = word(stop.kind);
+      // A program over MCP has a name: "Blender", not "Tool".
+      const programs = new Set(stop.tools.map((t) => (nameOf(t).startsWith('mcp__') ? mcpWords(nameOf(t))[0] : '')));
+      if (stop.kind === 'other' && programs.size === 1 && !programs.has('')) label = [...programs][0];
       if (stop.kind === 'edit' && edited && failed) label = word('again');
       if (stop.kind === 'test' && stop.bad) { label = word('testbad'); failed = true; }
       if (['edit', 'create'].includes(stop.kind)) edited = true;

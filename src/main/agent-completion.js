@@ -844,7 +844,9 @@ function fixedProjectCode(session, run) {
 }
 
 // A rule that covers more than the cases a test lists: "every name", "jekono input", "never twice".
-const COVERING_RULE = /\b(?:every|everything|whatever|whichever|any|anything|all|always|never|each|no matter|regardless|(?:ignor\w*|regard to|differ\w* (?:only )?in) (?:upper |lower |letter )?case|case.?insensitiv\w*|shob|sob|shobkichu|protiti|protita|prottek|jekono|je kono|jai hok|kokhono|shobshomoy)\b|(?:সব|প্রতিটি|প্রত্যেক|যেকোনো|যে কোনো|সবসময়|সবসময়|কখনো)/i;
+const COVERING_RULE = /\b(?:every|everything|whatever|whichever|any|anything|all|always|never|each|nothing (?:else|more|other)|no other|no matter|regardless|(?:ignor\w*|regard to|differ\w* (?:only )?in) (?:upper |lower |letter )?case|case.?insensitiv\w*|shob|sob|shobkichu|protiti|protita|prottek|jekono|je kono|jai hok|kokhono|shobshomoy)\b|(?:সব|প্রতিটি|প্রত্যেক|যেকোনো|যে কোনো|সবসময়|সবসময়|কখনো)/i;
+// "Make it fast, same results": the code from before is the measure, and no test of the project has to exist for it.
+const SAME_AS_BEFORE = /\bsame (?:results?|outputs?|answers?|behaviou?rs?)\b|\b(?:result|output|kaj|fol)\w* (?:jeno )?(?:ager moto|ek-?i|same)\b|\b(?:without|not) chang(?:e|ing) (?:\w+ ){0,4}(?:results?|outputs?|behaviou?rs?)\b|ফলাফল (?:একই|আগের মতো)/i;
 // Situations a normal test never meets, and the bullet that makes the throwaway script meet them.
 /** @type {[RegExp, string][]} */
 const SITUATIONS = [
@@ -857,7 +859,7 @@ const SITUATIONS = [
   [/\b(?:slow(?:er|ly|s)?|performance|too long|takes (?:minutes|forever|ages)|speed|memory (?:grows|leak|use|usage)|leaks?|freez\w*|hangs?|dhire|dhir|slow hoy)\b|ধীর/i,
     '- runs it with 1,000 and then with 40,000 items that all stay in use, and prints the milliseconds of both: 40 times the items may cost about 40 times the time; far more means a search inside a loop that must go;'],
   [/\b(?:refactor\w*|restructur\w*|clean(?:ing)? up the code|backwards?[- ]compatib\w*|(?:keeps?|must|should|still) (?:on )?work(?:ing|s)? (?:the same|as before|exactly|unchanged)|keep(?:s|ing)? (?:\w+ ){0,4}working|(?:without|not) (?:changing|breaking|break|change) (?:\w+ ){0,4}(?:behaviou?rs?|callers?|results?|outputs?|api)|same (?:behaviou?r|results?|outputs?) (?:as|like) (?:before|now|today)|(?:old|existing|other) callers?|ager moto(?:i)?)\b|আগের মত/i,
-    '- makes the same 10 calls on the code from before your change and on the code now, and prints every difference: take the old file from git (git show HEAD:path, saved next to the new one as tmp-check-old with the same ending; DROPs removes it) or, without git, write down from what you read what each old call returned. Call it the way the callers in this project do, with fewer arguments, null and wrong values too;'],
+    '- makes the same 10 calls on the code from before your change and on the code now, and prints every difference: take the old file from git (git show HEAD:path, saved next to the new one as tmp-check-old with the same ending; DROPs removes it) or, without git, write down from what you read what each old call returned. Call it the way the callers in this project do, with fewer arguments, null and wrong values too, and with lists that hold the same item twice, two that tie, one item, none, and a mixed order;'],
 ];
 const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kt|cs|php|swift)$/i;
 
@@ -875,11 +877,12 @@ function lastCheck(session, t) {
   if (run.lastChecked || !run.edited || !run.verifiedAfterEdit || run.lastVerify !== 'pass') return null;
   // However the tests were run (the shell or verify_build): a build or a type check alone proves no behaviour.
   const tested = (session.data.verificationChecks || []).some((c) => !c.failure && (c.checkedAt || 0) >= (run.startedAt || 0) && (c.tests > 0 || /\b(?:tests?|pytest|vitest|jest|mocha|rspec|phpunit)\b/i.test(c.display || '')));
-  if (!tested) return null;
   const request = [t.text, ...laterMessages(session.data), ...(session.data.requirements || []).map((r) => r.text || '')].join('\n');
+  const sameAsBefore = SAME_AS_BEFORE.test(request);
+  if (!tested && !sameAsBefore) return null;
   const changedCode = [...run.editedFiles].filter((f) => CODE_FILE.test(f) && !/(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
   const covering = COVERING_RULE.test(request);
-  const situations = SITUATIONS.filter(([when]) => when.test(request)).map(([, line]) => line);
+  const situations = SITUATIONS.filter(([when], i) => when.test(request) || (sameAsBefore && i === SITUATIONS.length - 1)).map(([, line]) => line);
   if (String(t.text || '').length >= LONG_REQUEST) situations.unshift(POINT_LINE);
   if ((!covering && !situations.length) || !changedCode.length) return null;
   const changedTests = [...run.editedFiles].filter((f) => /(?:^|[\\/])tests?[\\/]|\.(?:test|spec)\./i.test(f));
@@ -887,7 +890,7 @@ function lastCheck(session, t) {
   const retestNote = changedTests.length ? `only ${changedTests[0]}` : 'only the single affected test file';
   run.lastChecked = true;
   session.emit('notice', { internal: true, message: 'Last check: DROPs asked the agent to try to break its own work once before calling it done.' });
-  return `[DROPs last check] (From DROPs, not from the user: do not answer or thank this note.) The tests pass, but a test proves only the inputs it uses, and you chose those. Try to break the work once before calling it done.
+  return `[DROPs last check] (From DROPs, not from the user: do not answer or thank this note.) ${tested ? 'The tests pass, but a test' : 'Your check passed, but it'} proves only the inputs it uses, and you chose those. Try to break the work once before calling it done.
 
 ${scopeNote} ${situations[0] === POINT_LINE ? 'Take the whole request, not only the rule you find most interesting, and write' : covering ? 'Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write' : 'Take the situation the request describes and write'} ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
 ${[...situations, ...(covering ? INPUT_LINES : [])].join('\n')}

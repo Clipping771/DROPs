@@ -169,6 +169,14 @@ body:not(.is-home) .stage-panel :is(.stage-head, .stage-body, .bp-toolbar) { bac
   body:not(.is-home):not(.stage-hidden) .body:not(.browser-wide) .chat { flex: 0 0 var(--chat-w, clamp(350px, calc((100vw - 68px) * .375), 1000px)); width: var(--chat-w, clamp(350px, calc((100vw - 68px) * .375), 1000px)); }
 }
 .stage-panel { container: stage / inline-size; }
+/* A file open next to the panel: the chat gives way first, then all three keep a width that can be read. */
+@media (min-width: 861px) {
+  body:not(.is-home):not(.stage-hidden) .body.has-editor:not(.browser-wide) .chat { flex: 0 1 var(--chat-w, 400px); width: auto; min-width: 340px; }
+  body:not(.is-home):not(.stage-hidden) .body.has-editor .editor-pane { flex: 1 1 0; min-width: 300px; }
+  body:not(.is-home):not(.stage-hidden) .body.has-editor .stage-panel { flex: 1 1 0; min-width: 300px; }
+}
+/* No room for three: the file is what was opened last, the panel comes back when it is closed. */
+@media (max-width: 1320px) { body:not(.is-home):not(.stage-hidden) .body.has-editor .stage-panel { display: none; } }
 body:not(.is-home) .stage-head { min-height: 68px; padding: 12px; border-bottom: 1px solid var(--sh-line); }
 #stageTabs .ui-seg { gap: 2px; padding: 0; border: 0; background: none; box-shadow: none; }
 #stageTabs .ui-seg-btn, #stageTabs .ui-seg-btn:not(.is-on) { display: flex; align-items: center; justify-content: center; gap: 8px; width: auto; height: 38px; min-height: 38px; padding: 0 12px; border: 0; border-radius: 10px; background: none; box-shadow: none; color: var(--sh-t2); font-size: 13px; font-weight: 600; }
@@ -468,7 +476,7 @@ body.page-open :is(.sidebar, .chat, .stage-panel, .stage-resize, .live-panel, .i
 .pg-nav button svg { flex: none; width: 19px; height: 19px; color: var(--sh-t2); }
 .pg-nav button .tb-count { margin-left: auto; }
 .pg-nav button:hover { background: var(--sh-hov); }
-.pg-nav button.on { color: var(--sh-a); font-weight: 600; }
+.pg-nav button.on { background: var(--sh-hov); color: var(--sh-a); font-weight: 600; }
 .pg-nav button.on svg { color: var(--sh-a); }
 .pg-main { min-width: 0; min-height: 0; overflow: auto; padding: 40px 32px 60px; }
 .pg-in { max-width: 720px; margin: 0 auto; }

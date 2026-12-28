@@ -525,7 +525,7 @@ window.Shell = (() => {
     if (!S.project) { box.append(card(none('No project is open', 'Open a project first.', 'sunrise'))); return; }
     const p = S.project;
     if (briefNote) box.append(h('p', 'dream-note', briefNote));
-    if (!brief) box.append(card(none('No Morning Brief yet', `While DROPs is open and idle, it checks ${baseName(p)} on a copy about every six hours.`, 'sunrise')));
+    if (!brief) box.append(card(none('No morning brief yet', `While DROPs is open and idle, it checks ${baseName(p)} on a copy about every six hours.`, 'sunrise')));
     else box.append(card(...String(brief.summary || '').split(' | ').filter(Boolean).map((text) => {
       const bad = /FLAKY|SURVIVED/.test(text), [name, ...rest] = text.split(': ');
       const r = line('sunrise', rest.length ? rest.join(': ') : text, `${baseName(p)}. ${rest.length ? name : 'Morning brief'}`);

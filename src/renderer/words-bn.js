@@ -14,7 +14,7 @@ window.WORDS_BN = {
   'Shared links': 'শেয়ার করা লিংক', 'Reports you shared by a private link. Anyone who has the link can read them.': 'প্রাইভেট লিংকে শেয়ার করা রিপোর্ট। যার কাছে লিংক আছে, সে পড়তে পারে।',
   'No results yet': 'এখনও কোনো ফলাফল নেই', 'Finished work appears here.': 'শেষ হওয়া কাজ এখানে দেখা যাবে।', 'Nothing is running': 'এখন কিছু চলছে না', 'Send a message in a chat and follow the work here.': 'চ্যাটে বার্তা পাঠান, কাজ এখানে দেখুন।',
   'Nothing is scheduled': 'কোনো নির্ধারিত কাজ নেই', 'Say it in a chat, for example "run the tests every morning", or add it here.': 'চ্যাটে বলুন, যেমন "প্রতি সকালে টেস্ট চালাও", অথবা এখানে যোগ করুন।', 'New schedule': 'নতুন সময়সূচি',
-  'No project is open': 'কোনো প্রজেক্ট খোলা নেই', 'Open a project first.': 'আগে একটি প্রজেক্ট খুলুন।', 'No Morning Brief yet': 'এখনও সকালের সারাংশ নেই', 'Run now': 'এখন চালান', 'Running…': 'চলছে…',
+  'No project is open': 'কোনো প্রজেক্ট খোলা নেই', 'Open a project first.': 'আগে একটি প্রজেক্ট খুলুন।', 'No morning brief yet': 'এখনও সকালের সারাংশ নেই', 'Run now': 'এখন চালান', 'Running…': 'চলছে…',
   'No lessons yet': 'এখনও কিছু শেখা হয়নি', 'DROPs adds one when it learns something.': 'DROPs কিছু শিখলে এখানে যোগ করে।', 'Add rule': 'নিয়ম যোগ করুন', 'Add a rule, for example: always use pnpm': 'নিয়ম লিখুন, যেমন: সব সময় pnpm ব্যবহার করো',
   'Save to a file': 'ফাইলে রাখুন', 'Read from a file': 'ফাইল থেকে আনুন',
   'Nothing in the timeline yet': 'টাইমলাইনে এখনও কিছু নেই', 'A finished change appears here.': 'শেষ হওয়া পরিবর্তন এখানে দেখা যাবে।', 'Nothing is shared': 'কিছু শেয়ার করা হয়নি', 'Share a chat from the command list (Ctrl+K).': 'কমান্ড তালিকা (Ctrl+K) থেকে চ্যাট শেয়ার করুন।',

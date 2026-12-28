@@ -67,14 +67,14 @@
         <div class="tb-fold-body" id="fold-chats" role="group" aria-label="Chats" hidden>
           <button type="button" class="tb-menu-item" id="sideSplitBtn" role="menuitem"><span data-icon="columns" class="sm"></span><span class="tb-menu-lbl">Two chats side by side</span></button>
           <button type="button" class="tb-menu-item" id="menuProjectsBtn" role="menuitem"><span data-icon="folder" class="sm"></span><span class="tb-menu-lbl">Projects</span></button>
-          <button type="button" class="tb-menu-item" id="newWorktreeBtn" role="menuitem" title="New parallel session in its own git worktree"><span data-icon="branch" class="sm"></span><span class="tb-menu-lbl">Worktree session</span></button>
+          <button type="button" class="tb-menu-item" id="newWorktreeBtn" role="menuitem" title="New parallel session in its own git worktree"><span data-icon="branch" class="sm"></span><span class="tb-menu-lbl">Chat in its own worktree</span></button>
           <button type="button" class="tb-menu-item" id="sideImportBtn" role="menuitem" title="Open a chat somebody shared as a file"><span data-icon="download" class="sm"></span><span class="tb-menu-lbl">Import a chat</span></button>
         </div>
         <button type="button" class="tb-menu-item tb-fold" data-fold="tools" role="menuitem" aria-expanded="false" aria-controls="fold-tools"><span data-icon="wrench" class="sm"></span><span class="tb-menu-lbl">Tools</span><span data-icon="chevronDown" class="xs"></span></button>
         <div class="tb-fold-body" id="fold-tools" role="group" aria-label="Tools" hidden>
           <button type="button" class="tb-menu-item" id="sideBrowserBtn" role="menuitem"><span data-icon="globe" class="sm"></span><span class="tb-menu-lbl">Browser</span></button>
           <button type="button" class="tb-menu-item" id="sideTerminalBtn" role="menuitem"><span data-icon="terminal" class="sm"></span><span class="tb-menu-lbl">Terminal</span></button>
-          <button type="button" class="tb-menu-item" id="stageMapBtn" role="menuitem" aria-controls="mapBody"><span data-icon="codeMap" class="sm"></span><span class="tb-menu-lbl">Codebase Impact Map</span></button>
+          <button type="button" class="tb-menu-item" id="stageMapBtn" role="menuitem" aria-controls="mapBody"><span data-icon="codeMap" class="sm"></span><span class="tb-menu-lbl">Code Map</span></button>
           <button type="button" class="tb-menu-item" id="sidePluginsBtn" role="menuitem" title="Connect services, add plugins and skills"><span data-icon="plug" class="sm"></span><span class="tb-menu-lbl">Plugins</span></button>
         </div>
         <button type="button" class="tb-menu-item tb-fold" data-fold="activity" role="menuitem" aria-expanded="false" aria-controls="fold-activity"><span data-icon="pulse" class="sm"></span><span class="tb-menu-lbl">Activity</span><span data-icon="chevronDown" class="xs"></span></button>
@@ -83,7 +83,7 @@
           <button type="button" class="tb-menu-item" id="sideAutomationsBtn" role="menuitem"><span data-icon="clock" class="sm"></span><span class="tb-menu-lbl">Scheduled</span></button>
           <button type="button" class="tb-menu-item" id="sideDreamBtn" role="menuitem"><span data-icon="sunrise" class="sm"></span><span class="tb-menu-lbl">Morning brief</span></button>
           <button type="button" class="tb-menu-item" id="sideLessonsBtn" role="menuitem"><span data-icon="bookmark" class="sm"></span><span class="tb-menu-lbl">Lessons learned</span></button>
-          <button type="button" class="tb-menu-item" id="inspToggle" role="menuitem"><span data-icon="details" class="sm"></span><span class="tb-menu-lbl">Session details</span></button>
+          <button type="button" class="tb-menu-item" id="inspToggle" role="menuitem"><span data-icon="details" class="sm"></span><span class="tb-menu-lbl">Chat details</span></button>
         </div>
         <button type="button" class="tb-menu-item tb-fold" data-fold="view" role="menuitem" aria-expanded="false" aria-controls="fold-view"><span data-icon="eye" class="sm"></span><span class="tb-menu-lbl">View</span><span data-icon="chevronDown" class="xs"></span></button>
         <div class="tb-fold-body" id="fold-view" role="group" aria-label="View" hidden>
@@ -270,7 +270,7 @@
       </aside>
       <section class="shell-page" id="page" hidden></section>
 
-      <aside class="inspector" id="inspector" aria-label="Session details">
+      <aside class="inspector" id="inspector" aria-label="Chat details">
         <div class="insp-resize" id="inspResize" role="separator" tabindex="0" aria-label="Resize session details" aria-controls="inspector" aria-orientation="vertical" aria-valuenow="360" title="Drag to resize panel (double-click to reset)"></div>
         <div class="details-head">
           <div id="inspTabs"></div>

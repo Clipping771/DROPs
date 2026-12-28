@@ -419,10 +419,17 @@ const TOOL_INFO = {
   task: ['Sub-agent', 'bot'], app: ['App', 'monitor'], computer: ['Computer', 'monitor'], skill: ['Skill', 'bookmark'], schedule: ['Schedule', 'clock'], impact: ['Impact', 'branch'], find_breaking_change: ['Find the breaking change', 'search'], audit: ['Audit', 'shield'], remember: ['Remember', 'bookmark'], delete_file: ['Delete', 'trash'], ask_user: ['Question', 'info'],
 };
 const isShellTool = (n) => n === 'shell' || n === 'powershell';
-const toolInfo = (name) => TOOL_INFO[name] || (name.startsWith('mcp__') ? ['MCP', 'plug'] : [name, 'file']);
+const toolInfo = (name) => TOOL_INFO[name] || (name.startsWith('mcp__') ? [mcpWords(name)[0], 'plug'] : [name, 'file']);
+/** "mcp__blender__execute_blender_code" in words: the program ("Blender") and what it does ("Execute blender code"). */
+function mcpWords(name) {
+  const [, server = '', ...rest] = String(name).split('__'), flat = (s) => s.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim(), cap = (s) => s && s[0].toUpperCase() + s.slice(1);
+  const program = flat(server).replace(/^mcp\s+|\s+mcp$/i, '') || 'MCP', all = flat(rest.join('__'));
+  const own = all.toLowerCase().startsWith(program.toLowerCase() + ' ') ? all.slice(program.length + 1) : all;
+  return [cap(program), cap(own.toLowerCase())];
+}
 function summarize(name, input = {}) {
   if (isShellTool(name)) return input.description || input.command;
-  if (name.startsWith('mcp__')) return name.split('__').slice(1).join(' · ');
+  if (name.startsWith('mcp__')) return mcpWords(name)[1];
   if (name === 'grep') return `/${input.pattern}/${input.glob ? ' in ' + input.glob : ''}`;
   if (name === 'glob') return input.pattern;
   if (name === 'web_search') return input.query;
@@ -754,6 +761,8 @@ function initChatScroll() {
     const v = chatScrollView, now = `${wrap.clientWidth}:${innerWidth}:${innerHeight}`, sized = now !== size;
     size = now;
     if (!v) return;
+    // More came in below someone who reads further up: the way down must be there.
+    if (!v.scroll.following) updateFloatIsland();
     // Another window size wraps every line anew. The end of the chat stays where it is then: gliding after it shakes.
     if (!sized || !v.scroll.following || !wrap.clientHeight) { autoScroll(v); return; }
     if (chatScrollFrame) { cancelAnimationFrame(chatScrollFrame); chatScrollFrame = 0; }
@@ -925,6 +934,9 @@ function renderMissionBar(v) {
   bar.append(stages, pills);
 }
 
+/** A chat without a name yet is saved as "New session"; everywhere on screen it is called a chat. */
+const chatName = (title) => title === 'New session' ? 'New chat' : title;
+
 function updateFloatIsland() {
   const box = $('#floatIsland');
   if (!box) return;
@@ -933,26 +945,14 @@ function updateFloatIsland() {
   if (!v || !w || S.lens === 'mission' || !$('#hero')?.hidden) { box.hidden = true; return; }
   box.hidden = !window.Flow.away(v) && (v.scroll.following || chatBottom(w) - w.scrollTop <= 2);
   if (box.hidden) return;
-  // Preserve the jump button and its focus when the task finishes.
+  // The button and its focus stay when the task finishes. What DROPs does and Stop stand in the message box, not here too.
   if (!box.firstElementChild) {
-    box.innerHTML = `<span class="fi-activity">${waterOrbSVG(16)}<span class="fi-label"></span><span class="fi-meta mono"></span></span><button type="button" class="btn ghost sm fi-jump">${icon('arrowDown', 'xs')}<span class="fi-jump-label"></span></button><button type="button" class="btn danger sm fi-stop">${icon('square', 'xs')}Stop</button>`;
+    box.innerHTML = `<button type="button" class="fi-jump"><i class="fi-water" aria-hidden="true"></i>${icon('arrowDown', 'xs')}<span class="fi-jump-label"></span></button>`;
     $('.fi-jump', box).onclick = () => { const active = currentView(); if (active) autoScroll(active, true); };
-    $('.fi-stop', box).onclick = () => stopCurrentRun();
   }
-  const jumpLabel = $('.fi-jump-label', box);
-  const jumpText = v.busy ? 'Live' : 'Jump to latest';
-  if (jumpLabel.textContent !== jumpText) jumpLabel.textContent = jumpText;
-  $('.fi-activity', box).hidden = !v.busy;
-  $('.fi-stop', box).hidden = !v.busy;
-  $('.fi-stop', box).disabled = !!v.stopping;
-  if (v.busy) {
-    const label = $('.fi-label', box);
-    const meta = $('.fi-meta', box);
-    const description = (v.workLabel || 'Working') + '…';
-    const elapsed = v.started ? fmtElapsed(Date.now() - v.started) : '0s';
-    if (label.textContent !== description) label.textContent = description;
-    if (meta.textContent !== elapsed) meta.textContent = elapsed;
-  }
+  box.classList.toggle('live', !!v.busy);
+  const label = $('.fi-jump-label', box), text = v.busy ? 'Live' : 'Jump to latest';
+  if (label.textContent !== text) label.textContent = text;
 }
 
 function setLens(lens = 'default') {
@@ -1468,9 +1468,9 @@ function renderHistory(v) {
           for (const p of meta.pictures || []) rememberScreenshot(v, p.label, p.source, p.comparisonId);
           const c = toolCard(v, b.id, b.name, group);
           v.lastCard = c;
-          c.setSummary(meta.summary || summarize(b.name, b.input));
+          c.setSummary((!b.name.startsWith('mcp__') && meta.summary) || summarize(b.name, b.input));
           if (isShellTool(b.name) || b.name === 'start_process') c.setCommand(b.input.command);
-          if (b.name.startsWith('mcp__')) c.setCommand(JSON.stringify(b.input));
+          if (b.name.startsWith('mcp__')) c.setInput(b.input);
           if (meta.diff) c.setDiff(meta.diff);
           if (meta.diff && meta.status === 'done') v.turnVerification = null;
           if (isShellTool(b.name) || ['start_process', 'apply_patch'].includes(b.name)) v.turnVerification = null;
@@ -1873,10 +1873,13 @@ function showCurrent() {
   const side = S.split && S.split !== S.current ? S.views.get(S.split) : null;
   if (!side) S.split = null;
   $('#threads').classList.toggle('split', !!side);
+  document.body.classList.toggle('two-chats', !!side);
   for (const x of S.views.values()) {
     x.el.hidden = x !== v && x !== side;
     x.el.classList.toggle('split-side', x === side);
     x.el.classList.toggle('split-main', !!side && x === v);
+    // Two chats next to each other: each says which one it is.
+    x.el.dataset.chat = window.uiText(chatName(x.data.title || 'New session'));
     // Clicking the side session makes it the one you work in (the other moves to the side).
     x.el.onclick = x === side ? () => { const was = S.current; S.current = side.id; S.split = was; showCurrent(); } : null;
   }
@@ -1891,7 +1894,8 @@ function showCurrent() {
   if (empty && !side) Panels.renderHero();
   else Panels.renderStageHeader?.(S.activeStageTab || 'browser');
   if (v) v.el.classList.toggle('split-empty', !!side && empty);
-  $('#sessionTitle').textContent = v ? v.data.title : '';
+  if (side) { side.el.classList.toggle('split-empty', !side.el.childElementCount); const end = () => { side.el.scrollTop = side.el.scrollHeight; }; end(); requestAnimationFrame(end); }
+  $('#sessionTitle').textContent = v ? chatName(v.data.title) : '';
   const d = v?.data || { model: S.settings.defaultModel, effort: S.settings.effort, mode: S.settings.mode };
   if (keepChosenModel(d.model)) fillModelSelect($('#modelSel'));
   $('#modelSel').value = v ? d.model : usableModel(d.model);
@@ -2129,7 +2133,7 @@ function updateComposer() {
   const sendKey = !busy && sendWithCtrl() ? 'Ctrl+Enter' : 'Enter';
   const shortcuts = $('#busyChatShortcuts');
   const dict = window.UI_STRINGS?.[S.settings?.uiLanguage] || window.UI_STRINGS?.en || {};
-  const hint = dict.busyHint || 'Enter send · Ctrl+Enter queue · Alt+Enter steer';
+  const hint = dict.busyHint || 'Enter sends · Ctrl+Enter queues · Alt+Enter steers';
   const askPh = dict.askPlaceholder || 'Message DROPs…';
   const prompt = $('#busyComposerPrompt');
   shortcuts.hidden = !busy;

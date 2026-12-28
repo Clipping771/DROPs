@@ -58,7 +58,8 @@ body.is-home .hero:not([hidden]) { position: absolute; inset: 0; display: block;
 .hero-orb-slot .droplet-svg { animation: orb-float 6s ease-in-out infinite; } @keyframes orb-float { 50% { transform: translateY(-5px); } }
 .is-hero .droplet-glow { -webkit-mask-image: linear-gradient(transparent 14%, #000 48%); mask-image: linear-gradient(transparent 14%, #000 48%); } /* the light ends before the title bar would cut it */
 .no-orb .hero-orb-slot { display: none; }
-body.is-home .hero-connect-btn { position: absolute; z-index: 4; left: 50%; top: calc(var(--level, 420px) + 74px); margin: 0; transform: translateX(-50%); pointer-events: auto; }
+body.is-home .hero-connect-btn { position: absolute; z-index: 4; left: 50%; top: calc(var(--level, 420px) + 74px); margin: 0; transform: translateX(-50%); pointer-events: auto; background: var(--bg-elev); color: var(--text); }
+body.is-home .hero-connect-btn:hover { background: var(--panel-3); border-color: var(--text-3); } /* no light of the water runs through the words */
 /* the words lie on the water, the controls just under it */
 body.is-home .composer-wrap { position: absolute; z-index: 5; left: 0; right: 0; bottom: var(--isle, 280px); width: min(760px, calc(100% - 40px)); max-width: none; margin: 0 auto; padding: 0; }
 body.is-home #composer { width: 100%; max-width: none; min-height: 0; padding: 0 9px 8px !important; gap: 16px 4px; align-items: center; justify-content: center; border: 0 !important; border-radius: 30px !important; background: none !important; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none !important; transition: background .2s; }

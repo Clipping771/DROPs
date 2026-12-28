@@ -170,6 +170,10 @@ function writtenByProgram(file, run, root) {
   });
 }
 
+// "Build the game with Three.js" names a library, not a file, unless the project has a file of that name.
+const LIBRARY = /^(?:three|next|node|vue|react|preact|solid|nuxt|nest|express|d3|chart|p5|alpine|ember|backbone|socket\.io|pixi|babylon|phaser|matter|cannon|leaflet|moment|day|angular|electron|discord|tone|anime|tensorflow|handlebars|moustache|mustache|jquery|lodash|underscore|reveal|highlight|require|ml5|sql|pdf)\.js$/i;
+const isLibrary = (name, root) => LIBRARY.test(name) && !fs.existsSync(path.join(root || '.', name)) && !fs.existsSync(path.join(root || '.', 'src', name));
+
 /**
  * What is wrong with the plan at the finish: steps ticked with no work done since the plan was written, steps
  * that name a file to change that was never changed, and steps removed without being done or marked blocked.
@@ -185,7 +189,7 @@ function planProblems(run, root = '') {
     if (step.status !== 'completed') continue;
     if (noWork) { out.unbacked.push(step.content); continue; }
     if (!CHANGE_VERB.test(step.content)) continue;
-    const named = [...String(step.content).matchAll(FILE_IN_STEP)].map((m) => path.basename(m[1]).toLowerCase());
+    const named = [...String(step.content).matchAll(FILE_IN_STEP)].filter((m) => !isLibrary(m[1], root)).map((m) => path.basename(m[1]).toLowerCase());
     const missing = named.filter((f) => !changed.has(f) && !writtenByProgram(f, run, root));
     if (named.length && missing.length === named.length) out.unbacked.push(`${step.content} (${missing.join(', ')} was never changed)`);
   }
