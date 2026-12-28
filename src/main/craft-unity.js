@@ -24,7 +24,9 @@ const NOTES = `A game is judged by playing it, in this order:
 8. Looks: colours that belong together, player and goal in the strongest contrast, soft shadows, a sky or background that is not the grey default, not everything a bare cube or ball. Materials use the project's own shader; a wrong one is pink.
 9. UI text on a Canvas with a CanvasScaler (scale with screen size), big enough to read, tied to its corner.
 10. Save the scene in the project (name and path), and again after each stage. Leave play mode before you change the scene: what is changed while it plays is lost.
-11. Trying it out by code: game time may stand still behind other windows. Set EditorApplication.isPaused = true, then EditorApplication.Step() once per frame, instead of pushing the same thing again and again. DROPs plays the scene itself when you finish and tells you what each key did.`;
+11. Trying it out by code: game time may stand still behind other windows. Set EditorApplication.isPaused = true, then EditorApplication.Step() once per frame, instead of pushing the same thing again and again. DROPs plays the scene itself when you finish and tells you what each key did.
+12. Real-world places or maps (town, city, village, terrain): call search_tools { query: "unity_world_gen" } and use unity_world_gen to fetch OpenStreetMap roads, buildings, water, landuse and DEM heightmap into Assets/WorldData/<place>/ + Assets/Editor/DropsWorldGenerator.cs, then run DropsWorldGenerator.Generate(...) via execute_code.
+13. AAA game systems (3rd-person controller, orbit camera with wall-clip & shake, health/hit-flash, object pooling, HUD, atmosphere/lighting/fog): call search_tools { query: "unity_game_kit" } and use unity_game_kit instead of writing boilerplate from scratch. Use state machines for player/AI, object pools instead of Instantiate/Destroy in Update, and never leave a scene without a Directional Light, Fog, and AudioListener.`;
 
 // C# 6 at most: without Roslyn in the project Unity compiles these with the old compiler.
 const FACTS = `var set = UnityEditor.AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset");
@@ -66,6 +68,25 @@ try {
   for (int i = 0; i < who.Count; i++) o += "\\nwho " + i + " " + (who[i] == null ? "(gone)" : who[i].name + (who[i].CompareTag("Player") ? " [Player]" : ""));
   o += "\\nidle " + moved(first);
   var cam = UnityEngine.Camera.main; o += "\\ncamera " + (cam == null ? "none" : "ok");
+  o += "\\nlight " + (UnityEngine.Object.FindFirstObjectByType<UnityEngine.Light>() == null ? "none" : "ok");
+  o += "\\nfog " + (UnityEngine.RenderSettings.fog ? "1" : "0");
+  o += "\\nshadows " + (UnityEngine.QualitySettings.shadows != UnityEngine.ShadowQuality.Disable ? "1" : "0");
+  o += "\\naudio " + (UnityEngine.Object.FindFirstObjectByType<UnityEngine.AudioListener>() == null ? "none" : "ok");
+  o += "\\naudio_src " + UnityEngine.Object.FindObjectsByType<UnityEngine.AudioSource>(UnityEngine.FindObjectsSortMode.None).Length;
+  var probes = UnityEngine.Object.FindObjectsByType<UnityEngine.ReflectionProbe>(UnityEngine.FindObjectsSortMode.None);
+  int rtProbes = 0; foreach (var pr in probes) if (pr.mode == UnityEngine.Rendering.ReflectionProbeMode.Realtime && pr.refreshMode == UnityEngine.Rendering.ReflectionProbeRefreshMode.EveryFrame) rtProbes++;
+  o += "\\nprobe " + probes.Length + "\\nprobe_rt " + rtProbes;
+  int pink = 0, rends = 0, metals = 0;
+  foreach (var rr in UnityEngine.Object.FindObjectsByType<UnityEngine.Renderer>(UnityEngine.FindObjectsSortMode.None)) {
+    if (!rr.enabled || !rr.gameObject.activeInHierarchy) continue;
+    rends++;
+    foreach (var m in rr.sharedMaterials) {
+      if (m == null || m.shader == null || m.shader.name == "Hidden/InternalErrorShader") pink++;
+      else if (m.HasProperty("_Metallic") && m.GetFloat("_Metallic") > 0.5f) metals++;
+    }
+  }
+  int cols = UnityEngine.Object.FindObjectsByType<UnityEngine.Collider>(UnityEngine.FindObjectsSortMode.None).Length;
+  o += "\\npink " + pink + "\\nmetals " + metals + "\\nperf " + (UnityEngine.Time.deltaTime > 0f ? (1f / UnityEngine.Time.deltaTime).ToString("0", inv) : "0") + "|" + rends + "|" + cols;
   if (cam != null) for (int i = 0; i < who.Count; i++) { if (who[i] == null) continue; var q = cam.WorldToViewportPoint(who[i].position); if (q.z < 0 || q.x < 0 || q.x > 1 || q.y < 0 || q.y > 1) o += "\\nunseen " + i; }
 ${keys ? `  var kb = UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
   var rest = now();
@@ -77,6 +98,14 @@ ${keys ? `  var kb = UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.Inp
     o += "\\nkey " + name + " " + moved(p);
     UnityEngine.InputSystem.LowLevel.InputState.Change(kb, new UnityEngine.InputSystem.LowLevel.KeyboardState());
     UnityEditor.EditorApplication.Step();
+  }
+  var ms = UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+  if (cam != null && ms != null) {
+    var cam0 = cam.transform.rotation;
+    UnityEngine.InputSystem.LowLevel.InputState.Change(ms, new UnityEngine.InputSystem.LowLevel.MouseState { delta = new UnityEngine.Vector2(40f, 15f), buttons = 2 });
+    for (int i = 0; i < 5; i++) UnityEditor.EditorApplication.Step();
+    o += "\\nmouse " + (UnityEngine.Quaternion.Angle(cam0, cam.transform.rotation) > 0.5f ? "moved" : "still");
+    UnityEngine.InputSystem.LowLevel.InputState.Change(ms, new UnityEngine.InputSystem.LowLevel.MouseState());
   }
   back(rest); UnityEditor.EditorApplication.Step();` : ''}
 } finally { UnityEngine.Application.logMessageReceived -= hear; }
@@ -123,17 +152,27 @@ async function learn(run, mcp, server, signal, allowed) {
   run.unity = await facts(mcp, server, signal);
 }
 
-/** A script that reads the old Input class in a project where that class throws: said with the call that wrote it. */
+/** Static C# preflight + input system check + relevant game engineering knowledge on script write/execute. */
 function inputNote(run, input) {
-  if (run?.unity?.input !== 1) return '';
   const code = Object.values(input || {}).filter((v) => typeof v === 'string').join('\n');
-  const hit = /(?<![\w.])(?:UnityEngine\.)?Input\.(?:Get\w+|mousePosition|anyKey\w*|touch\w*)/.exec(code);
-  return hit ? `\n\n[DROPs] This uses ${hit[0]}, but in this project ${NEW_ONLY}. Change it now.` : '';
+  const notes = [];
+  if (run?.unity?.input === 1) {
+    const hit = /(?<![\w.])(?:UnityEngine\.)?Input\.(?:Get\w+|mousePosition|anyKey\w*|touch\w*)/.exec(code);
+    if (hit) notes.push(`[DROPs] This uses ${hit[0]}, but in this project ${NEW_ONLY}. Change it now.`);
+  }
+  const gk = require('./game-knowledge');
+  for (const w of gk.preflightUnityCode(code, run?.unity)) notes.push(`[DROPs preflight] ${w}`);
+  if (run && !run.gameKbShown && code.length > 80) {
+    const kb = gk.retrieveGameKnowledge({ code, unityFacts: run.unity, maxItems: 3 });
+    const formatted = gk.formatKnowledgeNote(kb);
+    if (formatted) { run.gameKbShown = true; notes.push(formatted); }
+  }
+  return notes.length ? `\n\n${notes.join('\n')}` : '';
 }
 
 /** What the try-out returned, as an object. */
 function readPlay(text) {
-  const say = { frames: 0, who: [], idle: {}, camera: 'ok', unseen: [], keys: {}, bad: [] };
+  const say = { frames: 0, who: [], idle: {}, camera: 'ok', light: 'ok', fog: null, shadows: null, audio: 'ok', audioSrc: null, probe: null, probeRt: 0, pink: 0, metals: 0, perf: null, mouse: '', unseen: [], keys: {}, bad: [] };
   const moves = (/** @type {string} */ s) => Object.fromEntries(s.split(';').filter(Boolean).map((m) => { const [i, v] = m.split('='); return [i, v === 'gone' ? null : v.split(',').map(Number)]; }));
   for (const l of String(text).split(/\r?\n/)) {
     const [, word, rest] = /^(\w+) ?(.*)$/.exec(l) || [];
@@ -141,6 +180,17 @@ function readPlay(text) {
     else if (word === 'who') say.who.push(rest.replace(/^\d+ /, ''));
     else if (word === 'idle') say.idle = moves(rest);
     else if (word === 'camera') say.camera = rest;
+    else if (word === 'light') say.light = rest;
+    else if (word === 'fog') say.fog = Number(rest);
+    else if (word === 'shadows') say.shadows = Number(rest);
+    else if (word === 'audio') say.audio = rest;
+    else if (word === 'audio_src') say.audioSrc = Number(rest);
+    else if (word === 'probe') say.probe = Number(rest);
+    else if (word === 'probe_rt') say.probeRt = Number(rest) || 0;
+    else if (word === 'pink') say.pink = Number(rest) || 0;
+    else if (word === 'metals') say.metals = Number(rest) || 0;
+    else if (word === 'perf') { const [fps, rends, cols] = rest.split('|').map(Number); say.perf = { fps, rends, cols }; }
+    else if (word === 'mouse') say.mouse = rest;
     else if (word === 'unseen') say.unseen.push(Number(rest));
     else if (word === 'key') { const [k, ...m] = rest.split(' '); say.keys[k] = moves(m.join(' ')); }
     else if (word === 'bad') say.bad.push(rest);
@@ -154,6 +204,12 @@ function playNote(f, p) {
   const wrong = [], seen = [];
   for (const b of p.bad) wrong.push(`throws or logs an error while playing: ${b}`);
   if (p.camera === 'none') wrong.push('there is no camera tagged MainCamera: the player sees nothing');
+  if (p.light === 'none') wrong.push('there is no Light in the scene: add a Directional Light with soft shadows');
+  if (p.audio === 'none') wrong.push('there is no AudioListener in the scene');
+  if (p.pink > 0) wrong.push(`${p.pink} renderer material(s) are pink or missing (Hidden/InternalErrorShader)`);
+  if (p.metals > 0 && p.probe === 0) wrong.push(`${p.metals} metallic material(s) in scene with 0 ReflectionProbes (vehicles/metal will look like plastic or dark chrome)`);
+  if (p.probeRt > 1) wrong.push(`${p.probeRt} realtime ReflectionProbes updating every frame (high GPU cost; use Baked or OnAwake)`);
+  if (p.fog === 0) wrong.push('atmospheric fog is off (RenderSettings.fog = false)');
   for (const [i, d] of Object.entries(p.idle)) if (d && d[1] < -5) wrong.push(`${p.who[i]} fell ${Math.abs(d[1]).toFixed(0)} m in 90 frames without any input: nothing holds it`);
   for (const i of p.unseen) if (!p.idle[i] || p.idle[i][1] >= -5) wrong.push(`${p.who[i]} is outside the camera's picture`);
   const names = Object.keys(p.keys);
@@ -170,6 +226,7 @@ function playNote(f, p) {
     + `\n${wrong.length ? `Wrong:\n- ${wrong.join('\n- ')}` : 'No error, nothing fell out of the world.'}`
     + `${seen.length ? `\nWhat the keys did (metres, x y z):\n- ${seen.join('\n- ')}${dead.length ? `\n- nothing happened with ${dead.join(', ')}` : ''}` : ''}`
     + `${names.length ? '' : '\nKeys could not be pressed here (the scripts read the old Input class): say that the controls were not tried.'}`
+    + `${p.perf ? `\nPerformance snapshot: ~${p.perf.fps} FPS, ${p.perf.rends} active renderers, ${p.perf.cols} colliders.` : ''}`
     + '\nNot tried: touching things, winning, losing, the mouse and buttons. Check these by reading the code or by moving the player there, or say that they were not tried.'
     + `${f?.dirty || f?.scene === '' ? '\nThe scene is not saved: save it in the project under a name.' : ''}`;
 }

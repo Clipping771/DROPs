@@ -349,6 +349,37 @@ function validateObj(obj, schema) {
 }
 const EXTRA_DEFS = [];
 function registerDef(def) { EXTRA_DEFS.push(def); }
+registerDef({
+  name: 'unity_game_kit',
+  description: 'Install production-ready AAA Unity C# systems (3rd-person controller, orbit camera with wall collision & shake, health/damage/flash, object pool, HUD, and atmosphere setup) into Assets/Scripts/DROPsKit/ and Assets/Editor/.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      systems: {
+        type: 'array',
+        items: { type: 'string', enum: ['controller', 'camera', 'health', 'pool', 'hud', 'atmosphere', 'interaction', 'save', 'instancing'] },
+        description: 'Which systems to install (default: all)',
+      },
+    },
+  },
+});
+registerDef({
+  name: 'unity_world_gen',
+  description: 'Fetch real-world OpenStreetMap (roads, buildings, rivers/ponds, landuse) + elevation heightmap for a place or coordinates and write Unity Terrain + C# Editor generator (Assets/Editor/DropsWorldGenerator.cs).',
+  input_schema: {
+    type: 'object',
+    properties: {
+      place: { type: 'string', description: 'Place name to geocode, e.g. "Savar, Bangladesh"' },
+      lat: { type: 'number', description: 'Center latitude (optional if place is given)' },
+      lon: { type: 'number', description: 'Center longitude (optional if place is given)' },
+      radius_meters: { type: 'integer', description: 'Half-size in metres (100..4000, default 1000 -> 2x2 km)' },
+      resolution: { type: 'integer', description: 'Heightmap resolution: 65, 129, 257, or 513 (default 129)' },
+      output_dir: { type: 'string', description: 'Project-relative folder for world data (default Assets/WorldData)' },
+      elevation: { type: 'boolean', description: 'Fetch DEM elevation grid (default true)' },
+      osm_json: { type: 'string', description: 'Optional raw Overpass JSON for offline generation' },
+    },
+  },
+});
 function validate(name, input) {
   const n = name === 'powershell' ? 'shell' : name;
   const def = TOOL_DEFS.find((t) => t.name === n) || EXTRA_DEFS.find((t) => t.name === n);
@@ -1830,6 +1861,78 @@ async function prepare(ctx, name, input) {
           }
           const siteHost = browser.activeHost(root) || browserHosts.get(root) || host;
           return { text: untrustedWeb(r.text, `the page on ${siteHost}`), uiIssue: r.issue || null, url: r.url, ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
+        },
+      };
+    }
+    case 'unity_game_kit': {
+      const gk = require('./game-kit');
+      const files = gk.selectKitFiles(input.systems);
+      if (!files.length) throw new Error('No valid game kit systems selected.');
+      const resolved = files.map((f) => ({ ...f, abs: resolveInRoot(root, f.path) }));
+      return {
+        kind: 'edit',
+        summary: `Unity AAA kit (${resolved.map((f) => f.key).join(', ')})`,
+        run: async () => {
+          for (const f of resolved) {
+            await fsp.mkdir(path.dirname(f.abs), { recursive: true });
+            await ctx.snapshot?.(f.abs);
+            await atomicWrite(f.abs, f.content, ctx.root);
+            await markWritten(ctx, f.abs);
+            ctx.onChange?.(f.path, makeDiff(f.path, null, f.content));
+          }
+          return `Installed ${resolved.length} Unity AAA kit files:\n- ${resolved.map((f) => f.path).join('\n- ')}\nUse DROPsAtmosphereSetup.Apply() via execute_code for lighting/fog, and attach DROPsKit components (DropsThirdPersonController, DropsOrbitCamera, DropsHealthAndDamage, DropsObjectPool, DropsGameHUD).`;
+        },
+      };
+    }
+    case 'unity_world_gen': {
+      const wg = require('./world-gen');
+      const hasCoords = Number.isFinite(input.lat) && Number.isFinite(input.lon);
+      if (!hasCoords && !String(input.place || '').trim()) {
+        throw new Error('Provide either "place" (e.g. "Savar, Bangladesh") or "lat" and "lon".');
+      }
+      const radiusMeters = Math.max(100, Math.min(4000, Number(input.radius_meters) || 1000));
+      const resolution = wg.VALID_RESOLUTIONS.has(input.resolution) ? input.resolution : 129;
+      const slug = wg.slugifyPlace(input.place || `${input.lat}_${input.lon}`);
+      const baseRel = String(input.output_dir || 'Assets/WorldData').replace(/\\/g, '/').replace(/\/+$/, '');
+      const dataAbs = resolveInRoot(root, `${baseRel}/${slug}`);
+      const editorAbs = resolveInRoot(root, 'Assets/Editor/DropsWorldGenerator.cs');
+      const dataRel = relOf(root, dataAbs).replace(/\\/g, '/');
+      const offline = typeof input.osm_json === 'string' && input.osm_json.trim().length > 0;
+      return {
+        kind: offline ? 'edit' : 'fetch',
+        summary: `Unity world: ${input.place || `${input.lat},${input.lon}`} (${radiusMeters * 2}m)`,
+        permKey: offline ? undefined : 'fetch:openstreetmap.org',
+        run: async () => {
+          const sig = ctx.signal;
+          const center = hasCoords
+            ? { lat: input.lat, lon: input.lon, displayName: input.place || `${input.lat}, ${input.lon}` }
+            : await wg.geocodePlace(input.place, sig);
+          const bbox = wg.bboxFromCenter(center.lat, center.lon, radiusMeters);
+          const osm = offline ? JSON.parse(input.osm_json) : await wg.fetchOverpassJson(bbox, sig);
+          const features = wg.parseOverpassJson(osm, center.lat, center.lon);
+          const grid = !offline && input.elevation !== false ? await wg.fetchElevationGrid(bbox, 9, sig) : null;
+          const hm = wg.buildHeightmap({ resolution, gridElevations: grid });
+          const worldData = {
+            place: center.displayName,
+            lat: center.lat,
+            lon: center.lon,
+            sizeMeters: radiusMeters * 2,
+            resolution: hm.resolution,
+            heightScale: hm.heightScale,
+            minElevation: hm.minElevation,
+            maxElevation: hm.maxElevation,
+            ...features,
+          };
+          const jsonPath = path.join(dataAbs, 'world-data.json');
+          const rawPath = path.join(dataAbs, 'heightmap.raw');
+          await fsp.mkdir(dataAbs, { recursive: true });
+          await fsp.mkdir(path.dirname(editorAbs), { recursive: true });
+          for (const p of [jsonPath, rawPath, editorAbs]) await ctx.snapshot?.(p);
+          await atomicWrite(jsonPath, JSON.stringify(worldData, null, 2) + '\n', ctx.root);
+          await atomicWrite(rawPath, hm.rawBuffer, ctx.root);
+          await atomicWrite(editorAbs, wg.buildUnityEditorScript(dataRel), ctx.root);
+          for (const p of [jsonPath, rawPath, editorAbs]) await markWritten(ctx, p);
+          return `Generated Unity world data for "${center.displayName}" (${radiusMeters * 2}x${radiusMeters * 2} m, ${hm.resolution}x${hm.resolution} heightmap, elevation ${grid ? 'DEM' : 'flat'}): ${features.roads.length} roads, ${features.buildings.length} buildings, ${features.water.length} water bodies, ${features.landuse.length} landuse zones.\nFiles: ${dataRel}/world-data.json, ${dataRel}/heightmap.raw, Assets/Editor/DropsWorldGenerator.cs.\nNext in Unity: refresh assets if needed, then call DropsWorldGenerator.Generate("${dataRel}"); via execute_code.`;
         },
       };
     }

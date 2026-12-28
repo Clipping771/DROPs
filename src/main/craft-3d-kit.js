@@ -621,6 +621,15 @@ def save(blend=None, glb=None, collection=None):
     out = {}; notes = []; name = collection if isinstance(collection, str) else getattr(collection, 'name', None)
     if blend and not bpy.context.scene.camera: notes.append('the scene has no camera any more: run kit.picture again and leave Studio in place, it is not written to the .glb')
     if name:
+        for o in _objs(collection):
+            if o.type == 'MESH' and min(o.scale) < 0: notes.append(f'{o.name} has negative scale (inverts normals in .glb)')
+            if o.type == 'MESH':
+                bm = bmesh.new(); bm.from_mesh(o.data); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(o.data); bm.free(); o.data.update()
+            for m in getattr(o.data, 'materials', []):
+                if m and m.use_nodes:
+                    bsdf = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+                    if bsdf and bsdf.inputs['Metallic'].default_value > 0.85 and max(bsdf.inputs['Base Color'].default_value[:3]) < 0.04:
+                        notes.append(f'material {m.name} has metallic>0.85 and dark albedo<0.04 (dark chrome risk)')
         now = tris(_objs(collection))
         old = [c.name for c in bpy.data.collections if c.name.startswith(name + '_LOD') and c.get('made_from_tris') not in (None, now)]
         if old: notes.append(', '.join(old) + ' were made before the last change of ' + name + ': run kit.lods again, then save again')
