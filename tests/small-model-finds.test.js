@@ -306,3 +306,12 @@ test('a damaged data file that is read as empty and written over is named', () =
     "try { a = JSON.parse(text); } catch {}\nfs.writeFileSync(file, x);",
   ]) assert.equal(lost(code), 0, code);
 });
+
+// A free model lowered scrypt from its default to N: 16, because the last check allowed each case 1.5 seconds.
+test('a password hash made weak is named, and the last check asks for fewer inputs, not for weaker work', () => {
+  const weak = (code) => silentSlips(code).filter((s) => /easy to guess/.test(s)).length;
+  for (const code of ['const O = { N: 16, r: 8, p: 1 };\ncrypto.scryptSync(p, s, 32, O);', 'scrypt(p, s, 32, { cost: 2 ** 10 }, cb)', "crypto.pbkdf2Sync(p, s, 1_000, 32, 'sha256')"]) assert.equal(weak(code), 1, code);
+  for (const code of ['crypto.scryptSync(p, s, 32);', 'crypto.scryptSync(p, s, 32, { N: 16384, r: 8, p: 1 });', 'scrypt(p, s, 32, { N: 2 ** 15 }, cb)', "crypto.pbkdf2Sync(p, s, 210000, 32, 'sha512')", 'const box = { N: 16 };',
+    "const { test } = require('node:test');\ncrypto.scryptSync(p, s, 32, { N: 16 });"]) assert.equal(weak(code), 0, code);
+  assert.match(fs.readFileSync(path.join(__dirname, '../src/main/agent-completion.js'), 'utf8'), /take fewer inputs; never make the work itself weaker/);
+});

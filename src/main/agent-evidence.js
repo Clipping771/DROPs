@@ -70,12 +70,15 @@ function sourceState(root) {
   } catch { return null; }
 }
 
+// The throwaway script of the last check. DROPs removes it itself, and that took back every proof given just before.
+const THROWAWAY = /(?:^|[\\/])tmp-check(?:-old)?\.[a-z]{1,4}$/i;
+
 /** One hash for the state of the project; without the files the app itself writes, when they are known. */
 function sourceFingerprint(root, ignoredFile = null, appData = [], files = sourceState(root)) {
   if (!files) return null;
   const own = new Set(appData), h = crypto.createHash('sha256');
   for (const [name, state] of files) {
-    if (own.has(name) || (ignoredFile && path.relative(ignoredFile, path.join(root, name)) === '')) continue;
+    if (own.has(name) || THROWAWAY.test(name) || (ignoredFile && path.relative(ignoredFile, path.join(root, name)) === '')) continue;
     h.update(JSON.stringify([name, state]));
   }
   return h.digest('hex');

@@ -99,7 +99,7 @@ function uncoveredAsks(asks, plan, tasks) {
 }
 
 // Words that every program contains prove nothing (cut to five letters like the others): "exports.login" is no PDF export.
-const SYNTAX = /^(?:expor|impor|class|funct|retur|defau|const|strin|numbe|text|data|file|files|new|get|set|user|users)$/;
+const SYNTAX = /^(?:expor|impor|class|funct|retur|defau|const|strin|numbe|text|data|file|files|new|get|set|user|users|run|walk|move)$/; // "run and jump": a game that walks has no word for it
 
 /**
  * Listed requests of which not one word occurs in the work: `work` is the text and the names of all changed files.

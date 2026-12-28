@@ -891,7 +891,7 @@ function lastCheck(session, t) {
 
 ${scopeNote} ${situations[0] === POINT_LINE ? 'Take the whole request, not only the rule you find most interesting, and write' : covering ? 'Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write' : 'Take the situation the request describes and write'} ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
 ${[...situations, ...(covering ? INPUT_LINES : [])].join('\n')}
-- prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap.
+- prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap. When a case is slow because the work is slow on purpose (hashing a password, a waiting time), take fewer inputs; never make the work itself weaker for this script.
 
 Run that script now (not the whole test suite) and read the output. If everything passes, finish: DROPs removes tmp-check.js itself. Only if something fails, fix it, add the failing inputs to the test, then re-run tmp-check.js and ${retestNote}.`;
 }

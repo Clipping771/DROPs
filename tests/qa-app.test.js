@@ -188,3 +188,16 @@ test('the sentences a small model really wrote give the text that was meant', ()
   assert.deepEqual(of('The second booking is refused and the page shows "Fully booked".'), ['Fully booked', undefined]);
   assert.deepEqual(of('The page shows "Fully booked" and no booking named "Big Group B" appears in the list.'), ['Fully booked', 'Big Group B']);
 });
+
+// All seven requirements were proven again after the last change; then DROPs removed its own tmp-check.js, and the card said 0 of 7.
+test('removing the throwaway script of the last check does not take back a proof', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-proof-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'users.js'), 'exports.a = 1;\n'); fs.writeFileSync(path.join(dir, 'tmp-check.js'), 'x\n');
+    const proven = sourceFingerprint(dir);
+    fs.rmSync(path.join(dir, 'tmp-check.js'));
+    assert.equal(sourceFingerprint(dir), proven);
+    fs.writeFileSync(path.join(dir, 'users.js'), 'exports.a = 2222;\n');
+    assert.notEqual(sourceFingerprint(dir), proven, 'a change of the work still does');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
