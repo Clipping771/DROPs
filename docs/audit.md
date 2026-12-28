@@ -154,6 +154,21 @@ How to read the marks:
 | 135 | The last check allowed 1.5 seconds per case; the agent met it by lowering scrypt from its default 16384 to `N: 16` | `two-specs`: right by the outside checks, weak passwords | Fixed: the note says to take fewer inputs, never weaker work; a weak password hash is named right after the edit. `small-model-finds.test.js` |
 | 136 | "run and jump": no word "run" in a game that walks, so the agent was sent back and the card named it as missing | `g-platformer`: all outside checks right | Fixed for run, walk and move. `plan-quality.test.js` |
 | 137 | Checks no right app can pass: the same text wanted and forbidden; a forbidden name that another check had typed; `/data.json` opened in the browser, its 404 called a fault. For the last one the agent made the app hand out every guest's data | `web-spec`: the app was there after 141 s, the 15 minute limit came at 905 s, 0 of 7 verified | Fixed: such a check is written again or loses the impossible step, and only what the check itself added counts. `qa-app.test.js` |
+| 138 | Code sent to a program over MCP was one line of raw JSON with `\n` in it | the owner's picture | Fixed: numbered, coloured code. `ui.test.js`, `live-code.test.js` |
+| 139 | A picture of a step grew past the window when clicked | the owner's picture | Fixed: opens in the picture view, whole and inside the window. `ui.test.js` |
+| 140 | The old black box "Thinking… Live Stop" lay over the text and repeated the message box. When more was written below a reader who had scrolled up, no way down came at all | the owner's picture; seen on screen | Fixed: one round bubble with water that comes as soon as there is something below. `ui.test.js` |
+| 141 | A step of Blender or Unity was called "Tool" on the line | seen on screen | Fixed: the name of the program. `ui.test.js` |
+| 142 | Two chats side by side: the second was 48 px wide, scrolled out of sight with the first, and the view fell back to the old look | measured | Fixed: equal halves, each with its name and its own place. `ui.test.js` |
+| 143 | A file open next to the work panel squeezed the panel to 40 px | measured | Fixed: the chat gives way first; below 1320 px the file is shown instead of the panel. `ui.test.js` |
+| 144 | An approval covered half the line of steps, "Approval needed" lay on the names of the steps, notices lay on the message box | seen on screen | Fixed: nothing covers them. `ui.test.js` |
+| 145 | "Ask first", the mode a new chat starts with, had no place on the line of modes | seen on screen | Fixed: it has one while it is in use. `ui.test.js` |
+| 146 | Narrow chat: model name and placeholder cut, an empty line above the request | seen on screen | Fixed: model and mode get a line of their own. Checked together with 143 |
+| 147 | Smaller looks: light lines through "Connect a model"; dots and boxes both in checklists; blue quotes, links and focus rings; arrows on scrollbars; a scrollbar in an empty terminal; "0 seconds" for the usual time; a chosen page hardly visible; colours and small type in the details; "session" and "chat" for one thing | seen on screen | Fixed: looked at in pictures; no test of its own |
+| 148 | "Make it fast, same results" was called verified though repeated words gave wrong pairs: without tests in the project there was no last check | `perf-bug` w2 | Fixed: it comes without tests too and compares with the old code, repeats and ties included. `harness-discipline.test.js` |
+| 149 | "nothing else kept" was not taken as a rule that covers everything | `old-failure` w2: the slug kept commas and & | Fixed: taken as one. `harness-discipline.test.js` |
+| 150 | "Build it with Three.js" was held to be a file `three.js` that was never changed: right work called unfinished | `g-3d-car`, `g-3d-room` m2 | Fixed: a library is no file unless the project has one of that name. `harness-discipline.test.js` |
+| 151 | A fault that came with the page stayed on the card although the changed page loaded without it | `g-3d-room` m2: clean loads after the change | Fixed: gone with the first clean load after a change; the fault of a click still needs the click. `harness-discipline.test.js` |
+| 152 | Choices of a question sent as objects were refused: one request lost | a scripted run | Fixed: taken as their words. `capabilities.test.js` |
 
 ## Part 3: subsystem by subsystem
 
