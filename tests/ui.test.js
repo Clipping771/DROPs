@@ -5953,6 +5953,56 @@ test('the chat uses the width of the window, and the wheel goes through all of i
   } finally { await resizeWindow(1280, 720); await endPlayed(); }
 });
 
+/** A chat with this many finished requests; every fifth answer is long. */
+async function manyRequests(name, count) {
+  const dir = path.join(tmp, name); fs.mkdirSync(dir, { recursive: true });
+  await win.evaluate((r) => window.drops.setSettings({ recentProjects: r }), [dir]);
+  await win.evaluate(async ({ d, count }) => {
+    await setProject(d); await newSession(); setSplit(null); window.setStageHidden(true);
+    const v = currentView(), answer = (i) => (i % 5 ? `Answer ${i}.` : Array.from({ length: 60 }, (_, n) => `Line ${n} of answer ${i}.`).join('\n\n'));
+    v.data.messages = Array.from({ length: count }, (_, i) => [{ role: 'user', content: [{ type: 'text', text: `Request ${i}` }] }, { role: 'assistant', content: [{ type: 'text', text: answer(i) }] }]).flat();
+    v.data.turns = Array.from({ length: count }, (_, i) => ({ msgIndex: i * 2, text: `Request ${i}`, files: {} }));
+    renderHistory(v); showCurrent();
+  }, { d: dir, count });
+  await win.waitForFunction((n) => document.querySelectorAll('#flowRail button').length > 1 && Flow.on && n > 0, count);
+}
+const railNow = () => win.evaluate(() => {
+  const marks = [...document.querySelectorAll('#flowRail button')], at = marks.findIndex((b) => b.getAttribute('aria-current') === 'true');
+  return { count: marks.length, at, title: marks[at]?.textContent, asked: [...document.querySelectorAll('.flow-head .bubble')].find((e) => e.offsetParent)?.textContent.trim() };
+});
+
+test('the marks beside the chat: one for every request, the bright one moves, and the wheel over them is fast', async () => {
+  await manyRequests('ui-rail', 40);
+  assert.deepEqual(await railNow(), { count: 40, at: 39, title: 'Request 39', asked: 'Request 39' });
+  const inside = await win.evaluate(() => { const r = document.querySelector('#flowRail').getBoundingClientRect(), d = document.querySelector('#flowDeck').getBoundingClientRect(); return r.top >= d.top && r.bottom <= d.bottom; });
+  assert.ok(inside, 'all marks fit beside the chat');
+  const box = await win.locator('#flowRail').boundingBox();
+  await win.mouse.move(box.x + box.width - 6, box.y + box.height / 2);
+  await win.evaluate(() => { document.querySelector('#flowRail button').dataset.same = '1'; });
+  // Twelve quick turns of the wheel are twelve requests, long answers on the way or not.
+  for (let i = 0; i < 12; i++) { await win.mouse.wheel(0, -100); await win.waitForTimeout(16); }
+  await win.waitForFunction(() => document.querySelector('#flowRail [aria-current]')?.textContent === 'Request 27', null, { timeout: 1500 });
+  assert.deepEqual(await railNow(), { count: 40, at: 27, title: 'Request 27', asked: 'Request 27' });
+  assert.equal(await win.locator('#flowRail button').first().getAttribute('data-same'), '1', 'the marks stay, only the bright one moves');
+  // A touchpad sends many small parts: together they are a few requests, not one each and not none.
+  await win.evaluate(() => { const rail = document.querySelector('#flowRail'); for (let i = 0; i < 20; i++) rail.dispatchEvent(new WheelEvent('wheel', { deltaY: 10, bubbles: true })); });
+  await win.waitForFunction(() => document.querySelector('#flowRail [aria-current]')?.textContent !== 'Request 27', null, { timeout: 1500 });
+  const { at } = await railNow();
+  assert.ok(at >= 29 && at <= 33, `200 px on a touchpad went to ${at}`);
+  // Far past the end stays at the end.
+  for (let i = 0; i < 30; i++) await win.mouse.wheel(0, 100);
+  await win.waitForFunction(() => document.querySelector('#flowRail [aria-current]')?.textContent === 'Request 39', null, { timeout: 1500 });
+});
+
+test('turning the wheel without a pause goes on through short requests', async () => {
+  await manyRequests('ui-spin', 5); // 1 to 4 are short
+  const box = await win.locator('#threadWrap').boundingBox();
+  await win.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await win.waitForTimeout(300);
+  for (let i = 0; i < 24; i++) { await win.mouse.wheel(0, -100); await win.waitForTimeout(50); }
+  assert.ok((await railNow()).at <= 1, `came to ${JSON.stringify(await railNow())}`);
+});
+
 test('two chats side by side share the width, and each says which one it is', async () => {
   await playedChat('ui-two');
   try {

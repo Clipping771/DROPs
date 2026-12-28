@@ -21,10 +21,13 @@ body.flow .flow-card { position: relative; z-index: 3; display: flex; flex: 1; f
 .flow-peek b { min-width: 0; font-weight: inherit; transition: color .15s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .flow-peek .ok, .flow-peek .ok svg { color: var(--f-ok); } .flow-peek svg { width: 15px; height: 15px; stroke-width: 2.4; vertical-align: -3px; }
 .flow-rail { position: absolute; z-index: 5; right: calc(-1 * var(--side)); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: flex-end; }
-.flow-rail button { position: relative; width: 32px; height: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
-.flow-rail button::before { content: ""; position: absolute; right: 4px; top: 9px; width: 12px; height: 2px; border-radius: 1px; background: var(--f-low); transition: width .2s, background .2s; }
+.flow-rail::before { content: ""; position: absolute; inset: -24px 0; } /* the wheel works a little above and below the marks too */
+.flow-rail button { position: relative; width: 32px; height: var(--mark, 20px); padding: 0; border: 0; background: none; cursor: pointer; }
+.flow-rail button::before { content: ""; position: absolute; right: 4px; top: calc(50% - 1px); width: 12px; height: 2px; border-radius: 1px; background: var(--f-low); transition: width .16s, background .16s; }
 .flow-rail button:hover::before { width: 20px; background: var(--f-hi); } .flow-rail button[aria-current="true"]::before { width: 24px; background: var(--f-hi); }
-.flow-rail span { position: absolute; right: 38px; top: -7px; max-width: 320px; padding: 6px 13px; border-radius: 12px; background: var(--f-3); color: var(--f-hi); font: var(--f-w) 13px/21px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity .15s; } .flow-rail button:is(:hover, :focus-visible) span { opacity: 1; }
+.flow-rail span { position: absolute; right: 38px; top: calc(50% - 17px); max-width: 320px; padding: 6px 13px; border-radius: 12px; background: var(--f-3); color: var(--f-hi); font: var(--f-w) 13px/21px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity .15s; } .flow-rail button:is(:hover, :focus-visible) span { opacity: 1; }
+/* While the wheel turns, the name shown is that of the request on screen, not of the mark under the pointer. */
+.flow-rail.turning button span { opacity: 0; transition: none; } .flow-rail.turning button[aria-current="true"] span { opacity: 1; z-index: 1; } .flow-rail.turning button:not([aria-current]):hover::before { width: 12px; background: var(--f-low); }
 
 /* ---------- what is on the card ---------- */
 body.flow .thread-wrap { flex: 1; min-height: 0; padding: 0 !important; scrollbar-gutter: auto; }
