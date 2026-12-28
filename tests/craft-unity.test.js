@@ -74,7 +74,9 @@ test('game notes and project facts go to a game engine, the modelling notes stay
   assert.match(notes, /only the new Input System is on/);
   assert.match(notes, /Universal Render Pipeline\/Lit/);
   assert.doesNotMatch(notes, /drops_kit|Subdivision/);
+  assert.match(notes, /light and colour before models[\s\S]*never from memory/, 'how a game comes to look real');
   assert.match(craft.notesFor('blender', []), /Subdivision/);
+  assert.match(craft.notesFor('blender', []), /same UV layer name/);
   assert.match(unity.inputNote(run, { contents: 'float h = Input.GetAxis("Horizontal");' }), /uses Input\.GetAxis[\s\S]*Keyboard\.current/);
   assert.equal(unity.inputNote(run, { contents: 'var k = Keyboard.current; myInput.GetAxis(1);' }), '');
   assert.equal(unity.inputNote({ unity: { input: 2 } }, { contents: 'Input.GetAxis("x")' }), '');
