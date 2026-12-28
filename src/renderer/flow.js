@@ -7,7 +7,7 @@
  * Nothing is copied: a step on the line shows the real tool card with its real diff, output and pictures.
  */
 window.Flow = (() => {
-  const MAX_STOPS = 32, RAIL = 15;
+  const MAX_STOPS = 32, MARK = 20, MARK_MIN = 6; // px a request takes beside the chat, and the least it may shrink to
   const WORDS = {
     look: ['Read', 'পড়ল'], list: ['Looked', 'দেখল'], search: ['Searched', 'খুঁজল'], edit: ['Edited', 'বদলাল'], create: ['Created', 'বানাল'],
     again: ['Edited again', 'আবার বদলাল'], test: ['Tested', 'টেস্ট'], testbad: ['Test failed', 'টেস্ট ব্যর্থ'], run: ['Ran', 'চালাল'], web: ['Web', 'ওয়েব'],
@@ -159,12 +159,18 @@ window.Flow = (() => {
     if (at.stop === 'end' && !at.head) at.stop = null;
     draw();
   }
+  let sliding = null, slid = 0;
   function slide(direction) {
     if (calm() || !card.animate) return;
-    card.animate(direction > 0
+    sliding?.cancel();
+    // One request right after another: a short move without fading, or the card would stay half visible all the way.
+    const quick = performance.now() - slid < 450;
+    slid = performance.now();
+    if (quick) { sliding = card.animate([{ transform: `translateY(${direction * 22}px)` }, { transform: 'none' }], { duration: 170, easing: 'cubic-bezier(.2,.8,.3,1)' }); return; }
+    sliding = card.animate(direction > 0
       ? [{ transform: 'translateY(46%)', opacity: 0 }, { transform: 'none', opacity: 1 }]
       : [{ transform: 'translateY(-28px)', opacity: 0 }, { transform: 'none', opacity: 1 }],
-    { duration: 520, easing: 'cubic-bezier(.22,.9,.26,1)' });
+    { duration: 360, easing: 'cubic-bezier(.22,.9,.26,1)' });
   }
 
   // ---------- what one step shows ----------
@@ -365,20 +371,39 @@ window.Flow = (() => {
         return b;
       }));
     }
-    const from = Math.max(0, Math.min(i - (RAIL >> 1), turns.length - RAIL)), ticks = (turns.length < 2 ? [] : turns.slice(from, from + RAIL)).map((turn, k) => ({ title: titleOf(turn).slice(0, 80), i: from + k }));
-    const railKey = JSON.stringify([ticks, i]);
+    drawRail(turns, i);
+  }
+  let deckHeight = 0, railFrom = 0;
+  /** One mark for every request. The marks stay where they are and move closer when there are many; only the bright one moves. */
+  function drawRail(turns, i) {
     rail.hidden = turns.length < 2;
-    if (rail.dataset.key !== railKey) {
-      const focused = rail.contains(document.activeElement);
-      rail.dataset.key = railKey;
-      rail.replaceChildren(...ticks.map((t) => {
-        const b = h('button'); b.type = 'button'; b.setAttribute('aria-label', t.title); b.append(h('span', '', t.title));
-        if (t.i === i) b.setAttribute('aria-current', 'true');
-        b.onclick = () => openTurn(currentView(), t.i);
-        return b;
-      }));
-      if (focused) rail.querySelector('[aria-current]')?.focus();
+    if (rail.hidden) { rail.replaceChildren(); return; }
+    const room = Math.max(MARK * 5, (deckHeight || 400) - 48), size = Math.max(MARK_MIN, Math.min(MARK, Math.floor(room / turns.length)));
+    // More than fit even then: a part of them, which moves on only when the reader comes to its edge.
+    const count = Math.min(turns.length, Math.floor(room / size)), edge = count < turns.length ? 2 : 0;
+    railFrom = Math.max(0, Math.min(turns.length - count, Math.max(i - count + 1 + edge, Math.min(railFrom, i - edge))));
+    if (rail.style.getPropertyValue('--mark') !== `${size}px`) rail.style.setProperty('--mark', `${size}px`);
+    const marks = /** @type {any[]} */ ([...rail.children]);
+    while (marks.length > count) marks.pop().remove();
+    while (marks.length < count) {
+      const b = /** @type {any} */ (h('button')); b.type = 'button'; b.append(h('span'));
+      b.onclick = () => openTurn(currentView(), b._i);
+      rail.appendChild(b); marks.push(b);
     }
+    let moved = null;
+    marks.forEach((b, k) => {
+      const turn = turns[railFrom + k], from = turn.head || turn.text, current = railFrom + k === i;
+      b._i = railFrom + k;
+      // The words of a request are read once, and again for the one on screen: that one can be edited.
+      if (b._from !== from || current) {
+        b._from = from;
+        const title = titleOf(turn).slice(0, 80);
+        if (b.firstChild.textContent !== title) { b.firstChild.textContent = title; b.setAttribute('aria-label', title); }
+      }
+      if (current === b.hasAttribute('aria-current')) return;
+      if (current) { b.setAttribute('aria-current', 'true'); moved = b; } else b.removeAttribute('aria-current');
+    });
+    if (moved && rail.contains(document.activeElement)) moved.focus();
   }
   /** The checklist goes back to its own chat when the message box no longer shows it. */
   function release() {
@@ -474,29 +499,46 @@ window.Flow = (() => {
       e.preventDefault(); seek(tabs[to]); film.querySelector('[aria-selected="true"]')?.focus();
     });
     // The whole chat is one way up and down: at the upper or lower end of a request the wheel goes on to the next one.
-    // Not with the same turn of the wheel that reached the end, so nobody flies past it.
-    let turned = 0, moved = 0;
+    // Not with the same turn of the wheel that reached the end, so nobody flies past it; who keeps turning means it.
+    let turned = 0, moved = -Infinity, pushed = 0;
+    // Beside the card there is nothing to read, so nothing to fly past: over the marks and the older titles every notch
+    // of the wheel is one request, as fast as it is turned. What comes within one frame is drawn once.
+    let owed = 0, going = 0, still = 0;
+    const travel = (/** @type {WheelEvent} */ e) => {
+      if (Math.sign(owed) !== Math.sign(e.deltaY)) owed = 0;
+      owed += Math.abs(e.deltaY) >= 50 ? Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 120)) : e.deltaY / 50; // a notch, or a small part from a touchpad
+      rail.classList.add('turning'); clearTimeout(still); still = window.setTimeout(() => { rail.classList.remove('turning'); owed = 0; }, 700);
+      going ||= requestAnimationFrame(() => {
+        going = 0;
+        const v = currentView(), steps = Math.trunc(owed);
+        if (!on || !v || !steps) return;
+        owed -= steps;
+        const turns = turnsOf(v), from = where(v, turns), to = Math.max(0, Math.min(turns.length - 1, from + steps));
+        if (to !== from) openTurn(v, to, null, true);
+      });
+    };
     deck.addEventListener('wheel', (e) => {
       const v = currentView();
-      if (!on || !v || e.ctrlKey || Math.abs(e.deltaY) < 8) return;
-      const inside = wrap.contains(/** @type {Node} */ (e.target));
+      if (!on || !v || e.ctrlKey || !e.deltaY) return;
+      if (!wrap.contains(/** @type {Node} */ (e.target))) { travel(e); return; }
+      if (Math.abs(e.deltaY) < 8) return;
       const up = e.deltaY < 0, room = (/** @type {Element} */ el) => (up ? el.scrollTop > 1 : el.scrollHeight - el.clientHeight - el.scrollTop > 1);
       const long = wrap.scrollHeight > wrap.clientHeight + 2;
-      if (inside) {
-        // Something under the pointer that still scrolls by itself: a long list, a big piece of code.
-        for (let el = /** @type {Element | null} */ (e.target); el && el !== wrap; el = el.parentElement) {
-          if (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY) && room(el)) { moved = e.timeStamp; return; }
-        }
-        if (long && room(wrap)) { moved = e.timeStamp; return; }
-        if (e.timeStamp - moved < 260) { moved = e.timeStamp; return; }
+      const read = () => { moved = e.timeStamp; pushed = 0; };
+      // Something under the pointer that still scrolls by itself: a long list, a big piece of code.
+      for (let el = /** @type {Element | null} */ (e.target); el && el !== wrap; el = el.parentElement) {
+        if (el.scrollHeight > el.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(el).overflowY) && room(el)) { read(); return; }
       }
-      if (e.timeStamp - turned < 420) { moved = e.timeStamp; return; }
+      if (long && room(wrap)) { read(); return; }
+      if (e.timeStamp - moved < 260 && (pushed += Math.abs(e.deltaY)) < 900) { moved = e.timeStamp; return; }
+      if (e.timeStamp - turned < 240) return;
       const turns = turnsOf(v), i = where(v, turns) + Math.sign(e.deltaY);
       if (i < 0 || i >= turns.length) return;
-      turned = moved = e.timeStamp; openTurn(v, i, null, true, inside && up);
+      turned = e.timeStamp; moved = -Infinity; pushed = 0; openTurn(v, i, null, true, up);
     }, { passive: true });
     // Measured here, after the layout: asking for the width while drawing made the page lay itself out twice.
     new ResizeObserver((seen) => { const w = seen.at(-1).contentRect.width; if (w && w !== filmWidth) { filmWidth = w; fitNames(); } }).observe(film);
+    new ResizeObserver((seen) => { const y = seen.at(-1).borderBoxSize[0].blockSize; /* with the padding, which changes from card to card */ if (y && y !== deckHeight) { deckHeight = y; refresh(); } }).observe(deck);
     // Rows added to or taken from a chat; the steps inside a request tell Flow themselves.
     const matters = (/** @type {any} */ el) => el.id === 'threads' || el.parentElement?.id === 'threads' || el.matches('.msg-user, .history-page, .agent-turn-body');
     new MutationObserver((changes) => { if (changes.some((c) => matters(c.target))) refresh(); })
