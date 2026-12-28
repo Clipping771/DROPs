@@ -97,3 +97,53 @@ test('DROPs plays at the finish by the rules of any call to that server', async 
   assert.ok(!no.did && no.asked.length === 1 && !no.sent.length, 'a no means nothing runs');
   assert.ok((await go('ask', true, 'allow')).did);
 });
+
+test('a whole turn: the need and the project first, the broken controls found by playing, repaired, played again', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
+  const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
+  const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
+  const { McpManager } = require('../src/main/mcp');
+  const { AgentSession } = require('../src/main/agent');
+  const providers = require('../src/main/providers');
+  const dead = `DROPS_PLAY\nframes 90\nwho 0 Ball\nidle \ncamera ok\n${unity.KEYS.map((k) => `key ${k} `).join('\n')}\nbad InvalidOperationException: UnityEngine.Input @ Ball.Update () (at Assets/Ball.cs:6)`;
+  const inside = fakeUnity({ play: dead }), scripts = [];
+  const server = new Server({ name: 'Unity', version: '1' }, { capabilities: { tools: {} } });
+  const write = { name: 'create_script', description: 'Create a script', annotations: { destructiveHint: true }, inputSchema: { type: 'object', properties: { path: { type: 'string' }, contents: { type: 'string' } } } };
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [write, { ...TOOL, inputSchema: { type: 'object', properties: { action: { type: 'string' }, code: { type: 'string' } }, required: ['action'] } }] }));
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    if (params.name === 'create_script') { scripts.push(params.arguments.contents); return { content: [{ type: 'text', text: '{"success":true}' }] }; }
+    if (/DROPS_PLAY/.test(params.arguments.code) && /Keyboard/.test(scripts.at(-1))) return { content: [{ type: 'text', text: JSON.stringify({ success: true, data: { result: PLAYED.replace(/^who 1.*\n/m, '') .replace(/;1=[^\n;]*/g, '').replace('unseen 1\n', '') } }) }] };
+    const r = await inside.call('mcp__Unity__' + params.name, params.arguments);
+    return { content: [{ type: 'text', text: r.text }] };
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(b);
+  const mcp = new McpManager();
+  await mcp.connect('Unity', { command: 'x', trust: true }, false, a);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-t-unity-'));
+  const data = { id: 'u', title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, mode: 'yolo', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const agent = new AgentSession(data, { send() {}, save() {}, mcp, getSettings: () => ({ completionAudit: false, evidenceCheck: false }), getApiKey: () => 'x', getGeminiKey: () => null });
+  const real = providers.callModel, seen = [];
+  let step = 0;
+  const reply = (...content) => ({ content, model: 'fake', stop_reason: content.some((c) => c.type === 'tool_use') ? 'tool_use' : 'end_turn', usage: {} });
+  const script = (contents) => reply({ type: 'tool_use', id: `w${++step}`, name: 'mcp__Unity__create_script', input: { path: 'Assets/Ball.cs', contents } });
+  providers.callModel = async (o) => {
+    if (!o.tools?.length) return reply({ type: 'text', text: JSON.stringify({ new: true, thing: 'a ball game', purpose: 'roll and collect', search: '', must: ['WASD'], avoid: [] }) });
+    const last = JSON.stringify(o.messages.at(-1).content); seen.push(last);
+    if (/has NOT run yet/.test(last) || step === 0) return script('float h = Input.GetAxis("Horizontal");');
+    if (/no key moves anything/.test(last)) return script('var k = Keyboard.current;');
+    return reply({ type: 'text', text: 'The ball game is ready: WASD moves the ball.' });
+  };
+  try {
+    await agent.send('make a small ball game in unity with WASD', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const all = seen.join('\n');
+    assert.match(all, /has NOT run yet[\s\S]*only the new Input System is on/, 'the need and the project come before the first script');
+    assert.match(all, /This uses Input\.GetAxis/, 'said with the call that wrote it');
+    assert.match(all, /Ball\.cs:6[\s\S]*no key moves anything/, 'found by playing');
+    assert.match(all, /W: Ball \[Player\] moves/, 'played again after the repair');
+    assert.match(seen.find((m) => /no key moves anything/.test(m)), /"type":"image"/, 'with the picture of the running game');
+    assert.equal(scripts.length, 2);
+    assert.equal(inside.state.playing, false);
+  } finally { providers.callModel = real; agent.dispose(); await mcp.closeAll(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

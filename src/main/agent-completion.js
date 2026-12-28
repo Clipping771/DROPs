@@ -1020,7 +1020,7 @@ async function verifyCompletion(session, t, message) {
   session.emit('answer-superseded', {});
   run.lastNudgeReply = replyText.trim().toLowerCase();
   if (run.nudges >= 3) run.escalate('verification guard still failing');
-  const selfCheckShown = images.length && (msg.includes('[DROPs checked the page itself]') || msg.includes('[DROPs looked at the result in '));
+  const selfCheckShown = images.length && /\[DROPs (?:checked the page itself\]|looked at the result in |played the scene itself\])/.test(msg);
   session.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }, ...(selfCheckShown ? images : [])] });
   return 'continue';
 }
