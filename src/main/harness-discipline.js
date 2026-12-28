@@ -546,6 +546,8 @@ const isLookTool = (name) => !MCP_LAYOUT.test(name) && (MCP_LOOK_IMAGE.test(name
 /** After an MCP call: a change made through a server needs a look; the model's own look at it settles that. */
 function noteMcpWork(run, server, tool, ok, picture = false) {
   if (!run || !ok || !server || !tool?.name) return;
+  // A picture shows how a game looks, not whether it plays: that is tried apart from it.
+  if (!isLookTool(tool.name) && !tool.annotations?.readOnlyHint && require('./craft-unity').isEngine(server)) (run.gameDirty ||= new Set()).add(server);
   if (picture || isLookTool(tool.name)) { run.mcpDirty?.delete(server); return; }
   if (tool.annotations?.readOnlyHint || MCP_LAYOUT.test(tool.name)) return;
   run.mcpWorked = true;

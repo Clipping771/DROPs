@@ -127,3 +127,10 @@ Read this first in every new session.
 - Measured: the design step alone with free models. Muse Glimmer 30B: a desk, 11 to 16 parts. DeepSeek V4.1 Flash: a desk, an office chair, a monitor and a lamp, 12 to 26 parts, about 75 to 155 s each. Before the second try was added the monitor failed twice and the desk once (its log was damaged by the test script).
 - A recorded desk played through the whole app and a real Blender: 18 of 18 parts, real pictures looked at first, compared at the end.
 - Not measured: a whole run with a live model, old code next to new. The DeepSeek run ended with 402 after 4 calls: the free week of that plan was used up.
+
+## Next to other agents, and Unity (2026-12-28)
+
+- Done: findings 168 to 172. New: `craft-unity.js`.
+- Checked and already there: edits refuse a file that changed since it was read; Full Auto refuses commands that wipe a folder, the home folder or a disk; sign-in, progress and lost connections of MCP servers.
+- Not known: why the game time stood still in the glm run of the ball game. It does move behind other windows (measured twice), so the try-out moves the frames itself.
+- Not measured: a live model building a Unity game with this. Hooks have five events, fewer than Claude Code.

@@ -426,6 +426,35 @@ async function savedPictureFindings(session, t, findings, images) {
 }
 
 /**
+ * A game built in the open Unity is played by DROPs at the finish, again after a repair, three times at most. It starts
+ * the scene in the user's program, so it follows the rules of any call there: full auto only on a trusted server, else a question.
+ * @returns {Promise<boolean>} whether DROPs played it
+ */
+async function playedFindings(session, t, findings, images) {
+  const { s, run } = t, mcp = session.deps?.mcp, unity = require('./craft-unity');
+  if (!run.gameDirty?.size || (run.gamePlayed || 0) >= 3 || s.uiCheck === false || !mcp?.call) return false;
+  const server = [...run.gameDirty].find((name) => unity.codeTool(mcp.servers?.get(name)?.tools, name));
+  if (!server) return false;
+  const full = session.data.mode === 'yolo';
+  if (full ? !mcp.servers.get(server).config?.trust || session.data.scheduleId : session.data.scheduleId || typeof session.askPermission !== 'function') return false;
+  if (!full) {
+    const r = await session.askPermission({ id: `gameplay:${Date.now()}`, name: `mcp__${server}__execute_code`, input: {} },
+      { kind: 'mcp', summary: `${server} · play the scene for a few seconds and press the keys`, destructive: true }, false, 'DROPs tries the game out itself');
+    if (r?.decision === 'deny') { run.gamePlayed = 3; return false; }
+  }
+  run.gamePlayed = (run.gamePlayed || 0) + 1;
+  run.gameDirty.delete(server);
+  const played = await unity.tryOut(mcp, server, t.signal, t.unityWait);
+  if (!played) return false;
+  run.mcpDirty?.delete(server);
+  const goal = goalText(session.data, 400), sees = discipline.canSeeImages(t.opts?.model);
+  findings.push(`${played.text}\n${sees && played.images.length ? 'The picture shows the running game. ' : ''}Compare it with what the user asked${goal ? `: "${goal}"` : ''}. Repair what is wrong, then finish: DROPs plays it again. If all is right, say plainly what was tried and what was not.${require('./design-study').checkNote(session.data)}`);
+  if (sees) images.push(...played.images);
+  session.emit('notice', { internal: true, message: `DROPs played the scene in ${server} itself.` });
+  return true;
+}
+
+/**
  * MCP self-check: after the model changed something through an MCP server (Blender, Unity, UE5, ...) and did not
  * look at it itself, DROPs calls the server's screenshot tool (or, for a model that cannot see, its text summary)
  * and hands the model the result to compare with the request. Again after a repair, three times at most; the same permission rules as any MCP
@@ -434,6 +463,7 @@ async function savedPictureFindings(session, t, findings, images) {
 async function mcpLookFindings(session, t, findings, images) {
   const { s, run } = t;
   await savedPictureFindings(session, t, findings, images);
+  if (await playedFindings(session, t, findings, images)) return;
   if (!run.mcpDirty?.size || run.mcpLooked >= 3 || s.uiCheck === false) return;
   const mcp = session.deps?.mcp;
   if (!mcp?.find || !mcp.call) return;
@@ -990,9 +1020,9 @@ async function verifyCompletion(session, t, message) {
   session.emit('answer-superseded', {});
   run.lastNudgeReply = replyText.trim().toLowerCase();
   if (run.nudges >= 3) run.escalate('verification guard still failing');
-  const selfCheckShown = images.length && (msg.includes('[DROPs checked the page itself]') || msg.includes('[DROPs looked at the result in '));
+  const selfCheckShown = images.length && /\[DROPs (?:checked the page itself\]|looked at the result in |played the scene itself\])/.test(msg);
   session.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }, ...(selfCheckShown ? images : [])] });
   return 'continue';
 }
 
-module.exports = { askedFindings, integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { playedFindings, askedFindings, integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };

@@ -31,7 +31,9 @@ const KIT = `Ready building tools (tested, use them instead of writing these ste
 kit.help('name') prints how a tool is called. A complicated body needs 8 or more rings of different width, height and centre, taken from the real outline.`;
 
 /** The craft notes for a server that drives a 3D program; '' for any other. */
-function notesFor(server, tools = []) {
+function notesFor(server, tools = [], unity = null) {
+  const engine = require('./craft-unity');
+  if (engine.isEngine(server)) return `\n\n[DROPs: how to make a good game]\n${engine.NOTES}${engine.factsNote(unity)}`;
   if (!PROGRAM.test(server) && !tools.some((t) => PROGRAM.test(t.name))) return '';
   const library = tools.filter((t) => /(?:search|import|download|browse|get)\w*_(?:assets?|textures?|materials?|models?|hdris?)\b/i.test(t.name) && !/generat/i.test(t.name)).map((t) => `mcp__${server}__${t.name}`).slice(0, 6);
   return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself. Things around the main object (plants, rocks, furniture, small props) can be ready models from there; build yourself what the user asked for.` : ''}${codeTool(tools, server) ? `\n\n${KIT}` : ''}`;
