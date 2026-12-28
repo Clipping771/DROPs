@@ -115,5 +115,6 @@ Read this first in every new session.
 
 - Branch `fix/glm-findings`: findings 121 to 127 of `audit.md`, each seen in a run or while fixing one, each with a test that fails on the old code.
 - Four jobs, twice on the old code (`0758ad8`) and twice on the new (`701b95a`). Of the first 14 runs, 13 gave the right result by the outside checks; one old run showed a secret value from `.env`. The Banglish request of the sales report was answered in Bangla script in 1 old run and in Banglish in both new ones. Two runs of each prove no trend.
-- The spec job ended at the 15 minute limit on both, with 0 of 7 requirements verified for an app that passed the outside checks: finding 127. Not yet run again with the fix.
+- The spec job ended at the 15 minute limit on both, with 0 of 7 requirements verified for an app that passed the outside checks: finding 127. Two more runs with that fix (`n3`, `n4`) ended at the limit too: the time went into one thought of up to 485 s, finding 128.
 - Evidence: UI 116 passed, 0 failed, 1 skipped. Core 1184 passed, 0 failed, 5 skipped. Faults 58 of 58.
+- Branch `fix/glm-findings-2`: findings 128 to 133, each with a test that fails on the old code. Not measured yet: the spec job with the thinking level sent.
