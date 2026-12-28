@@ -47,12 +47,17 @@ async function copyWithTick(button, text, failed = 'Could not copy.') {
   button._copyTimer = setTimeout(() => { button.innerHTML = button._copyIdle; button.classList.remove('copied'); }, 1500);
   return true;
 }
-function toast(msg) {
-  let t = $('#toast');
-  if (!t) { t = h('div', 'toast'); t.id = 'toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t); }
-  t.textContent = msg; t.hidden = false;
-  // Above the message box, never on the words being typed.
+/** Above the message box, never on the words being typed; again when that box changes its height under it. */
+function placeToast() {
+  const t = $('#toast');
+  if (!t || t.hidden) return;
   const box = document.body.classList.contains('is-home') ? null : $('.composer-wrap')?.getBoundingClientRect();
   t.style.bottom = box?.height ? `${Math.max(40, Math.round(innerHeight - box.top + 12))}px` : '';
+}
+function toast(msg) {
+  let t = $('#toast');
+  if (!t) { t = h('div', 'toast'); t.id = 'toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t); const box = $('.composer-wrap'); if (box) new ResizeObserver(placeToast).observe(box); }
+  t.textContent = msg; t.hidden = false;
+  placeToast();
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2600);
 }

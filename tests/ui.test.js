@@ -5900,9 +5900,13 @@ test('an approval and a notice cover neither the steps nor the message box', asy
     assert.equal(await win.locator('#quietStatusStrip').isVisible(), false, 'the card is there: no line that says it again');
     assert.equal(await win.locator('#flowFilm').evaluate((el) => getComputedStyle(el).visibility), 'hidden', 'no half covered steps behind it');
     await win.evaluate(() => { removePendingPrompt(currentView(), 'p1'); toast('Saved.'); });
-    const [note, box] = await Promise.all([win.locator('#toast').boundingBox(), win.locator('.composer-wrap').boundingBox()]);
+    // Both at one moment: the box takes its old height back while the approval goes.
+    const { note, box } = await win.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { y: b.y, height: b.height }; }; done({ note: r('#toast'), box: r('.composer-wrap') }); })); }));
     assert.ok(note.y + note.height <= box.y, 'the notice stands above the message box');
-  } finally { await endPlayed(); }
+    // The box grows while the notice is still there (a long message is typed or comes back).
+    await win.evaluate(() => { toast('Saved.'); document.querySelector('.composer-wrap').style.paddingTop = '90px'; });
+    await win.waitForFunction(() => { const n = document.querySelector('#toast').getBoundingClientRect(), b = document.querySelector('.composer-wrap').getBoundingClientRect(); return n.height > 0 && n.bottom <= b.top; }, null, { timeout: 2000 });
+  } finally { await win.evaluate(() => { document.querySelector('.composer-wrap').style.paddingTop = ''; }); await endPlayed(); }
 });
 
 test('the chat uses the width of the window, and the wheel goes through all of it', async () => {
