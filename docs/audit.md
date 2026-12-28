@@ -142,6 +142,7 @@ How to read the marks:
 | 123 | After its server was stopped, the live preview loaded the old page again, and that error was held against the next page | Seen in the same run; repeated in a test on the old code | Fixed. `old-page.test.js` |
 | 124 | "Make the button green" was read as a request about red tests, so the proof of finding 104 was never tried for it | Found while fixing 122 | Fixed: "green" counts only next to tests, builds or checks |
 | 125 | The card counted helper files that were made and deleted again: "3 files" for 2 | Seen in 3 of 4 runs | Fixed. `turn-result.test.js` |
+| 126 | A plan check written as a Banglish sentence ("python temp script choliye … verify kora") was taken for a command, so right and checked work got "its check never ran". And `node server.js` was not taken for a command | The first seen in 1 of 2 runs of the sales report, the second found by its test | Fixed. `evolution.test.js` |
 
 ## Part 3: subsystem by subsystem
 

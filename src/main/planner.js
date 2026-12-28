@@ -40,13 +40,17 @@ const WORD_COMMANDS = { go: /^(?:test|build|vet|run|mod|fmt|generate|install)\b/
 // "git show on both branches and read greet.js", "node -e check of add(2) and npm test": words between the arguments that no
 // program takes. A sentence taken for a command is a check nobody can run, and finished work was called unproven for it.
 const SENTENCE = /\s(?:and|or|of|which|that|with|shows?|says|prints|returns|gives|reports|outputs|confirms?|lists)\s|^git status (?:is )?clean\b/i;
+// "python temp script choliye total verify kora": the same in Banglish or Bangla, and Python that is given no file to run.
+const BANGLISH = /\s(?:kora|kore|korle|koro|diye|theke|choliye|chaliye|hobe|hoy|thakbe|dekhabe|dekhay|ache|jeno)(?=\s|$)|[\u0980-\u09ff]/i;
+const NO_SCRIPT = /^(?:python3?|py)\s+[a-z]+\s+[a-z]+(?:\s|$)/i;
 const unquoted = (text) => text.replace(/"[^"]*"|'[^']*'/g, '""');
 
 function looksLikeCommand(text) {
-  if (SENTENCE.test(unquoted(text)) && !/^(?:echo|write-(?:host|output)|git commit)\b/i.test(text)) return false;
+  if ((SENTENCE.test(unquoted(text)) || BANGLISH.test(unquoted(text))) && !/^(?:echo|write-(?:host|output)|git commit)\b/i.test(text)) return false;
+  if (NO_SCRIPT.test(text)) return false;
   const [word = '', ...rest] = text.split(/\s+/);
   // "git repository is initialised", "node server starts": a sentence that happens to begin with a tool's name.
-  if (/^(?:is|are|was|the|all|should|must|can|has|works?|server|project|repository|starts?|runs?)\b(?!\s+-)/i.test(rest.join(' ')) && rest[0] !== 'run') return false;
+  if (/^(?:is|are|was|the|all|should|must|can|has|works?|server|project|repository|starts?|runs?)\b(?![\\/.]\w|\s+-)/i.test(rest.join(' ')) && rest[0] !== 'run') return false;
   const bare = word.toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, '');
   if (Object.hasOwn(WORD_COMMANDS, bare)) return WORD_COMMANDS[bare].test(rest.join(' '));
   return (COMMANDS.has(bare) && !/^[A-Z]/.test(word)) || /^[A-Z][a-z]+-[A-Z][A-Za-z]+$/.test(word) // Test-Path
