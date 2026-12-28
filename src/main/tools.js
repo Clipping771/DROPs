@@ -215,7 +215,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'search_tools',
-    description: 'Find extra tools by keyword or exact name and load them for the next call: unlisted built-in tools (apply_patch, notebook_edit, verify_build, impact, audit, remember, learn_lesson, wrap_up, schedule, generate_image, unity_world_gen, find_breaking_change, send_process_input, generate_wiki, mark_chapter, ship_check (PR, CI), other_chats, user_terminal) and connected MCP tools.',
+    description: 'Find extra tools by keyword or exact name and load them for the next call: unlisted built-in tools (apply_patch, notebook_edit, verify_build, impact, audit, remember, learn_lesson, wrap_up, schedule, generate_image, unity_world_gen, unity_game_kit, find_breaking_change, send_process_input, generate_wiki, mark_chapter, ship_check (PR, CI), other_chats, user_terminal) and connected MCP tools.',
     input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
   },
   {
@@ -349,6 +349,20 @@ function validateObj(obj, schema) {
 }
 const EXTRA_DEFS = [];
 function registerDef(def) { EXTRA_DEFS.push(def); }
+registerDef({
+  name: 'unity_game_kit',
+  description: 'Install production-ready AAA Unity C# systems (3rd-person controller, orbit camera with wall collision & shake, health/damage/flash, object pool, HUD, and atmosphere setup) into Assets/Scripts/DROPsKit/ and Assets/Editor/.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      systems: {
+        type: 'array',
+        items: { type: 'string', enum: ['controller', 'camera', 'health', 'pool', 'hud', 'atmosphere'] },
+        description: 'Which systems to install (default: all)',
+      },
+    },
+  },
+});
 registerDef({
   name: 'unity_world_gen',
   description: 'Fetch real-world OpenStreetMap (roads, buildings, rivers/ponds, landuse) + elevation heightmap for a place or coordinates and write Unity Terrain + C# Editor generator (Assets/Editor/DropsWorldGenerator.cs).',
@@ -1847,6 +1861,26 @@ async function prepare(ctx, name, input) {
           }
           const siteHost = browser.activeHost(root) || browserHosts.get(root) || host;
           return { text: untrustedWeb(r.text, `the page on ${siteHost}`), uiIssue: r.issue || null, url: r.url, ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
+        },
+      };
+    }
+    case 'unity_game_kit': {
+      const gk = require('./game-kit');
+      const files = gk.selectKitFiles(input.systems);
+      if (!files.length) throw new Error('No valid game kit systems selected.');
+      const resolved = files.map((f) => ({ ...f, abs: resolveInRoot(root, f.path) }));
+      return {
+        kind: 'edit',
+        summary: `Unity AAA kit (${resolved.map((f) => f.key).join(', ')})`,
+        run: async () => {
+          for (const f of resolved) {
+            await fsp.mkdir(path.dirname(f.abs), { recursive: true });
+            await ctx.snapshot?.(f.abs);
+            await atomicWrite(f.abs, f.content, ctx.root);
+            await markWritten(ctx, f.abs);
+            ctx.onChange?.(f.path, makeDiff(f.path, null, f.content));
+          }
+          return `Installed ${resolved.length} Unity AAA kit files:\n- ${resolved.map((f) => f.path).join('\n- ')}\nUse DROPsAtmosphereSetup.Apply() via execute_code for lighting/fog, and attach DROPsKit components (DropsThirdPersonController, DropsOrbitCamera, DropsHealthAndDamage, DropsObjectPool, DropsGameHUD).`;
         },
       };
     }

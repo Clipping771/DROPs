@@ -25,7 +25,8 @@ const NOTES = `A game is judged by playing it, in this order:
 9. UI text on a Canvas with a CanvasScaler (scale with screen size), big enough to read, tied to its corner.
 10. Save the scene in the project (name and path), and again after each stage. Leave play mode before you change the scene: what is changed while it plays is lost.
 11. Trying it out by code: game time may stand still behind other windows. Set EditorApplication.isPaused = true, then EditorApplication.Step() once per frame, instead of pushing the same thing again and again. DROPs plays the scene itself when you finish and tells you what each key did.
-12. Real-world places or maps (town, city, village, terrain): call search_tools { query: "unity_world_gen" } and use unity_world_gen to fetch OpenStreetMap roads, buildings, water, landuse and DEM heightmap into Assets/WorldData/<place>/ + Assets/Editor/DropsWorldGenerator.cs, then run DropsWorldGenerator.Generate(...) via execute_code.`;
+12. Real-world places or maps (town, city, village, terrain): call search_tools { query: "unity_world_gen" } and use unity_world_gen to fetch OpenStreetMap roads, buildings, water, landuse and DEM heightmap into Assets/WorldData/<place>/ + Assets/Editor/DropsWorldGenerator.cs, then run DropsWorldGenerator.Generate(...) via execute_code.
+13. AAA game systems (3rd-person controller, orbit camera with wall-clip & shake, health/hit-flash, object pooling, HUD, atmosphere/lighting/fog): call search_tools { query: "unity_game_kit" } and use unity_game_kit instead of writing boilerplate from scratch. Use state machines for player/AI, object pools instead of Instantiate/Destroy in Update, and never leave a scene without a Directional Light, Fog, and AudioListener.`;
 
 // C# 6 at most: without Roslyn in the project Unity compiles these with the old compiler.
 const FACTS = `var set = UnityEditor.AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset");
@@ -67,6 +68,8 @@ try {
   for (int i = 0; i < who.Count; i++) o += "\\nwho " + i + " " + (who[i] == null ? "(gone)" : who[i].name + (who[i].CompareTag("Player") ? " [Player]" : ""));
   o += "\\nidle " + moved(first);
   var cam = UnityEngine.Camera.main; o += "\\ncamera " + (cam == null ? "none" : "ok");
+  o += "\\nlight " + (UnityEngine.Object.FindFirstObjectByType<UnityEngine.Light>() == null ? "none" : "ok");
+  o += "\\naudio " + (UnityEngine.Object.FindFirstObjectByType<UnityEngine.AudioListener>() == null ? "none" : "ok");
   if (cam != null) for (int i = 0; i < who.Count; i++) { if (who[i] == null) continue; var q = cam.WorldToViewportPoint(who[i].position); if (q.z < 0 || q.x < 0 || q.x > 1 || q.y < 0 || q.y > 1) o += "\\nunseen " + i; }
 ${keys ? `  var kb = UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
   var rest = now();
@@ -78,6 +81,14 @@ ${keys ? `  var kb = UnityEngine.InputSystem.Keyboard.current ?? UnityEngine.Inp
     o += "\\nkey " + name + " " + moved(p);
     UnityEngine.InputSystem.LowLevel.InputState.Change(kb, new UnityEngine.InputSystem.LowLevel.KeyboardState());
     UnityEditor.EditorApplication.Step();
+  }
+  var ms = UnityEngine.InputSystem.Mouse.current ?? UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+  if (cam != null && ms != null) {
+    var cam0 = cam.transform.rotation;
+    UnityEngine.InputSystem.LowLevel.InputState.Change(ms, new UnityEngine.InputSystem.LowLevel.MouseState { delta = new UnityEngine.Vector2(40f, 15f), buttons = 2 });
+    for (int i = 0; i < 5; i++) UnityEditor.EditorApplication.Step();
+    o += "\\nmouse " + (UnityEngine.Quaternion.Angle(cam0, cam.transform.rotation) > 0.5f ? "moved" : "still");
+    UnityEngine.InputSystem.LowLevel.InputState.Change(ms, new UnityEngine.InputSystem.LowLevel.MouseState());
   }
   back(rest); UnityEditor.EditorApplication.Step();` : ''}
 } finally { UnityEngine.Application.logMessageReceived -= hear; }
@@ -134,7 +145,7 @@ function inputNote(run, input) {
 
 /** What the try-out returned, as an object. */
 function readPlay(text) {
-  const say = { frames: 0, who: [], idle: {}, camera: 'ok', unseen: [], keys: {}, bad: [] };
+  const say = { frames: 0, who: [], idle: {}, camera: 'ok', light: 'ok', audio: 'ok', mouse: '', unseen: [], keys: {}, bad: [] };
   const moves = (/** @type {string} */ s) => Object.fromEntries(s.split(';').filter(Boolean).map((m) => { const [i, v] = m.split('='); return [i, v === 'gone' ? null : v.split(',').map(Number)]; }));
   for (const l of String(text).split(/\r?\n/)) {
     const [, word, rest] = /^(\w+) ?(.*)$/.exec(l) || [];
@@ -142,6 +153,9 @@ function readPlay(text) {
     else if (word === 'who') say.who.push(rest.replace(/^\d+ /, ''));
     else if (word === 'idle') say.idle = moves(rest);
     else if (word === 'camera') say.camera = rest;
+    else if (word === 'light') say.light = rest;
+    else if (word === 'audio') say.audio = rest;
+    else if (word === 'mouse') say.mouse = rest;
     else if (word === 'unseen') say.unseen.push(Number(rest));
     else if (word === 'key') { const [k, ...m] = rest.split(' '); say.keys[k] = moves(m.join(' ')); }
     else if (word === 'bad') say.bad.push(rest);
@@ -155,6 +169,8 @@ function playNote(f, p) {
   const wrong = [], seen = [];
   for (const b of p.bad) wrong.push(`throws or logs an error while playing: ${b}`);
   if (p.camera === 'none') wrong.push('there is no camera tagged MainCamera: the player sees nothing');
+  if (p.light === 'none') wrong.push('there is no Light in the scene: add a Directional Light with soft shadows');
+  if (p.audio === 'none') wrong.push('there is no AudioListener in the scene');
   for (const [i, d] of Object.entries(p.idle)) if (d && d[1] < -5) wrong.push(`${p.who[i]} fell ${Math.abs(d[1]).toFixed(0)} m in 90 frames without any input: nothing holds it`);
   for (const i of p.unseen) if (!p.idle[i] || p.idle[i][1] >= -5) wrong.push(`${p.who[i]} is outside the camera's picture`);
   const names = Object.keys(p.keys);
