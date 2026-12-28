@@ -150,6 +150,17 @@ async function wake(opts = {}) {
       depAuditOutput: opts.depAuditOutput || '',
       onCheckpoint: recordIncidents ? (commit) => { commitObservations = commit; } : undefined,
     });
+    if (!selected?.finding && !opts.testOutput && opts.observeVerify !== false && Array.isArray(cfg.verify?.steps) && cfg.verify.steps.length
+      && ['manual', 'worker'].includes(opts.trigger || 'manual')) {
+      const { runVerifyProfile } = require('./verifier');
+      const { scrubText } = require('./scrub');
+      const vRes = await runVerifyProfile({ ...cfg.verify, timeoutSec: Math.min(Number(cfg.verify.timeoutSec) || 120, 120) }, rootDir, signal);
+      for (const step of vRes.steps || []) {
+        if (step.passed) continue;
+        const text = scrubText(step.output || `ERROR verify step ${step.name} failed (exit ${step.exitCode})`).slice(0, 2000);
+        observations.push({ source: `verify:${step.name}`, text, rawLineCount: text.split(/\r?\n/).length });
+      }
+    }
     let serviceHealth;
     if (opts.observeOnly && cfg.maintenance?.monitorHealth) {
       const { revision: _revision, ...health } = await maintenance.probeHealth(new URL(cfg.maintenance.healthUrl));

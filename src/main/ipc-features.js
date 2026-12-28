@@ -1,5 +1,9 @@
 function registerFeatureIpc({ handle, store, getCurrentProject, pickFolder }) {
-  handle('debug:start', (opts = {}) => require('./debugger').startDebugSession({ ...(opts || {}), projectDir: getCurrentProject() || opts?.projectDir }));
+  handle('debug:start', (opts = {}) => {
+    const projectDir = getCurrentProject();
+    if (!projectDir) throw new Error('Open a project first before starting a debug session.');
+    return require('./debugger').startDebugSession({ ...(opts || {}), projectDir });
+  });
   handle('debug:breakpoint', (id, bp) => require('./debugger').setBreakpoint(id, bp));
   handle('debug:step', (id, action) => require('./debugger').stepDebug(id, action));
   handle('debug:stop', (id) => require('./debugger').stopDebugSession(id));

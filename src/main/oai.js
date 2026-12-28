@@ -306,7 +306,7 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
       throw e;
     }
     watchdog.signal.throwIfAborted();
-    if (!finish && (calls.size || !content.length || content.some((b) => b.type === 'text' && b.text.includes('<tool_call>')))) throw Object.assign(new Error('Provider stream ended before a complete response.'), { code: 'EINCOMPLETESTREAM' });
+    if (!finish) throw Object.assign(new Error('Provider stream ended before a complete response.'), { code: 'EINCOMPLETESTREAM', partialStream: emitted });
     if (textIdx >= 0) emit('block-stop', { index: textIdx }); else if (thinkIdx >= 0) emit('block-stop', { index: thinkIdx });
     for (const c2 of calls.values()) {
       const b = content[c2.blockIndex];
