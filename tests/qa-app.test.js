@@ -169,3 +169,22 @@ test('text that only looks like a sentence is left as it is', () => {
   assert.equal(withPageText({ expect: 'The page shows the list of users.' }), null);
   assert.equal(withPageText({ expect: "The page does not show Ben's note 'top secret'.", negative: true }).forbid, 'top secret');
 });
+
+test('a wish written as a step joins what the last page must show', () => {
+  const { withPageText } = require('../src/main/qa-expect');
+  const open = { action: 'open', url: 'http://localhost:1/' }, click = { action: 'click', target: 'Add' };
+  const c = withPageText({ steps: [open, click, { action: 'expectVisible', target: 'text=Fully booked' }], expect: 'Bookings' });
+  assert.deepEqual([c.steps, c.expect, c.also], [[open, click], 'Bookings', ['Fully booked']]);
+  assert.deepEqual(withPageText({ steps: [open, { action: 'assertText', text: 'Draft' }, click], expect: 'Bookings' }).steps, [open, click], 'one in the middle says nothing about the last page');
+  for (const step of [{ action: 'teleport', target: 'Add' }, { action: 'expectNotVisible', target: 'text=Rahim' }, { action: 'expectVisible', target: '#row' }]) assert.equal(withPageText({ steps: [open, step], expect: 'Bookings' }), null, step.action);
+});
+
+test('the sentences a small model really wrote give the text that was meant', () => {
+  const { withPageText } = require('../src/main/qa-expect'), of = (expect) => { const c = withPageText({ expect }); return c && [c.expect, c.forbid]; };
+  assert.equal(of('The home page lists all bookings, each showing a name, a date and a number of people.'), null);
+  assert.deepEqual(of('The booking "QA Party" with date 2099-01-01 and 4 people appears in the list of bookings after reload.'), ['QA Party', undefined]);
+  assert.deepEqual(of('The page shows "Date is in the past" and no booking named "Past Party" is added.'), ['Date is in the past', 'Past Party']);
+  assert.deepEqual(of('The page shows "Date is in the past", and separately, no booking named "Past Party" is added (conditions checked independently, not as one literal sentence).'), ['Date is in the past', 'Past Party']);
+  assert.deepEqual(of('The second booking is refused and the page shows "Fully booked".'), ['Fully booked', undefined]);
+  assert.deepEqual(of('The page shows "Fully booked" and no booking named "Big Group B" appears in the list.'), ['Fully booked', 'Big Group B']);
+});

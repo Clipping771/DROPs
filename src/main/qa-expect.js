@@ -35,21 +35,42 @@ function quotedIn(expect) {
   return { show: [...new Set(show)], hide: [...new Set(hide)].filter((h) => !show.some((s) => s.includes(h))) };
 }
 
+const STEPS = new Set(['open', 'click', 'double_click', 'fill', 'select', 'check', 'press', 'wait', 'back', 'reload', 'read', 'screenshot', 'watch']);
+
+/**
+ * A check with the steps the browser knows. "expectVisible text=Fully booked" is a wish about the page, not a step: its
+ * text joins what must be there at the end. null when a step means nothing here.
+ */
+function withKnownSteps(check) {
+  if (!Array.isArray(check?.steps) || check.steps.every((st) => !st || STEPS.has(st.action))) return check;
+  const steps = [], also = [...(check.also || [])];
+  for (const st of check.steps) {
+    if (!st || STEPS.has(st.action)) { steps.push(st); continue; }
+    const text = flat(st.text ?? st.value ?? (/^text=/i.test(String(st.target || '')) ? String(st.target).slice(5) : ''));
+    // Only at the end: what is wished for in the middle may be gone on the last page.
+    const last = check.steps.slice(check.steps.indexOf(st)).every((x) => x && !['open', 'click', 'double_click', 'fill', 'select', 'check', 'press', 'back', 'reload'].includes(x.action));
+    if (!/^(?:expect|assert|verify|see|should)/i.test(String(st.action)) || /not|hidden|absent|gone/i.test(String(st.action)) || !text) return null;
+    if (last) also.push(text);
+  }
+  return { ...check, steps, ...(also.length ? { also: [...new Set(also)].filter((x) => x !== flat(check.expect)).slice(0, 6) } : {}) };
+}
+
 /**
  * A check whose `expect` is text of the page: as it was, or taken from the sentence. null when the sentence quotes
  * nothing that can be looked for.
  */
-function withPageText(check, spec = '') {
-  if (!isDescription(check.expect, spec)) return check;
+function withPageText(asked, spec = '') {
+  const check = withKnownSteps(asked);
+  if (!check || !isDescription(check.expect, spec)) return check;
   const { show, hide } = quotedIn(check.expect);
   const forbid = flat(check.forbid) || hide[0] || '';
   if (!show.length && !(forbid && check.negative)) return null;
-  return { ...check, expect: show[0] || '', ...(show.length > 1 ? { also: show.slice(1, 6) } : {}), ...(forbid ? { forbid } : {}) };
+  return { ...check, expect: show[0] || '', ...(show.length > 1 || check.also ? { also: [...show.slice(1), ...(check.also || [])].slice(0, 6) } : {}), ...(forbid ? { forbid } : {}) };
 }
 
 const RULE = '"expect" is searched on the page letter by letter: it is a short text that stands there, such as a name your own steps typed or a message the specification quotes, never a sentence about the page. What must not be there goes into "forbid" the same way.';
 
 /** The request to write such checks again. */
-const askAgain = (checks) => `These checks describe the page in "expect" instead of giving text that stands on it, so they would fail on a perfect app:\n${JSON.stringify(checks).slice(0, 6000)}\n${RULE} Give the same checks again with that corrected, as the same JSON list and nothing else.`;
+const askAgain = (checks) => `These checks would fail on a perfect app: they describe the page in "expect" instead of giving text that stands on it, or have a step whose action does not exist:\n${JSON.stringify(checks).slice(0, 6000)}\n${RULE} Give the same checks again with that corrected, as the same JSON list and nothing else. Actions: ${[...STEPS].join(', ')}.`;
 
-module.exports = { isDescription, quotedIn, withPageText, askAgain, RULE };
+module.exports = { isDescription, withKnownSteps, quotedIn, withPageText, askAgain, RULE };
