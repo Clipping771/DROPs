@@ -5926,10 +5926,17 @@ test('the chat uses the width of the window, and the wheel goes through all of i
     assert.ok(wide.left < 14 && wide.right < 14, `answer and message box stand on the same edges: ${JSON.stringify(wide)}`);
     const box = await win.locator('#threadWrap').boundingBox();
     await win.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    for (let i = 0; i < 60 && (await at()).top >= 1; i++) { await win.mouse.wheel(0, -400); await win.waitForTimeout(40); }
-    await win.mouse.wheel(0, -120); // the same turn, a little too far
-    await win.waitForFunction(() => document.querySelector('#threadWrap').scrollTop < 1);
-    assert.equal((await at()).asked, 'Request 2', 'the same turn of the wheel stops at the top');
+    const from = (await at()).top;
+    await win.mouse.wheel(0, -120);
+    await win.waitForFunction((top) => document.querySelector('#threadWrap').scrollTop < top - 20, from);
+    // One turn of the wheel that reaches the top and goes a little too far. Both parts in one go: on a slow machine two
+    // real ones can lie further apart than one turn does.
+    await win.evaluate(() => {
+      const w = document.querySelector('#threadWrap'), el = document.querySelector('.thread:not([hidden]) .md') || w;
+      const turn = () => (w.contains(el) ? el : w).dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+      turn(); w.scrollTo({ top: 0, behavior: 'instant' }); turn();
+    });
+    assert.deepEqual([(await at()).asked, (await at()).top], ['Request 2', 0], 'the same turn of the wheel stops at the top');
     await win.waitForTimeout(450); await win.mouse.wheel(0, -120);
     await win.waitForFunction(() => /Request 1/.test([...document.querySelectorAll('.flow-head .bubble')].find((e) => e.offsetParent)?.textContent));
     const older = await at();
