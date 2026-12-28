@@ -118,3 +118,13 @@ test('bit wake() observes failing verify.steps as findings without editing files
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('givenUpFindings labels ignored lastCheck when tmp-check never ran', () => {
+  const { givenUpFindings } = require('../src/main/agent-completion');
+  const out = givenUpFindings(
+    { data: { verificationChecks: [] }, uiCheckOn: () => false },
+    { s: {}, run: { lastChecked: true, startedAt: 100 } },
+    'All done.',
+  );
+  assert.ok(out.some((x) => /tmp-check.*never run/i.test(x)));
+});
