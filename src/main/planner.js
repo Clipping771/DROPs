@@ -33,9 +33,9 @@ function blockedPlanOutcome(tasks, blockedTask) {
 const COMMANDS = new Set(('npm npx pnpm yarn bun bunx deno node tsc tsx eslint prettier vite vitest jest mocha ava playwright cypress python python3 py pip pip3 '
   + 'pipenv poetry uv uvx pytest mypy ruff black flake8 tox ruby rake bundle rspec php composer phpunit artisan java javac mvn gradle kotlinc cargo '
   + 'rustc dotnet gcc g++ clang cmake ctest ninja swift flutter dart zig terraform docker docker-compose podman kubectl helm git gh curl wget '
-  + 'powershell pwsh cmd bash sh zsh echo cat ls dir type grep rg cd mkdir exit true false sqlite3 psql mysql redis-cli blender godot').split(' '));
+  + 'powershell pwsh cmd bash sh zsh echo cat ls dir type grep rg cd mkdir true false sqlite3 psql mysql redis-cli blender godot').split(' '));
 // Also ordinary English words: only a command when what follows looks like one.
-const WORD_COMMANDS = { go: /^(?:test|build|vet|run|mod|fmt|generate|install)\b/, make: /^(?:$|-|[a-z0-9_.:-]+$)/i, test: /^(?:-[a-z]|!|["'$])/, find: /^[./"']/, sort: /^[-./]/, time: /^[a-z]+ /, just: /^[a-z0-9_:-]+$/ };
+const WORD_COMMANDS = { go: /^(?:test|build|vet|run|mod|fmt|generate|install)\b/, make: /^(?:$|-|[a-z0-9_.:-]+$)/i, test: /^(?:-[a-z]|!|["'$])/, find: /^[./"']/, sort: /^[-./]/, exit: /^\d*$/, time: /^[a-z]+ /, just: /^[a-z0-9_:-]+$/ };
 
 // "git show on both branches and read greet.js", "node -e check of add(2) and npm test": words between the arguments that no
 // program takes. A sentence taken for a command is a check nobody can run, and finished work was called unproven for it.
@@ -43,6 +43,8 @@ const SENTENCE = /\s(?:and|or|of|which|that|with|shows?|says|prints|returns|give
 // "python temp script choliye total verify kora": the same in Banglish or Bangla, and Python that is given no file to run.
 const BANGLISH = /\s(?:kora|kore|korle|koro|diye|theke|choliye|chaliye|hobe|hoy|thakbe|dekhabe|dekhay|ache|jeno)(?=\s|$)|[\u0980-\u09ff]/i;
 const NO_SCRIPT = /^(?:python3?|py)\s+[a-z]+\s+[a-z]+(?:\s|$)/i;
+// "src/api.js defines fetchUser", "legacy/ is unchanged", "/health answers": a file, a folder or a page, not a program.
+const isProgramPath = (word) => /[\\/]/.test(word) && !/[\\/]$|^\/[\w-]*$/.test(word) && (!/\.\w+$/.test(word) || /\.(?:exe|cmd|bat|ps1|sh)$/i.test(word));
 const unquoted = (text) => text.replace(/"[^"]*"|'[^']*'/g, '""');
 
 function looksLikeCommand(text) {
@@ -54,7 +56,7 @@ function looksLikeCommand(text) {
   const bare = word.toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, '');
   if (Object.hasOwn(WORD_COMMANDS, bare)) return WORD_COMMANDS[bare].test(rest.join(' '));
   return (COMMANDS.has(bare) && !/^[A-Z]/.test(word)) || /^[A-Z][a-z]+-[A-Z][A-Za-z]+$/.test(word) // Test-Path
-    || /^(?:[.$&([{]|[A-Za-z]:\\)/.test(word) || /[\\/]/.test(word) || /&&|\|\||\s--?[a-z]/.test(text);
+    || /^(?:[.$&([{]|[A-Za-z]:\\)/.test(word) || isProgramPath(word) || /&&|\|\||\s--?[a-z]/.test(text);
 }
 
 /**

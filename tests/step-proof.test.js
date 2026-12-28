@@ -14,6 +14,9 @@ test('the check of a step counts when it, a line with it, or a wider one of its 
   assert.equal(stepProof(step('node a.js'), ran(['node a.js', false])), 'failed');
   assert.equal(stepProof(step('node --test a.test.js'), ran(['npm test', true])), 'passed');
   assert.equal(stepProof(step('npm run build'), ran(['npm test', true])), 'never');
+  assert.equal(stepProof(step('node --check a.js'), ran(['node a.js --port 1', true])), 'passed', 'a file that ran can be read as code');
+  assert.equal(stepProof(step('node --check a.js'), ran(['node a.js', false])), 'never');
+  assert.equal(stepProof(step('node --check a.js'), ran(['node b.js', true])), 'never');
   assert.equal(stepProof(step('The list is shown'), ran()), 'none');
   assert.equal(stepProof(step('npm test'), {}, [{ display: 'npm test', failure: null, checkedAt: 5 }]), 'passed');
 });

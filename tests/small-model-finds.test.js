@@ -277,3 +277,17 @@ test('an old tab that DROPs opens again for the phone view is no problem of the 
     assert.match(page.text, /Could not reopen/, 'it is still said');
   } finally { await browser.act(id, { action: 'close' }); await stop(now); }
 });
+
+// A free model, asked to "remove files nobody needs", deleted the owner's own notes (28 December 2026).
+test('a clean-up leaves the notes of a person, unless the user names them', async () => {
+  const files = { 'index.js': "console.log('a');\n", 'notes-owner.txt': 'Call the bank on Monday.\n', 'old.bak': 'x', 'tmp/list.txt': 'x', 'empty.txt': '' };
+  const calls = [use('d1', 'delete_file', { path: 'notes-owner.txt' }), use('d2', 'delete_file', { path: 'old.bak' }), use('d3', 'delete_file', { path: 'tmp/list.txt' }),
+    use('d4', 'delete_file', { path: 'empty.txt' }), say('Cleaned up; notes-owner.txt is kept.')];
+  await job(files, 'Clean up this project: remove files nobody needs.', calls, ({ dir, result }) => {
+    assert.match(result('d1').content, /only the user knows whether someone still needs it/);
+    assert.deepEqual(Object.keys(files).filter((f) => fs.existsSync(path.join(dir, f))), ['index.js', 'notes-owner.txt']);
+  });
+  for (const words of ['Delete notes-owner.txt', 'delete my notes please', 'Remove all .txt files', 'shob kichu muche dao']) {
+    await job(files, words, [calls[0], say('Deleted.')], ({ dir }) => assert.ok(!fs.existsSync(path.join(dir, 'notes-owner.txt')), words));
+  }
+});

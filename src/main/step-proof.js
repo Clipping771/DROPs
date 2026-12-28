@@ -36,7 +36,9 @@ function stepProof(task, run, checks = []) {
   if (!command) return 'none';
   const wanted = plain(command), kind = checkName(command);
   const seen = [...(run?.commandResults?.values() || []), ...checks.map((c) => ({ command: c.display, ok: !c.failure, at: c.checkedAt || 0 }))];
-  const own = seen.filter((r) => plain(r.command) === wanted || (r.ok && plain(r.command).split(/\s*&&\s*/).includes(wanted))
+  // "node --check server.js" only asks whether the file can be read as code: a run of that file that ended well says so too.
+  const parsed = /^node (?:--check|-c) (\S+)$/.exec(wanted)?.[1];
+  const own = seen.filter((r) => plain(r.command) === wanted || (parsed && r.ok && plain(r.command).split(/\s*(?:&&|;)\s*/).some((p) => p === `node ${parsed}` || p.startsWith(`node ${parsed} `))) || (r.ok && plain(r.command).split(/\s*&&\s*/).includes(wanted))
     || (WHOLE.has(kind) && checkName(r.command) === kind && coversAll(r.command))).sort((a, b) => a.at - b.at).at(-1);
   return !own ? 'never' : own.ok ? 'passed' : 'failed';
 }

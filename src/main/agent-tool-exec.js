@@ -563,6 +563,10 @@ function runPreparedTool(session, call) {
     if (prep.preview) meta.diff = prep.preview;
     session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: prep.summary, diff: prep.preview });
     if (prep.kind !== 'read') {
+      if (u.name === 'delete_file' && !prep.madeHere && !prep.scratchFolder && !needsApproval(session, u, prep, { mode: session.data.mode })) {
+        const kept = require('./own-notes').keepReason(`${require('./user-goal').goalText(session.data, 8000)} ${session.data.lastUserGoal?.full || ''}`, path.relative(session.data.projectDir, prep.abs), fs.statSync(prep.abs, { throwIfNoEntry: false })?.size);
+        if (kept) return fail(kept);
+      }
       const refused = await authorize(session, call, prep);
       if (refused) return refused;
     }
