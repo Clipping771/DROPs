@@ -87,7 +87,7 @@ Read this first in every new session.
   - Evidence: `small-model-finds.test.js`, 19 tests, and one in `server-watch.test.js`. All 11 for findings 110 to 118 fail on the old code.
   - `weak-model-job.test.js`: its scripted model answered a Banglish request in English and is now asked again, so its last answer is Banglish.
   - With the real model, one run each after findings 110 to 114 (115 to 117 not in it): the report by month 4 of 4 right in 311 s (before 2 of 4 twice, 522 and 526 s); the changed mind right, but slower, 970 s (before 682 and 394 s), which led to 115 and 116; the answer to a Banglish question still Hindi, which led to 117. One run proves no trend.
-  - A second run: the changed mind right again, 712 s; the report was cut off when the model server went offline. Findings 115 to 118 are not checked with the real model.
+  - A second run: the changed mind right again, 712 s; the report was cut off when the model server went offline. Findings 115 to 118 are not checked with the real model. On 28 Dec they were to be tried with `hy4-flash:free`, but its server answers 404, the model is gone; no paid model was used.
   - `codegraph.test.js`: the test that stops a type check failed twice in the whole set, while its folder was deleted. It now waits for the compiler to end and checks that it did.
   - VUL: "right work gets untested" for a page that was tried in the browser. The card says "Tried in a browser".
 
