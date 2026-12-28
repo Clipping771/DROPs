@@ -347,6 +347,7 @@ function createRunState(session, t) {
   run.lookWork = !!t.lookWork;
   run.planRequired = s.planFirst !== false && !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && discipline.needsPlan(text);
   run.goesOn = discipline.goesOn(text);
+  if (require('./watch-work').asksToWatch(text)) (run.loadedMcp ||= new Set()).add('watch_work');
   // Plan mode and review mode have rules of their own.
   run.noChange = !!t.noChange;
   run.planOnly = !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && session.data.lastUserGoal?.planOnly === true;
@@ -875,7 +876,7 @@ async function finalAnswerStep(session, t, message) {
     await session.reverifyStale(t.ctx, run).catch(() => 0);
   }
   // The agent waits for its own long command: the checks run when that ends and DROPs starts it again.
-  if (longWork.waitingFor(session).length) {
+  if (longWork.checksWaitFor(session, run).length) {
     const { edited, editedFiles, verifiedAfterEdit, lastVerify, diagErrors, toolCalls } = run;
     session._waitingRun = { edited, editedFiles, verifiedAfterEdit, lastVerify, diagErrors, toolCalls };
     return BREAK;
@@ -946,7 +947,8 @@ async function toolBatchStep(session, t, uses) {
   // results first): two user turns in a row are refused by some model APIs.
   const readingNote = discipline.endlessReadingNote(session.data, run, uses);
   if (readingNote) session.emit('notice', { internal: true, message: 'Several steps in a row only read files; reminding the agent to make the change.' });
-  const hidden = require('./craft-3d').hiddenCopy(run, uses, session.deps.mcp?.servers || new Map());
+  const servers = session.deps.mcp?.servers || new Map(), craft = require('./craft-3d');
+  const hidden = craft.hiddenCopy(run, uses, servers) || craft.scriptBeside(run, uses, servers, t.text);
   const ticked = signal.aborted ? '' : discipline.tickPassedCheck(session, run, uses);
   const told = ticked ? results.findLast((r) => typeof r?.content === 'string') : null;
   if (told) told.content += ticked;

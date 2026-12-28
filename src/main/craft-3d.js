@@ -105,6 +105,24 @@ function hiddenCopy(run, uses, servers) {
   return '';
 }
 
+/**
+ * A Blender script written as a file, or run by a Python of its own, while the open Blender is connected: it builds
+ * nothing there. Said once per run, and not when the user wants a script or an add-on.
+ */
+function scriptBeside(run, uses, servers, asked = '') {
+  if (!run || run.scriptBesideTold || /\b(?:script|add-?on|plugin|python)\b|\.py\b/i.test(String(asked || ''))) return '';
+  const beside = uses.some((u) => {
+    const i = u.input || {};
+    if (u.name === 'write_file') return /\.py$/i.test(String(i.path || '')) && /\bimport bpy\b|\bbpy\.(?:ops|data|context)\b/.test(String(i.content || ''));
+    return /^(?:shell|powershell|start_process)$/.test(u.name) && /\bpy(?:thon3?)?(?:\.exe)?\b[^\n]*\bbpy\b/i.test(String(i.command || ''));
+  });
+  const server = beside && [...servers].find(([, s]) => s?.status === 'connected' && (s.tools || []).some((x) => /blender|bpy/i.test(`${x.name} ${x.description || ''}`)) && codeTool(s.tools, 'blender'));
+  if (!server) return '';
+  run.scriptBesideTold = true;
+  const tool = codeTool(server[1].tools, server[0]);
+  return `[DROPs] A script file builds nothing in the open Blender. It is connected as "${server[0]}": work there with its own tools (mcp__${server[0]}__…), and give building steps straight to ${tool.name}. Do not write or run Python files for it.`;
+}
+
 const list = (names) => names.slice(0, 8).join(', ') + (names.length > 8 ? ` and ${names.length - 8} more` : '');
 
 /** What the measuring found, in words the model can act on; '' when nothing is wrong. */
@@ -249,4 +267,4 @@ const busy = (server, message) => (PROGRAM.test(server) && /timed out|timeout/i.
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
