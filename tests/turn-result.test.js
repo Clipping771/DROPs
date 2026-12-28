@@ -117,3 +117,8 @@ test('a question is not "failed" because the project has no tests; a change stil
   assert.equal(turnResult({ ...asked, checks: [none, fail] }).state, 'failed', 'a real failure still shows');
   assert.equal(state({ checks: [none] }), 'failed');
 });
+
+test('a helper file that was made and deleted again is not counted as a changed file', () => {
+  const files = { 'style.css': 'old', [__filename]: null, 'C:/nowhere/gone.tmp.js': null };
+  assert.equal(turnResult({ turn: { at: 1000, files }, run: run(), checks: [pass] }).files, 2, 'the changed one and the new one that is still there');
+});

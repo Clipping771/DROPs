@@ -297,6 +297,7 @@ async function selfCheckFindings(session, t, findings, images) {
   let look = null;
   try { look = await discipline.lookAtProject(session, t.signal); } catch (e) { if (t.signal?.aborted) throw e; return; }
   if (!look) return;
+  if (isStatic) look = await require('./old-page').setOlderApart(session, run, look, t.signal);
   run.phoneDue = false;
   if (again && !look.issue) { run.uiIssue = null; run.ownIssue = null; }
   if (quiet && !look.issue) return;
@@ -307,7 +308,7 @@ async function selfCheckFindings(session, t, findings, images) {
   // A problem DROPs saw stays open: finishing again without fixing it gets the UI check's reminder.
   if (look.issue) { run.uiIssue = look.issue; run.ownIssue = { text: look.issue, gen: run.cross?.gen }; }
   const withImage = look.images.length > 0 && discipline.canSeeImages(t.opts?.model);
-  findings.push(discipline.selfCheckMessage(look, goalText(session.data, 300), withImage) + (look.issue || look.errors?.length ? '' : require('./design-idea').checkNote(session.data, run)));
+  findings.push(discipline.selfCheckMessage(look, goalText(session.data, 300), withImage) + require('./old-page').olderNote(look) + (look.issue || look.errors?.length ? '' : require('./design-idea').checkNote(session.data, run)));
   if (withImage) images.push(...look.images);
   session.emit('notice', { internal: true, message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
   // Errors first: a design opinion on a page that is broken would only distract from the fix.

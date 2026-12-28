@@ -372,7 +372,7 @@ function trackEdit(session, { u, run }, prep, editedPaths, isError, text) {
 }
 
 /** Browser steps: looking at the app counts as the UI check; what it showed stays open until fixed. */
-async function trackBrowser(session, { u, run }, res, isError, text) {
+async function trackBrowser(session, { u, run, ctx }, res, isError, text) {
   // Looking at the app in the browser after the last page change counts as the UI check.
   if (!isError && !/Could not open/.test(text)) {
     run.uiDirty = false;
@@ -385,7 +385,8 @@ async function trackBrowser(session, { u, run }, res, isError, text) {
     session._devServerUrl = u.input.url;
   }
   if (u.input.action !== 'close') await session.emitFrame(session.data.projectDir, u.input.action);
-  const issue = pageProblem(res, run);
+  let issue = pageProblem(res, run);
+  if (issue && run.edited && await require('./old-page').deadBefore(session, run, issue, ctx?.signal)) issue = null; // as before this request
   if (issue) run.uiIssue = issue;
   // Only a click or Enter that worked clears it; re-opening a page proves nothing.
   else if (!isError && !res?.still && ['click', 'double_click', 'press'].includes(u.input.action)) run.uiIssue = null;
