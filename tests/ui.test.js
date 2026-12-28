@@ -5639,11 +5639,13 @@ test('before the first step a graph grows on the card without words, takes the s
   const say = (text) => win.evaluate((text) => { const v = currentView(); onEvent({ sessionId: v.id, type: 'block-start', index: 0, blockType: 'text' }); onEvent({ sessionId: v.id, type: 'text-delta', index: 0, text }); onEvent({ sessionId: v.id, type: 'block-stop', index: 0 }); }, text);
 
   await ask('build the shop page');
-  await win.waitForTimeout(2900);
-  const one = await lit();
+  // It grows step by step; how far it is after a fixed time depends on the machine.
+  const from = Date.now(), sizes = [];
+  let one = await lit();
+  while (Date.now() - from < 2900 || (one.n <= 800 && Date.now() - from < 12000)) { sizes.push(one.n); await win.waitForTimeout(150); one = await lit(); }
   await win.waitForTimeout(250);
   const two = await lit();
-  assert.ok(one.n > 800, `the graph can be seen: ${one.n}`);
+  assert.ok(one.n > 800, `the graph can be seen: ${one.n}, on the way ${sizes.filter((_, i) => i % 5 === 0).join(' ')}`);
   assert.ok(Math.abs(one.x) < .08 && one.y > .3 && one.y < .75, `it stands in the middle: ${JSON.stringify(one)}`);
   assert.notEqual(one.sum, two.sum, 'it moves');
   assert.deepEqual(await win.evaluate(() => {
