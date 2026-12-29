@@ -59,6 +59,7 @@ const SUMMARY_PREFIX = '[Context summary of the earlier conversation';
 const CONTEXT_MAX = 1_000_000; // fallback when a model's own window is unknown
 /** The context window of the chosen model (each model has its own; 'auto' and unknown models fall back). */
 function contextMax() { const id = $('#modelSel')?.value; return S.info?.models.find((x) => x.id === id)?.context || CONTEXT_MAX; }
+function contextKnown() { const id = $('#modelSel')?.value; const m = S.info?.models.find((x) => x.id === id); return m ? m.contextKnown !== false : false; }
 
 // ---------- markdown ----------
 marked.use({ gfm: true, breaks: false });

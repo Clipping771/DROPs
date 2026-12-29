@@ -354,7 +354,7 @@ function createRunState(session, t) {
   if (run.planOnly || run.noChange) run.planRequired = false;
   t.run = run;
   t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
-  t.compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));
+  t.compactAtFor = (m) => providers.compactFrom(m, s);
   t.jsonRetries = 0;
   // Auto & Fusion routing: start on the optimal historical/phase model, route explore vs work phases,
   // and break blind spots by switching across model families when verification fails or loops occur.
@@ -527,9 +527,9 @@ function retryMalformedToolCall(session, t, err) {
 }
 
 const askRunningSize = (session, t) => require('./oai').learnRunningContext(t.opts.model, t.s || session.settings(), (id) => session.deps.getProviderKey?.(id));
-function rememberWindow(session, model, limit) {
-  providers.learnContextWindow(model, limit);
-  try { session.deps.rememberContextWindow?.(model, limit); } catch { /* it is still known until DROPs closes */ }
+function rememberWindow(session, model, limit, kind = 'max') {
+  providers.learnContextWindow(model, limit, kind);
+  try { session.deps.rememberContextWindow?.(model, limit, kind); } catch { /* it is still known until DROPs closes */ }
 }
 
 /**
@@ -750,6 +750,12 @@ function handleResponseLimits(session, t, message, uses) {
   const { run } = t;
   // Without a count from the server the chat looked empty: it was never summarized, and a long job ended when it was full.
   session.accountUsage(message.usage, message.model || t.opts.model, () => requestTokens(session, t, message.content));
+  const u = message.usage || {}, answeredIn = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+  const info = providers.contextInfo(t.opts.model, t.s);
+  if (!info.userSet && answeredIn > info.window) {
+    rememberWindow(session, t.opts.model, answeredIn, 'min');
+    t.compactAt = t.compactAtFor(t.opts.model);
+  }
   const before = run.fitted?.model === t.opts.model ? run.fitted.tokens : 0;
   run.fitted = { model: t.opts.model, tokens: Math.max(before, session.data.usage.context) };
   const exhausted = t.budgetHit();

@@ -102,3 +102,73 @@ test('a loaded model is found under its full name too, and one the list never sh
   for (let i = 0; i < 20; i++) await oai.learnRunningContext('cp_name:alias', s, () => 'k');
   assert.ok(asked <= 3, `asked ${asked} times`);
 });
+
+test('an answered request proves the context window is at least its input tokens, without guessing higher', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { AgentSession } = require('../src/main/agent');
+  const id = 'cp_ans:z-ai/glm-5.3-flash';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-ans-ctx-'));
+  let inputTokens = 98954;
+  const srv = await serve(t, (res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ id: '1', choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: inputTokens, completion_tokens: 4 } })}\n\n`);
+    res.end('data: [DONE]\n\n');
+  });
+  const remembered = [];
+  const s = settingsFor('cp_ans', srv.url);
+  const data = { id: 'ctx-ans', title: 't', projectDir: dir, mode: 'yolo', messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const agent = new AgentSession(data, {
+    send() {}, save() {}, getSettings: () => s, getApiKey: () => '', getGeminiKey: () => '', getProviderKey: () => 'k',
+    rememberContextWindow: (m, limit, kind) => remembered.push([m, limit, kind]),
+  });
+  t.after(() => { agent.dispose(); providers.forgetContextWindows((x) => x === id); fs.rmSync(dir, { recursive: true, force: true }); });
+  assert.equal(providers.contextWindow(id, s), 65536, 'default guess before any answered request');
+  assert.equal(providers.contextInfo(id, s).known, false);
+  await agent.send('hi', { model: id, effort: 'medium', mode: 'yolo' });
+  assert.equal(providers.contextWindow(id, s), 98954, 'learned exact answered input tokens, never guessed higher');
+  assert.equal(providers.contextInfo(id, s).known, false, 'proven minimum still has unknown upper limit');
+  assert.deepEqual(remembered, [[id, 98954, 'min']]);
+
+  // c) Answered at 98,954 must NOT trigger compaction on the next request
+  const notices = [];
+  agent.deps.send = (_id, typ, p) => { if (typ === 'notice') notices.push(p?.message || ''); };
+  inputTokens = 99500;
+  await agent.send('next step', { model: id, effort: 'medium', mode: 'yolo' });
+  assert.equal(data.compactions.length, 0, 'must not summarize immediately after learning 98,954');
+
+  // An unknown limit is no reason to let a chat grow without end: a small server would lose its beginning.
+  const from = (settings, model = id) => providers.compactFrom(model, settings);
+  assert.equal(from({}, 'cp_new:some-model'), 49152, 'nothing proven yet: summarized as before');
+  assert.equal(from(s), Math.floor(99500 * 1.25), 'one step above what was answered');
+  assert.equal(from({ ...s, compactAt: 60000 }), 60000, "the user's own threshold always counts");
+  assert.equal(from(settingsFor('cp_ans', srv.url, { context: 32000 })), 24000);
+
+  // Smaller answered request does not shrink the proven floor; larger raises it
+  inputTokens = 50000;
+  await agent.send('hi again', { model: id, effort: 'medium', mode: 'yolo' });
+  assert.equal(providers.contextWindow(id, s), 99500);
+  inputTokens = 112000;
+  await agent.send('bigger', { model: id, effort: 'medium', mode: 'yolo' });
+  assert.equal(providers.contextWindow(id, s), 112000);
+
+  // b) User-set sizes (own.context, oaiCtx, lmstudioCtx, ollamaCtx) are NEVER widened by an answer
+  assert.equal(providers.contextWindow(id, settingsFor('cp_ans', srv.url, { context: 32000 })), 32000);
+  assert.equal(providers.contextInfo(id, settingsFor('cp_ans', srv.url, { context: 32000 })).known, true);
+  providers.learnContextWindow('openai:x', 98954, 'min');
+  providers.learnContextWindow('lmstudio:x', 98954, 'min');
+  providers.learnContextWindow('ollama:x', 98954, 'min');
+  t.after(() => providers.forgetContextWindows((x) => /^(?:openai|lmstudio|ollama):x$/.test(x)));
+  assert.equal(providers.contextWindow('openai:x', { oaiCtx: 32000 }), 32000);
+  assert.equal(providers.contextWindow('lmstudio:x', { lmstudioCtx: 32000 }), 32000);
+  assert.equal(providers.contextWindow('ollama:x', { ollamaCtx: 32000 }), 32000);
+
+  // d) A newer larger answer beats an older smaller refusal; a newer refusal still caps
+  providers.forgetContextWindows((x) => x === id);
+  const now = Date.now(), day = 24 * 3600_000;
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { min: 98954, minAt: now - day / 2 } } }), 98954);
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { min: 98954, minAt: now - day * 2 } } }), 65536);
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { size: 80000, at: now - 5000, min: 98954, minAt: now } } }), 98954, 'newer larger answer beats older smaller refusal');
+  assert.equal(providers.contextInfo(id, { learnedContext: { [id]: { size: 80000, at: now - 5000, min: 98954, minAt: now } } }).known, false);
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { size: 80000, at: now, min: 98954, minAt: now - 5000 } } }), 80000, 'newer refusal caps older answer');
+  assert.equal(providers.contextInfo(id, { learnedContext: { [id]: { size: 80000, at: now, min: 98954, minAt: now - 5000 } } }).known, true);
+});
