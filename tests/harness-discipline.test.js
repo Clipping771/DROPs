@@ -316,6 +316,17 @@ test('real browser: DROPs starts a web app\'s dev server itself, sees the runtim
   } finally { agent.dispose({ save: false }); await require('../src/main/browser').closeAll(); }
 });
 
+test('a dev server that takes long to stop is waited for: its port is free when the look is over', async () => {
+  const { agent, dir } = session(), real = agent.procs;
+  try {
+    devApp(dir); agent.data.mode = 'yolo';
+    const p = { id: 'p1', running: true, output: '' };
+    agent.procs = { list: () => [], get: () => p, start: async () => p, stop: () => { setTimeout(() => { p.running = false; }, 5600); return true; } };
+    await discipline.lookAtDevApp(agent, undefined, { browser: { available: () => true }, readyMs: 1 });
+    assert.equal(p.running, false);
+  } finally { agent.procs = real; agent.dispose({ save: false }); }
+});
+
 test('a dev server that crashes is itself the problem DROPs reports (no false "done")', { timeout: 60_000 }, async () => {
   const { agent, dir } = session();
   try {

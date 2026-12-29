@@ -141,7 +141,11 @@ body.flow .flow-ba { --ratio: .575; position: relative; display: block; height: 
 .flow-ba.play { animation: flow-sweep 1.5s .7s both cubic-bezier(.6, 0, .2, 1); } @keyframes flow-sweep { from { --x: 100%; } to { --x: 34%; } }
 
 /* ---------- the line of steps ---------- */
-.flow-film { position: relative; display: flex; flex: none; height: 74px; margin: 0 max(34px, calc(50cqw - var(--col) / 2)); touch-action: none; cursor: ew-resize; user-select: none; }
+.flow-line { display: flex; flex: none; margin: 0 max(34px, calc(50cqw - var(--col) / 2)); }
+.flow-more { flex: none; width: 84px; height: 62px; padding: 16px 0 0; border: 0; background: none; color: var(--f-low); font: var(--f-w) 13px/20px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; text-align: left; white-space: nowrap; cursor: pointer; } .flow-more b { display: block; font-weight: inherit; } .flow-more:last-child { text-align: right; }
+.flow-more:is(:hover, :focus-visible) { color: var(--f-hi); } .flow-more:focus-visible { outline: 0; text-decoration: underline; text-underline-offset: 5px; } #flowOlder span { color: var(--f-bad); } .flow-more.none { visibility: hidden; } body:not(.flow) .flow-more, .flow-more[hidden] { display: none; }
+.flow-film.off .flow-here { opacity: 0; }
+.flow-film { position: relative; display: flex; flex: 1; min-width: 0; height: 74px; touch-action: none; cursor: ew-resize; user-select: none; }
 .flow-film::before, .flow-film .fill { content: ""; position: absolute; top: 25px; left: calc(50% / var(--n)); right: calc(50% / var(--n)); height: 2px; border-radius: 1px; background: var(--f-3); }
 .flow-film .fill { right: auto; width: calc((100% / var(--n)) * var(--at)); background: var(--f-low); transition: width .42s var(--f-ease); }
 .flow-film button { position: relative; flex: 1; min-width: 0; padding: 40px 4px 0; border: 0; outline: 0; background: none; color: var(--f-low); font: var(--f-w) 13px/20px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; letter-spacing: -.009em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: color .25s; animation: flow-in .45s; }
@@ -186,7 +190,7 @@ body.flow .flow-list .task-card-inline { margin: 0; padding: 0 12px 6px !importa
 
 /* what waits for the user: the same soft surface as the message box */
 /* A question to the user stands where the line of steps is; half of the line behind it would only disturb. */
-body.flow:has(#approvalDock:not([hidden]) .perm) .flow-film { visibility: hidden; }
+body.flow:has(#approvalDock:not([hidden]) .perm) :is(.flow-film, .flow-more) { visibility: hidden; }
 body:is(.flow, .two-chats) .composer-overlays > .approval-dock { margin-bottom: 10px; border-radius: 26px; } body.flow .approval-dock .perm { padding: 18px 22px 16px !important; border: 0 !important; border-radius: 26px !important; background: var(--f-3) !important; box-shadow: inset 0 1px 0 var(--f-lit), 0 18px 50px var(--f-shade) !important; font-family: 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; }
 body.flow .approval-dock .perm :is(input[type="text"], input:not([type]), textarea) { min-height: 38px; padding: 8px 14px; border: 0; border-radius: 19px; background: var(--f-1); color: var(--f-hi); } body.flow .approval-dock .perm .perm-cmd { border: 0; border-radius: 14px; background: var(--f-code); padding: 10px 14px; }
 body.flow .approval-dock .perm .btn { min-height: 34px; padding-inline: 18px; border-radius: 17px; }
@@ -207,7 +211,7 @@ body.flow .flow-now .flow-bars i { transform-origin: 0 50%; animation: flow-bar 
 /* ---------- a narrow chat ---------- */
 @container deck (max-width: 700px) {
   body.flow .thread:not([hidden]) { padding: 0 34px 12px; } body.flow .msg-user.flow-head { padding: 46px 0 12px !important; } body.flow .msg-user.flow-head > .bubble { font-size: 20px !important; }
-  body.flow .thread .turn-footer { top: 8px !important; } body.flow .msg-user.flow-head > .tools { top: 8px !important; right: calc(35px * var(--acts, 0) - 10px) !important; } .flow-film { margin: 0 34px; } .flow-big b { font-size: 76px; } .flow-bars { gap: 3px; }
+  body.flow .thread .turn-footer { top: 8px !important; } body.flow .msg-user.flow-head > .tools { top: 8px !important; right: calc(35px * var(--acts, 0) - 10px) !important; } .flow-line { margin: 0 34px; } .flow-more { width: 66px; font-size: 12px; } .flow-big b { font-size: 76px; } .flow-bars { gap: 3px; }
   .flow-peek { padding-inline: 34px; }
 }
 @media (max-width: 1100px) { body.flow { --side: 24px; } body.flow .flow-deck { margin: 12px 24px 0; } .flow-rail { right: -24px; } .flow-rail button { width: 24px; } .flow-rail button[aria-current="true"]::before { width: 17px; } .flow-rail button:hover::before { width: 15px; } }
@@ -222,7 +226,7 @@ body:is(.flow, .two-chats) .composer-wrap { container: box / inline-size; }
 /* A low, stacked window: the words come first; older requests stay on the rail. */
 @media (max-width: 820px) and (max-height: 720px) {
   body.flow:not(.stage-hidden) .flow-deck { margin-top: 6px; padding-top: 0; } body.flow:not(.stage-hidden) .flow-peeks { display: none; }
-  body.flow:not(.stage-hidden) .flow-film { height: 54px; } body.flow:not(.stage-hidden) .flow-film button { padding-top: 32px; } body.flow:not(.stage-hidden) :is(.flow-film::before, .flow-film .fill) { top: 17px; } body.flow:not(.stage-hidden) .flow-film button::before { top: 14px; } body.flow:not(.stage-hidden) .flow-here { top: 11px; }
+  body.flow:not(.stage-hidden) .flow-film { height: 54px; } body.flow:not(.stage-hidden) .flow-more { height: 52px; padding-top: 8px; } body.flow:not(.stage-hidden) .flow-film button { padding-top: 32px; } body.flow:not(.stage-hidden) :is(.flow-film::before, .flow-film .fill) { top: 17px; } body.flow:not(.stage-hidden) .flow-film button::before { top: 14px; } body.flow:not(.stage-hidden) .flow-here { top: 11px; }
   body:is(.flow, .two-chats):not(.stage-hidden) .composer-wrap { margin-block: 8px; } body.flow:not(.stage-hidden) .msg-user.flow-head { padding: 12px 216px 8px 0 !important; } body.flow:not(.stage-hidden) :is(.thread .turn-footer, .msg-user.flow-head > .tools) { top: 6px !important; } body.flow:not(.stage-hidden) .msg-user.flow-head > .bubble { font-size: 17px !important; }
 }
 @media (prefers-reduced-motion: reduce) { .flow-deck *, .flow-deck *::before, .flow-deck *::after, .flow-work, .flow-work * { animation: none !important; transition: none !important; } }
