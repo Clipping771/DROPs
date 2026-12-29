@@ -58,6 +58,9 @@ function approvalCopy({ kind, name, action, summary, command, dangerous, reason,
   } else if (kind === 'skill') {
     title = say('Add this skill from the web?', 'ওয়েব থেকে এই দক্ষতাটি যোগ করবেন?');
     description = say('A skill is written advice by someone else. DROPs will follow it in this and later chats. Commands still need your approval.', 'এটি অন্য কারও লেখা নির্দেশনা। DROPs এই চ্যাটে ও পরেও এটি মেনে চলবে। কমান্ড চালাতে আগের মতোই আপনার অনুমতি লাগবে।');
+  } else if (kind === 'install') {
+    title = say('Install this from the link?', 'লিংক থেকে এটি ইনস্টল করতে দেবেন?');
+    description = say('It becomes part of DROPs in all chats until you remove it. Install only what you trust.', 'আপনি না সরানো পর্যন্ত এটি সব চ্যাটে DROPs-এর অংশ হয়ে থাকবে। শুধু বিশ্বস্ত জিনিস ইনস্টল করুন।');
   } else if (kind === 'schedule') {
     title = action === 'delete' ? say('Remove this scheduled task?', 'নির্ধারিত কাজটি সরাতে দেবেন?') : say('Schedule this task?', 'কাজটির সময় নির্ধারণ করতে দেবেন?');
     description = action === 'delete' ? say('This task will stop running on its schedule.', 'কাজটি আর নির্ধারিত সময়ে চলবে না।') : say('DROPs wants to set up this task to run automatically later.', 'DROPs কাজটি পরে নিজে থেকে চালানোর জন্য সময় নির্ধারণ করতে চায়।');

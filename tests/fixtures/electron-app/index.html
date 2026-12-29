@@ -4,5 +4,13 @@
 <p data-testid="count">Count: 0</p>
 <button id="add">Add</button>
 <button data-testid="dead">Does nothing</button>
+<div data-testid="card" draggable="true">Card</div>
+<div data-testid="menu">Menu</div>
+<div data-testid="box" style="width:200px;height:60px;border:1px solid">Box: empty</div>
+<script>
+const box = document.querySelector('[data-testid=box]'), menu = document.querySelector('[data-testid=menu]');
+menu.onmouseenter = () => { menu.textContent = 'Menu: open'; };
+box.ondragover = (e) => e.preventDefault(); box.ondrop = (e) => { e.preventDefault(); box.textContent = 'Box: has the card'; };
+</script>
 <script>let n = 0; document.getElementById('add').onclick = () => { document.querySelector('[data-testid=count]').textContent = 'Count: ' + (++n); };</script>
 </body></html>

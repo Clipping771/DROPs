@@ -196,15 +196,35 @@ const deps = {
       return s;
     },
   },
+  // What the agent adds from a link the user gave (install-link.js).
+  installs: {
+    get dataDir() { return store.getDataDir(); },
+    installPlugin: async (dir, digest) => {
+      const servers = store.getSettings().mcpServers || {}, approved = !Object.keys(servers).length || areSettingsServersTrusted(servers);
+      const done = require('./plugins').installPlugin(dir, { dataDir: store.getDataDir(), store, approve: true, expectedDigest: digest });
+      // The user has just agreed to the servers of this plugin; without this, the approval of all the others would be gone too.
+      if (approved) trustSettingsServers(store.getSettings().mcpServers || {});
+      await syncMcp();
+      return done;
+    },
+    addMcpServer: (name, config) => require('./install-link').addMcpServer(name, config, {
+      getServers: () => store.getSettings().mcpServers || {}, setServers: (mcpServers) => store.setSettingsAsync({ mcpServers }),
+      trusted: areSettingsServersTrusted, trust: trustSettingsServers, sync: syncMcp }),
+  },
   // The agent's `other_chats` and `user_terminal` tools; both only see the project of the asking chat.
   chats: {
     search: (query) => store.searchSessions(query),
     load: (id) => (/^[\w-]{1,80}$/.test(id) ? agents.get(id)?.data || store.loadSession(id) : null),
-    start: async ({ parentId, projectDir, title, prompt, opts }) => {
-      const data = store.newSession(projectDir, opts);
-      data.title = title; data.parentChat = parentId;
-      store.saveSession(data);
-      registerAgent(data.id, new AgentSession(data, deps));
+    busy: (id) => !!tasks().getActiveTaskForSession(id) || tasks().queuedFor(id).length > 0,
+    /** With `id`: more work for a chat that was started before. */
+    start: async ({ id = undefined, parentId, projectDir, title, prompt, opts }) => {
+      const data = id ? getAgent(id)?.data : store.newSession(projectDir, opts);
+      if (!data) throw new Error('That chat no longer exists.');
+      if (!id) {
+        data.title = title; data.parentChat = parentId;
+        store.saveSession(data);
+        registerAgent(data.id, new AgentSession(data, deps));
+      }
       const { task } = await tasks().submitTask({ session_id: data.id, workspace_id: projectDir, prompt, images: [], opts }, { action: 'queue' });
       const ended = Promise.resolve(tasks().activeTasks.get(task.task_id)?.promise)
         .then(() => ({ status: tasks().getTask(task.task_id)?.status || 'ended', error: tasks().getTask(task.task_id)?.error_info || '', data: agents.get(data.id)?.data || store.loadSession(data.id) }));

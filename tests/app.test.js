@@ -49,6 +49,23 @@ test('app: launch an Electron app, click, read, screenshot; a dead button is rep
   } finally { agent.dispose(); providers.callModel = realCallModel; await browser.closeAll(); }
 });
 
+test('app: points at a menu and drags a card, as a user does', { timeout: 180_000 }, async (t) => {
+  if (!browser.available()) return t.skip('playwright-core not installed');
+  const { agent, data } = session([
+    { tool: 'app', input: { action: 'launch' } },
+    { tool: 'app', input: { action: 'hover', target: 'testid=menu' } },
+    { tool: 'app', input: { action: 'drag', target: 'testid=card', to: 'testid=box' } },
+    { text: 'Both work.' },
+  ]);
+  try {
+    await agent.send('Test the menu and the card', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+    const r = results(data).map((b) => (typeof b.content === 'string' ? b.content : JSON.stringify(b.content)));
+    assert.match(r[0], /Box: empty/);
+    assert.match(r[1], /Menu: open/);
+    assert.match(r[2], /Box: has the card/);
+  } finally { agent.dispose(); providers.callModel = realCallModel; await browser.closeAll(); }
+});
+
 test('app: refuses a folder outside the project, and steps before launch', async () => {
   const { agent, data } = session([
     { tool: 'app', input: { action: 'launch', path: '../../..' } },

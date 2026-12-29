@@ -30,6 +30,7 @@ const BROWSERS = new Set(['chrome', 'msedge', 'firefox', 'brave', 'opera', 'viva
 const DANGER_RE = /\b(delete|remove|erase|wipe|trash|discard|send|submit|pay|purchase|buy|order|checkout|check out|confirm|transfer|withdraw|uninstall|format|reset|sign out|log ?out|publish|post|share|overwrite|replace all|empty)\b/i;
 const MAX_INPUTS = 120;
 const TAKEOVER_PX = 25;
+const MAX_STEPS = 20;
 
 const norm = (p) => String(p || '').toLowerCase().replace(/\.exe$/, '').trim();
 const blockedImageName = (name) => BLOCKED.has(norm(path.win32.basename(String(name || ''))).replace(/\.dll$/, ''));
@@ -424,8 +425,9 @@ class Desktop {
   }
 
   // ---------- actions ----------
-  async act(input) {
+  async act(input, signal = null) {
     const a = String(input.action || '');
+    if (a === 'steps') return this.steps(input.steps, signal);
     if (a === 'windows') return { text: await this.listText() };
     if (a === 'open') return this.open(input);
     if (a === 'focus') {
@@ -436,6 +438,7 @@ class Desktop {
       await this.frame('focus');
       return { text: `Now using ${w.process}: "${w.title}". Next: read (the window's controls) or screenshot.` };
     }
+    if (a === 'wait' && input.target) return this.waitFor(input, signal);
     if (a === 'wait') { await new Promise((r) => setTimeout(r, Math.min(15, Math.max(0.2, +input.seconds || 1)) * 1000)); await this.frame('wait'); return { text: 'Waited.' }; }
     const w = await this.needTarget();
     await this.approve(w);
@@ -451,11 +454,56 @@ class Desktop {
       await this.frame('screenshot');
       return { text: `Screenshot of ${w.process}: "${w.title}" (${s.width}×${s.height}). Coordinates for click/scroll/drag are pixels in this image.`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: s.data } }] };
     }
+    if (a === 'zoom') {
+      const [x, y, x2, y2] = [input.x, input.y, input.x2, input.y2].map(Number), s = this.lastShot;
+      this.toScreen(w, x, y); this.toScreen(w, x2, y2);
+      if (!(x2 - x >= 4 && y2 - y >= 4)) throw new Stop('Give the part to look at: x, y (top left) and x2, y2 (bottom right) in the latest screenshot.');
+      const [cx, cy, cw, ch] = [x, y, x2 - x, y2 - y].map((v) => Math.round(v / s.scale));
+      const z = await this.h.call('shot', { hwnd: w.hwnd, max: 1600, cx, cy, cw, ch });
+      // The coordinates of a click stay those of the whole screenshot: `lastShot` is not replaced.
+      return { text: `This part of ${w.process} in full size (${z.width}×${z.height}). For a click go on using the pixels of the whole screenshot, not of this picture.`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: z.data } }] };
+    }
     if (a === 'click') return this.click(w, input);
     if (a === 'type') return this.type(w, input);
     if (a === 'key') return this.key(w, input);
     if (a === 'scroll' || a === 'drag') return this.pointer(w, input, a);
     throw new Stop(`Unknown action "${a}".`);
+  }
+
+  /** Several actions in one call. Each one passes the same checks as alone; the first that fails ends it, and the answer says what was done. */
+  async steps(list, signal) {
+    if (typeof list === 'string') { try { list = JSON.parse(list); } catch { list = null; } }
+    if (!Array.isArray(list) || !list.length) throw new Stop('Give steps as a list of actions, e.g. {"action":"steps","steps":[{"action":"click","target":"Search"},{"action":"type","text":"cats"},{"action":"key","keys":"enter"}]}.');
+    if (list.length > MAX_STEPS) throw new Stop(`At most ${MAX_STEPS} steps in one call. Nothing was done.`);
+    const wrong = list.findIndex((s) => !s || typeof s !== 'object' || !s.action || s.action === 'steps');
+    if (wrong >= 0) throw new Stop(`Step ${wrong + 1} needs an action of its own (and not "steps" again). Nothing was done.`);
+    const done = [], images = [];
+    for (const [i, step] of list.entries()) {
+      try {
+        if (signal?.aborted) throw new Stop('Stopped.');
+        const r = await this.act(step, signal);
+        done.push(`${i + 1}. ${r.text}`);
+        if (r.images) images.push(...r.images);
+      } catch (e) {
+        const rest = list.length - i - 1;
+        throw new Stop(`Step ${i + 1} (${step.action}) failed: ${String(e.message || e).split('\n')[0]}${rest ? ` The ${rest} after it ${rest === 1 ? 'was' : 'were'} not done.` : ''}${done.length ? `\nDone before it, do not repeat:\n${done.join('\n')}` : ' Nothing was done before it.'}`);
+      }
+    }
+    return { text: done.join('\n'), ...(images.length ? { images: images.slice(-2) } : {}) };
+  }
+
+  /** Waits until something with this name is in the window (or gone), so a slow app needs no guessing and no model calls. */
+  async waitFor(input, signal) {
+    const name = String(input.target), limit = Math.min(300, Math.max(1, +input.seconds || 30)), until = Date.now() + limit * 1000;
+    for (;;) {
+      const w = await this.needTarget();
+      await this.approve(w);
+      const there = (await this.h.call('find', { hwnd: w.hwnd, name })).matches.length > 0;
+      if (there !== !!input.gone) { await this.frame('wait'); return { text: `"${name}" is ${input.gone ? 'gone' : 'there'} now.` }; }
+      if (signal?.aborted) throw new Stop('Stopped.');
+      if (Date.now() >= until) throw new Stop(`"${name}" ${input.gone ? 'was still there' : 'did not show up'} after ${limit} s.`);
+      await new Promise((r) => setTimeout(r, 500));
+    }
   }
 
   async open(input) {

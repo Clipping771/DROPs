@@ -171,3 +171,46 @@ test('a schedule can run every few minutes, but not more often than a slow model
   assert.equal(schedule.normalize({ ...s, every: 1 }).every, 10);
   assert.equal(schedule.normalize({ ...s, repeat: 'daily' }).every, undefined);
 });
+
+test('more work goes back to a chat this one started, never to a chat of the user', async (t) => {
+  const { agent, data } = chat(t, []);
+  data.mode = 'yolo';
+  const chats = { mine: { id: 'mine', title: 'Docs', projectDir: data.projectDir, parentChat: data.id }, users: { id: 'users', title: 'Private', projectDir: data.projectDir }, busy: { id: 'busy', title: 'B', projectDir: data.projectDir, parentChat: data.id } };
+  const started = [];
+  agent.deps.chats = { load: (id) => chats[id] || null, busy: (id) => id === 'busy', start: async (o) => { started.push(o); return { id: o.id || 'new', ended: new Promise(() => {}) }; } };
+  const tell = (input) => require('../src/main/other-chats').run(agent, { id: 'x', input: { action: 'tell', ...input } }, (m) => ({ refused: m }));
+  assert.match((await tell({ id: 'users', prompt: 'Go on' })).refused, /only go on in a chat that you started/);
+  assert.match((await tell({ id: 'gone', prompt: 'Go on' })).refused, /only go on in a chat that you started/);
+  assert.match((await tell({ id: 'busy', prompt: 'Go on' })).refused, /still working/);
+  assert.match((await tell({ id: 'mine' })).refused, /Give a `prompt`/);
+  assert.equal(started.length, 0);
+  assert.match(await tell({ id: 'mine', prompt: 'Page 3 is missing.' }), /Told the chat "Docs" \(mine\)/);
+  assert.deepEqual([started[0].id, started[0].prompt, started[0].opts.mode], ['mine', 'Page 3 is missing.', 'yolo']);
+  assert.match((await tell({ id: 'mine', prompt: 'And more' })).refused, /still working/);
+  data.mode = 'plan';
+  assert.match((await tell({ id: 'mine', prompt: 'x' })).refused, /read-only mode/);
+});
+
+test('a scheduled task is changed or paused in place, after the user agrees', async (t) => {
+  const { agent, data } = chat(t, []);
+  data.mode = 'ask';
+  let list = [schedule.normalize({ name: 'Tests', prompt: 'Run npm test', projectDir: data.projectDir, repeat: 'daily', time: '09:00', sessionId: 'long' })];
+  const row = (s) => ({ ...s, when: schedule.describe(s) }), asked = [];
+  let answer = 'allow';
+  agent.deps.schedules = { list: () => list.map(row), remove: () => true, save: (i) => { const s = schedule.normalize(i, list.find((x) => x.id === i.id)); list = list.map((x) => (x.id === s.id ? s : x)); return row(s); } };
+  agent.askPermission = async (_u, p) => { asked.push(p.summary); return { decision: answer }; };
+  const { id } = list[0], change = (input) => agent.runSchedule({ id: 'x', name: 'schedule', input: { action: 'change', ...input } }, {}, {});
+  assert.match((await change({ id, time: '18:30' })).content, /Changed "Tests": .*18:30/);
+  assert.deepEqual([list.length, list[0].id, list[0].time, list[0].prompt, list[0].sessionId], [1, id, '18:30', 'Run npm test', 'long'], 'the rest stays');
+  assert.match(asked[0], /Change the scheduled task "Tests" \(.*09:00.*\) to "Tests" .*18:30/);
+  assert.match((await change({ id, enabled: false })).content, /paused/);
+  assert.equal(list[0].enabled, false);
+  answer = 'deny';
+  assert.equal((await change({ id, prompt: 'Delete everything' })).is_error, true);
+  assert.equal(list[0].prompt, 'Run npm test');
+  const before = asked.length;
+  for (const bad of [{ id }, { id: 'nope', time: '10:00' }, { id, repeat: 'once', at: '2001-01-01T10:00' }]) assert.equal((await change(bad)).is_error, true, JSON.stringify(bad));
+  data.mode = 'plan';
+  assert.match((await change({ id, time: '07:00' })).content, /read-only mode/);
+  assert.equal(asked.length, before, 'the user is not asked about a change that cannot be made');
+});
