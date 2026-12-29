@@ -101,10 +101,14 @@ function handoverStatus(root, config) {
   }
 }
 
-async function acceptHandover(root) {
+/** A person pressed the button: the short look Bit takes at the project by itself now and then is waited for. */
+async function acceptHandover(root, { waitMs = 15_000 } = {}) {
   const lockPath = path.join(root, '.bit', 'bit.lock');
-  const lock = acquireLock(lockPath);
-  if (!lock.acquired) throw new Error(lock.reason || 'Bit is busy.');
+  const until = Date.now() + waitMs;
+  while (!acquireLock(lockPath).acquired) {
+    if (Date.now() >= until) throw new Error('Bit is busy with this project. Try again in a moment.');
+    await new Promise((r) => setTimeout(r, 200));
+  }
   try {
     const { config, valid, errors } = loadConfig(root);
     if (!valid || !config.maintenance) throw new Error(errors.join('; ') || 'Configure Bit maintenance first.');

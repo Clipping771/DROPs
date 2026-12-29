@@ -2528,7 +2528,7 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
   execFileSync(process.execPath, [config.drops.cliPath, '--project', proj, '--handover', plan], { stdio: 'pipe' });
   await win.evaluate(() => BitPanel.control().refresh());
   await dialog.getByRole('button', { name: 'Verify and accept' }).click();
-  await dialog.getByText('Accepted', { exact: true }).waitFor();
+  await dialog.getByText('Accepted', { exact: true }).waitFor().catch(async (e) => { throw new Error(`${e.message}\nBit says: ${await dialog.innerText()}`); });
   await dialog.getByText('Watching', { exact: true }).waitFor();
   await dialog.getByRole('button', { name: 'Close Bit Manager' }).click();
 });
@@ -5434,6 +5434,22 @@ test('Settings: a word opens its choices, dragging chooses only when let go, and
   assert.equal(await win.isVisible('#saveSettings'), false, 'with nothing to save there is no Save button');
   await win.keyboard.press('Escape');
   await win.waitForSelector('.settings-page', { state: 'detached' });
+});
+
+test('Settings: the phone address is saved, a wrong one is refused in words, and Test says what happened', async () => {
+  await win.evaluate(() => SettingsUI.openSettings('general'));
+  const field = win.locator('#setPhone');
+  await field.waitFor();
+  await field.fill('http://ntfy.sh/a');
+  await win.locator('#testPhone').click(); // refused before anything is sent
+  await win.locator('#phoneStatus').filter({ hasText: 'must start with https' }).waitFor();
+  if (process.env.DROPS_SHOT) await win.locator('.settings-page').screenshot({ path: process.env.DROPS_SHOT });
+  await field.fill('https://ntfy.sh/a-long-secret-name');
+  await win.evaluate(() => document.querySelector('.set-changes button.primary, #saveSettings')?.click());
+  await win.waitForFunction(() => S.settings.phoneAddress === 'https://ntfy.sh/a-long-secret-name', null, { timeout: 5000 });
+  await win.evaluate(async () => { S.settings = await window.drops.setSettings({ phoneAddress: '' }); });
+  await win.keyboard.press('Escape');
+  await win.locator('.settings-page').waitFor({ state: 'detached' });
 });
 
 test('Settings: writing finds the sentence, a switch flips its word, and the meaning shows beside the line', async () => {

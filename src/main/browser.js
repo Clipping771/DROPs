@@ -443,6 +443,8 @@ class BrowserSession {
           const by = /interrupted by another navigation to "([^"]*)"/.exec(String(e?.message))?.[1];
           if (!left || !by || !(by.startsWith('chrome-error:') || by === new URL(url).href)) throw e;
           await page.waitForLoadState('domcontentloaded', { timeout: 3000 }).catch(() => {});
+          // waitForLoadState resolves in 0ms if the previous error document is already loaded; back off so the in-flight navigation settles.
+          await new Promise((r) => setTimeout(r, 150 * (4 - left)));
         }
       }
     } finally {

@@ -959,6 +959,9 @@ function formatNotebook(raw) {
 
 // --- prepare: returns { kind, summary, preview, run } ---
 // kind: 'read' | 'edit' | 'shell' | 'fetch'. `run` performs the action.
+/** Made after the request came? The time of a request has whole milliseconds: from the same one it may be the user's own file. */
+const madeSince = (st, at) => !!at && st.birthtimeMs >= at + 1;
+
 /** The files of a folder that was made after `since` (ms), or null when anything in it is older, a link, or too much. */
 async function scratchFolderFiles(dir, since) {
   if (!since) return null;
@@ -966,7 +969,7 @@ async function scratchFolderFiles(dir, since) {
   while (open.length) {
     const at = open.pop();
     const st = await fsp.lstat(at).catch(() => null);
-    if (!st || st.isSymbolicLink() || st.birthtimeMs < since || files.length > 300 || st.size > 5_000_000) return null;
+    if (!st || st.isSymbolicLink() || !madeSince(st, since) || files.length > 300 || st.size > 5_000_000) return null;
     if (st.isDirectory()) for (const name of await fsp.readdir(at)) open.push(path.join(at, name));
     else files.push(at);
   }
@@ -1496,7 +1499,7 @@ async function prepare(ctx, name, input) {
       }
       return {
         kind: 'edit', summary: `delete ${rel}`, abs,
-        madeHere: !!ctx.turn?.at && st.birthtimeMs >= ctx.turn.at && ctx.turn.files?.[abs] == null, // also when a command made it
+        madeHere: madeSince(st, ctx.turn?.at) && ctx.turn.files?.[abs] == null, // also when a command made it
         run: async () => {
           const absRun = resolveInRoot(ctx.root, input.path);
           const stRun = await fsp.lstat(absRun).catch(() => null);
