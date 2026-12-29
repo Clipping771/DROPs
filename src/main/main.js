@@ -1822,6 +1822,17 @@ handle('session:export', async (id, format = 'md') => {
   if (format === 'html') shell.openExternal(require('url').pathToFileURL(r.filePath).href);
   return r.filePath;
 });
+handle('outputStyle:list', async (id) => {
+  const a = id ? getAgent(id) : null;
+  const projectDir = a?.data?.projectDir || '';
+  const styles = require('./output-styles').listOutputStyles(projectDir, app.getPath('userData'));
+  return { current: store.getSettings().outputStyle || 'default', styles: styles.map(({ name, description, source }) => ({ name, description, source })) };
+});
+handle('outputStyle:set', async (name) => {
+  const next = String(name || 'default').trim().toLowerCase() || 'default';
+  store.setSettings({ outputStyle: next });
+  return { ok: true, current: next };
+});
 
 // ---------- agent & tasks ----------
 handle('agent:send', async (id, text, opts, images, extra = {}) => {

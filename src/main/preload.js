@@ -47,6 +47,8 @@ contextBridge.exposeInMainWorld('drops', {
   diffApplyHunk: invoke('diff:applyHunk'),
   compact: invoke('session:compact'),
   exportSession: invoke('session:export'),
+  listOutputStyles: invoke('outputStyle:list'),
+  setOutputStyle: invoke('outputStyle:set'),
   send: invoke('agent:send'),
   stop: invoke('agent:stop'),
   permission: invoke('agent:permission'),
