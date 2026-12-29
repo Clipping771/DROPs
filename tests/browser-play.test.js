@@ -69,7 +69,7 @@ test('play: does a whole path and shows in numbers what moved, what stopped and 
     assert.match(again.text, /"click Nowhere at all" could not be done/);
     assert.match(again.issue, /could not be done/);
     assert.equal(x(again.text, 'reload'), 10, 'the same list starts from a clean page');
-    await assert.rejects(browser.act(k, { action: 'play', steps: [] }), /play needs steps/);
+    await assert.rejects(browser.act(k, { action: 'play', steps: [] }), /play needs steps[\s\S]*use action "screenshot" with device "phone"/);
     const set = await browser.act(k, { action: 'play', steps: ['player.x = 77; localStorage.setItem("a", "1")', 'click Start', 'hold ArrowRight 0.3', 'run location.reload()', 'run nope()', 'press a'], read: ['player.x', "localStorage.getItem('a') === '1'"] });
     assert.ok(x(set.text, 'hold ArrowRight 0.3') > 77, 'a state is set once and the app goes on from it: ' + set.text);
     assert.equal(x(set.text, 'run location.reload()'), 10);

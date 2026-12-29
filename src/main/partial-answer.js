@@ -4,6 +4,17 @@ const CHECK_EVERY = 1500; // characters of new thinking between two looks
 const PIECE = 160, REPEATS = 5, WINDOW = 9000;
 const KEEP_THOUGHTS = 3000;
 
+// A free model wrote whole programs in its thoughts and then once more into the files: 44,000 tokens and 12 minutes
+// before the first file (30 December 2026). In 27 long thoughts, plain thinking had at most 74 lines of code.
+const DRAFT_FROM = 15_000, DRAFT_LINES = 100;
+const CODE_LINE = /^\s*(?:(?:const|let|var|function|async|if|for|while|return|import|export|class|def|from|await|try|switch|case|public|private|#include)\b.*[;{(:=)]|[}\])]+[;,)]*|<\/?[a-z][\w-]*[^>]*>.*|[.#@]?[\w-][\w .#:>-]*\{.*|[\w-]+\s*:\s*[^;]+;)\s*$/;
+
+/** True when the thinking has become the program itself. Such a line is short; a long one is no line of a draft. */
+function draftsCode(thinking) {
+  const text = String(thinking);
+  return text.length >= DRAFT_FROM && text.split('\n').filter((l) => l.length < 400 && CODE_LINE.test(l)).length >= DRAFT_LINES;
+}
+
 /** True when the end of the thinking has been written word for word several times already. */
 function repeatsItself(thinking) {
   const recent = String(thinking).slice(-WINDOW), piece = recent.slice(-PIECE);
@@ -14,9 +25,13 @@ function repeatsItself(thinking) {
   return count >= REPEATS;
 }
 
-/** Follows one answer while it is written. `signal` ends the request when the user stops it or the thinking goes in circles. */
-function followAnswer(signal) {
+/**
+ * Follows one answer while it is written. `signal` ends the request when the user stops it or the thinking goes in circles;
+ * with `canWrite` also when a program is drafted in the thoughts that could be written into its file right away.
+ */
+function followAnswer(signal, { canWrite = false } = {}) {
   const circle = new AbortController();
+  let drafting = false;
   let text = '', thinking = '', called = false, looked = 0, heard = Date.now();
   return {
     signal: signal ? AbortSignal.any([signal, circle.signal]) : circle.signal,
@@ -26,13 +41,14 @@ function followAnswer(signal) {
       else if (type === 'input-delta') called = true;
       else if (type === 'thinking-delta') {
         thinking += p?.text || '';
-        if (!text && !called && thinking.length - looked >= CHECK_EVERY) { looked = thinking.length; if (repeatsItself(thinking)) circle.abort(); }
+        if (!text && !called && thinking.length - looked >= CHECK_EVERY) { looked = thinking.length; if (repeatsItself(thinking)) circle.abort(); else if (canWrite && draftsCode(thinking)) { drafting = true; circle.abort(); } }
       }
     },
     /** The error of a cut answer, with what was written so far. */
     explain(err) {
       if (circle.signal.aborted && !signal?.aborted) {
-        err = Object.assign(new Error('The model repeated the same thought again and again; stream ended by DROPs.'), { code: 'ETHINKLOOP', partialStream: true });
+        err = drafting ? Object.assign(new Error('The model wrote the program in its thoughts; stream ended by DROPs.'), { code: 'ETHINKDRAFT', partialStream: true })
+          : Object.assign(new Error('The model repeated the same thought again and again; stream ended by DROPs.'), { code: 'ETHINKLOOP', partialStream: true });
       }
       if (!err || typeof err !== 'object') return err;
       if (err.partialText === undefined && text.trim()) err.partialText = text;
@@ -45,6 +61,13 @@ function followAnswer(signal) {
 
 /** What the model reads after a cut that left only thoughts. */
 function thoughtsNote(err) {
+  if (err.code === 'ETHINKDRAFT') {
+    const all = require('./shell').redact(String(err.partialThinking).trim()).text;
+    return '[DROPs resume] You were writing the program in your thoughts. Thoughts are lost and everything has to be written a second time, so that answer was stopped. '
+      + `What you decided and drafted so far:\n"""\n${all.slice(0, 5000)}\n[...]\n${all.slice(-9000)}\n"""\n`
+      + 'Do not start over and do not draft in your thoughts again. Write the first file now with write_file, straight from this, then the next one; a mistake is corrected in the file after a test. '
+      + 'If the user wants code only in the answer, write it in the answer.';
+  }
   const circles = err.code === 'ETHINKLOOP';
   const thoughts = require('./shell').redact(String(err.partialThinking).trim()).text.slice(-(circles ? 600 : KEEP_THOUGHTS));
   return `[DROPs resume] ${circles ? 'You repeated the same thought again and again, so that answer was stopped.' : 'You thought for a long time and that answer was cut off before you wrote or did anything.'} `
@@ -57,4 +80,4 @@ const LONG_SILENCE_MS = 100_000;
 const SMALL_PARTS = '[DROPs resume] The connection was cut after minutes without a sign. That happens when one tool call is very long. '
   + 'Keep every tool call short: write a long file in parts of at most 80 lines, the first with write_file, each further part added with edit_file. Do not write the whole file in one call.';
 
-module.exports = { LONG_SILENCE_MS, SMALL_PARTS, followAnswer, repeatsItself, thoughtsNote };
+module.exports = { LONG_SILENCE_MS, SMALL_PARTS, draftsCode, followAnswer, repeatsItself, thoughtsNote };
