@@ -170,6 +170,15 @@ async function otherChats(session, call) {
   return typeof out === 'string' ? done(session, u, meta, out) : out;
 }
 
+async function ownSettings(session, call) {
+  const { u, meta, fail } = call, i = u.input || {};
+  meta.summary = `${i.name || 'all'}${i.value === undefined ? '' : ` = ${i.value}`}`.slice(0, 80);
+  session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: meta.summary });
+  let out;
+  try { out = await require('./own-settings').run(session, u, fail); } catch (e) { return fail(`Settings: ${e.message}`); }
+  return typeof out === 'string' ? done(session, u, meta, out) : out;
+}
+
 async function watchWork(session, call) {
   const { u, meta, fail, run } = call;
   meta.summary = String(u.input?.name || u.input?.path || 'watch').slice(0, 80);
@@ -552,6 +561,7 @@ const TOOL_HANDLERS = Object.assign(Object.create(null), {
   other_chats: otherChats,
   watch_work: watchWork,
   user_terminal: userTerminal,
+  drops_settings: ownSettings,
   show_visual: (s, call) => require('./visual').showVisual(s, call),
   show_files: (s, call) => require('./show-files').showFiles(s, call),
   find_breaking_change: (s, { u, meta, ctx }) => s.runFindBreak(u, meta, ctx),

@@ -61,6 +61,9 @@ function approvalCopy({ kind, name, action, summary, command, dangerous, reason,
   } else if (kind === 'schedule') {
     title = action === 'delete' ? say('Remove this scheduled task?', 'নির্ধারিত কাজটি সরাতে দেবেন?') : say('Schedule this task?', 'কাজটির সময় নির্ধারণ করতে দেবেন?');
     description = action === 'delete' ? say('This task will stop running on its schedule.', 'কাজটি আর নির্ধারিত সময়ে চলবে না।') : say('DROPs wants to set up this task to run automatically later.', 'DROPs কাজটি পরে নিজে থেকে চালানোর জন্য সময় নির্ধারণ করতে চায়।');
+  } else if (kind === 'settings') {
+    title = say('Change this setting?', 'সেটিংটি বদলাতে দেবেন?');
+    description = say('DROPs wants to change one of its own settings. It counts for all chats.', 'DROPs নিজের একটি সেটিং বদলাতে চায়। এটি সব চ্যাটের জন্য।');
   } else if (kind === 'install_bit') {
     title = say('Install Bit in this project?', 'এই প্রজেক্টে Bit ইনস্টল করতে দেবেন?');
     description = say('DROPs wants to add Bit’s maintenance files and settings to the project.', 'DROPs প্রজেক্টে Bit-এর রক্ষণাবেক্ষণের ফাইল ও সেটিংস যোগ করতে চায়।');
