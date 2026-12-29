@@ -429,7 +429,19 @@ async function worktreeMerge(wt, message) {
   return `Merged ${wt.branch} into ${wt.base}.`;
 }
 
+/** Takes linked folders out of a folder that is about to be deleted: git on Windows follows a junction and empties the real one. */
+function dropLinks(dir) {
+  let list = [];
+  try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of list) {
+    const at = path.join(dir, e.name);
+    if (e.isSymbolicLink()) { try { fs.unlinkSync(at); } catch { fs.rmdirSync(at); } } // one that stays stops the removal
+    else if (e.isDirectory() && e.name !== '.git') dropLinks(at);
+  }
+}
+
 async function worktreeRemove(wt, deleteBranch = true) {
+  dropLinks(wt.worktree);
   await git(wt.repo, ['worktree', 'remove', '--force', wt.worktree]);
   if (deleteBranch) await git(wt.repo, ['branch', '-D', wt.branch]).catch(() => {});
   return true;
