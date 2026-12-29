@@ -232,7 +232,7 @@ const deps = {
     },
   },
   userTerminals: (projectDir) => [...termSessions.values()].filter((e) => e.mgr.cwd && !path.relative(projectDir, e.mgr.cwd).startsWith('..') && !path.isAbsolute(path.relative(projectDir, e.mgr.cwd)))
-    .map((e) => ({ title: e.title, running: e.mgr.status().running, text: e.mgr.getOutput({ plain: true, maxChars: 60_000 }) })),
+    .map((e) => ({ id: e.id, title: e.title, type: (line) => authorisedTerminal(e.id)?.inputLine(line) || false, running: e.mgr.status().running, text: e.mgr.getOutput({ plain: true, maxChars: 60_000 }) })),
 };
 
 // ---------- scheduled tasks ----------
@@ -907,7 +907,12 @@ const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
 });
 
 handle('visual:report', (id, report) => visual.reportVisual(String(id), report));
+const phone = require('./phone');
+const tellPhone = phone.teller({ address: () => store.getSettings().phoneAddress, idleSeconds: () => powerMonitor.getSystemIdleTime(), language: () => store.getSettings().uiLanguage });
+handle('phone:test', (address) => phone.send(String(address), store.getSettings().uiLanguage === 'bn' ? 'DROPs এখান থেকে জানাবে।' : 'DROPs can reach you here.'));
 handle('notification:show', (title, body, sessionId, silent, replyable) => {
+  // A chat asks something (with sound) or has ended (silent, may be answered). The phone hears which of the two, no words.
+  if (typeof sessionId === 'string' && sessionId && (silent !== true || replyable === true)) tellPhone(silent === true ? 'done' : 'answer').then((r) => { if (r.error) require('./logger').warn('phone', r.error); });
   notify(title, body, { sessionId: typeof sessionId === 'string' ? sessionId : null, silent: silent === true, replyable: replyable === true });
 });
 handle('notification:ready', () => {

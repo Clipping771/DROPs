@@ -49,6 +49,7 @@ const DEFAULTS = {
   // behaviour & appearance
   restoreLastProject: false,
   notifyApproval: true,
+  phoneAddress: '', // ntfy topic or webhook that gets a short message while the user is away (phone.js)
   sendKey: 'enter',
   chatSize: 'default',
   chatWidth: 'standard',
@@ -820,6 +821,9 @@ function setSettings(patch, enc = {}, { internal = false } = {}) {
     }
     if (rest.lmstudioUrl !== undefined && rest.lmstudioUrl !== '' && !isValidProviderUrl(rest.lmstudioUrl)) {
       throw new Error('LM Studio URL must use https:// (or http:// for localhost only).');
+    }
+    if (rest.phoneAddress !== undefined && rest.phoneAddress !== '' && !require('./phone').addressOf(rest.phoneAddress)) {
+      throw new Error('The phone address must start with https:// and have a name after the slash, for example https://ntfy.sh/a-long-secret-name');
     }
     if (rest.theme !== undefined && !['system', 'light', 'dark'].includes(rest.theme)) {
       rest.theme = 'dark';

@@ -31,6 +31,7 @@ window.SettingsUI = (() => {
         <h3>While you work</h3>
         ${say(`When DROPs starts, it ${flip('setRestore', 'Open the last project on startup', 'opens your last project', 'opens without a project')}.`, 'The folder you worked in last time.')}
         ${say(`When it needs you or is done, it ${flip('setNotify', 'Desktop notifications', 'shows a notification', 'stays quiet')}.`, 'Only while DROPs is in the background.')}
+        ${say(`When you are away, it writes to your phone at ${field('setPhone', 'Phone address', 'placeholder="https://ntfy.sh/a-long-secret-name"')}.`, 'Free: install the ntfy app, subscribe to a long secret name, and put its address here. A Slack or Discord webhook works too. It only says that DROPs is done or needs you, nothing about your project.', { acts: act('testPhone', 'Test'), below: status('phoneStatus'), find: 'phone notification ntfy' })}
         ${say(`A message is sent with ${pick('setSendKey', 'Send messages with', [['enter', 'Enter'], ['ctrl-enter', 'Ctrl + Enter']])}.`, 'While a task runs, Enter replies, Ctrl+Enter queues, and Alt+Enter steers.')}
         ${say(`While DROPs works, this computer ${flip('setKeepAwake', 'Keep the computer awake while DROPs works', 'stays awake', 'may go to sleep')}.`, 'Only while it is plugged in. The screen may turn off, and closing the lid still puts it to sleep.')}
         ${say(`With scheduled tasks, closing the window ${flip('setBackground', 'Keep running for scheduled tasks', 'keeps DROPs in the tray', 'closes DROPs')}.`, 'Quit from the tray icon.')}
@@ -316,6 +317,12 @@ window.SettingsUI = (() => {
     $('#openUserCmds', m).onclick = () => api.openCommandsFolder('user');
     $('#openProjCmds', m).onclick = () => (S.project ? api.openCommandsFolder('project') : toast('Open a project first'));
     $('#openProjCmds', m).disabled = !S.project;
+    val('#setPhone', s.phoneAddress || '');
+    $('#testPhone', m).onclick = async () => {
+      const say = $('#phoneStatus', m); say.textContent = window.uiText('Sending…');
+      const r = await api.testPhone($('#setPhone', m).value.trim()).catch((e) => ({ ok: false, error: e.message }));
+      say.textContent = window.uiText(r.ok ? 'Sent. Look at your phone.' : r.error);
+    };
     val('#setSendKey', s.sendKey || 'enter'); val('#setChatSize', s.chatSize || 'default'); val('#setChatWidth', s.chatWidth || 'default'); val('#setDensity', s.density || 'default'); val('#setAccent', s.accent || 'mono');
     val('#setChatActivity', s.chatActivity === 'inline' ? 'inline' : 'inspector');
     val('#setMcp', Object.keys(s.mcpServers || {}).length ? JSON.stringify(s.mcpServers, null, 2) : '');
@@ -761,7 +768,7 @@ window.SettingsUI = (() => {
         fusionRouting: $('#setFusionRouting', m).classList.contains('on'),
         mcpServers, allowProjectMcp: T.projMcp.classList.contains('on'), skillSearch: T.skillSearch.classList.contains('on'), ownSkills: T.ownSkills.classList.contains('on'),
         allowCommands: $('#setAllowCmds', m).value.trim(), denyCommands: $('#setDenyCmds', m).value.trim(), afterEditCommand: $('#setAfterEdit', m).value.trim(), hooks: rawHooks,
-        restoreLastProject: T.restore.classList.contains('on'), notifyApproval: T.notify.classList.contains('on'), sendKey: $('#setSendKey', m).value,
+        restoreLastProject: T.restore.classList.contains('on'), notifyApproval: T.notify.classList.contains('on'), phoneAddress: $('#setPhone', m).value.trim(), sendKey: $('#setSendKey', m).value,
         chatSize: $('#setChatSize', m).value, chatWidth: $('#setChatWidth', m).value, density: $('#setDensity', m).value, accent: $('#setAccent', m).value,
         shortcuts: draftShortcuts,
         chatActivity: $('#setChatActivity', m).value,

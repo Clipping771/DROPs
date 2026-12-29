@@ -53,6 +53,9 @@ window.WORDS_BN = {
   Change: 'বদলান', Remove: 'বাদ দিন', 'The key is saved encrypted.': 'কী এনক্রিপ্ট করে রাখা আছে।', 'saved: paste a new one to replace it': 'রাখা আছে: বদলাতে নতুনটি পেস্ট করুন',
   'No provider is connected yet. Add one below.': 'এখনও কোনো প্রোভাইডার যুক্ত নেই। নিচে একটি যোগ করুন।', '<b></b> is connected.': '<b></b> যুক্ত আছে।', '<b></b> is connected, with the key {0}.': '<b></b> যুক্ত আছে, কী {0}।',
   // Settings: sentences
+  'When you are away, it writes to your phone at {0}.': 'আপনি দূরে থাকলে সে ফোনে জানায় এই ঠিকানায়: {0}।', 'Phone address': 'ফোনের ঠিকানা',
+  'Free: install the ntfy app, subscribe to a long secret name, and put its address here. A Slack or Discord webhook works too. It only says that DROPs is done or needs you, nothing about your project.': 'ফ্রি: ফোনে ntfy অ্যাপ নিন, লম্বা একটি গোপন নামে সাবস্ক্রাইব করুন, আর তার ঠিকানা এখানে দিন। Slack বা Discord webhook-ও চলে। শুধু জানায় DROPs শেষ করেছে বা আপনাকে দরকার, প্রজেক্টের কিছু বলে না।',
+  'Sending…': 'পাঠানো হচ্ছে…', 'Sent. Look at your phone.': 'পাঠানো হয়েছে। ফোনটি দেখুন।',
   'A new chat starts with {0}.': 'নতুন চ্যাট শুরু হয় {0} দিয়ে।', 'It thinks with {0} effort.': 'সে {0} পরিশ্রমে চিন্তা করে।', 'It works in {0}.': 'সে কাজ করে {0} মোডে।', 'When DROPs starts, it {0}.': 'DROPs চালু হলে {0}।', 'When it needs you or is done, it {0}.': 'আপনাকে দরকার হলে বা কাজ শেষ হলে সে {0}।',
   'A message is sent with {0}.': 'বার্তা পাঠানো হয় {0} চেপে।', 'While DROPs works, this computer {0}.': 'DROPs কাজ করার সময় এই কম্পিউটার {0}।', 'With scheduled tasks, closing the window {0}.': 'নির্ধারিত কাজ থাকলে উইন্ডো বন্ধ করলে {0}।', 'Once a day DROPs {0}.': 'দিনে একবার DROPs {0}।',
   'The buttons and menus are in {0}.': 'বোতাম ও মেনুর ভাষা {0}।', 'DROPs explains its work in {0}.': 'DROPs নিজের কাজ বোঝায় এই ভাষায়: {0}।', 'While working, it {0}.': 'কাজ করার সময় সে {0}।',

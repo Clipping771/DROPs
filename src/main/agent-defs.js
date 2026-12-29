@@ -347,8 +347,8 @@ const WATCH_WORK_DEF = {
 
 const USER_TERMINAL_DEF = {
   name: 'user_terminal',
-  description: 'Read what is on screen in the terminals of the DROPs window, where the user types commands ("this error", "the command I just ran"). Reads only.',
-  input_schema: { type: 'object', properties: { lines: { type: 'integer', description: 'Last N lines (default 80)' } } },
+  description: 'Read what is on screen in the terminals of the DROPs window, where the user types commands ("this error", "the command I just ran"). With command: type it there for them, when they ask for that; your own commands go to shell.',
+  input_schema: { type: 'object', properties: { lines: { type: 'integer', description: 'Last N lines (default 80)' }, command: { type: 'string' }, title: { type: 'string', description: 'Which terminal' }, seconds: { type: 'integer', description: 'Wait for the end, default 10' } } },
 };
 
 const WIKI_DEF = {
