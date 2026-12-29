@@ -191,11 +191,16 @@ const deps = {
   chats: {
     search: (query) => store.searchSessions(query),
     load: (id) => (/^[\w-]{1,80}$/.test(id) ? agents.get(id)?.data || store.loadSession(id) : null),
-    start: async ({ parentId, projectDir, title, prompt, opts }) => {
-      const data = store.newSession(projectDir, opts);
-      data.title = title; data.parentChat = parentId;
-      store.saveSession(data);
-      registerAgent(data.id, new AgentSession(data, deps));
+    busy: (id) => !!tasks().getActiveTaskForSession(id) || tasks().queuedFor(id).length > 0,
+    /** With `id`: more work for a chat that was started before. */
+    start: async ({ id = undefined, parentId, projectDir, title, prompt, opts }) => {
+      const data = id ? getAgent(id)?.data : store.newSession(projectDir, opts);
+      if (!data) throw new Error('That chat no longer exists.');
+      if (!id) {
+        data.title = title; data.parentChat = parentId;
+        store.saveSession(data);
+        registerAgent(data.id, new AgentSession(data, deps));
+      }
       const { task } = await tasks().submitTask({ session_id: data.id, workspace_id: projectDir, prompt, images: [], opts }, { action: 'queue' });
       const ended = Promise.resolve(tasks().activeTasks.get(task.task_id)?.promise)
         .then(() => ({ status: tasks().getTask(task.task_id)?.status || 'ended', error: tasks().getTask(task.task_id)?.error_info || '', data: agents.get(data.id)?.data || store.loadSession(data.id) }));
