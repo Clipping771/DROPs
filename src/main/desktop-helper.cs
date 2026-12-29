@@ -126,7 +126,13 @@ public static class DropsDesk {
       case "focus": r["focused"] = Focus(H(q)); r["window"] = Info(H(q)); break;
       case "shot": {
         var h = H(q); int max = I(q, "max", 1280); double scale; RECT rc;
-        var bmp = Capture(h, out scale, out rc, max);
+        int cw = I(q, "cw", 0), ch = I(q, "ch", 0);
+        var bmp = Capture(h, out scale, out rc, cw > 0 ? 100000 : max);
+        if (cw > 0 && ch > 0) { // one part of the window in its real size
+          var part = Rectangle.Intersect(new Rectangle(I(q, "cx", 0), I(q, "cy", 0), cw, ch), new Rectangle(0, 0, bmp.Width, bmp.Height));
+          if (part.Width < 1 || part.Height < 1) { bmp.Dispose(); throw new Exception("that part is outside the window"); }
+          var cut = bmp.Clone(part, bmp.PixelFormat); bmp.Dispose(); bmp = cut;
+        }
         using (var ms = new MemoryStream()) {
           if (S(q, "format") == "jpeg") {
             var enc = Array.Find(ImageCodecInfo.GetImageEncoders(), c => c.MimeType == "image/jpeg");
