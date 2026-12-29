@@ -1595,7 +1595,7 @@ const Panels = (() => {
         const st = t.status;
         const card = h('div', `task-row ${st}`);
         const dur = t.completed_at && t.started_at ? Math.round((t.completed_at - t.started_at) / 1000) : 0;
-        const time = !dur ? '' : dur < 60 ? `${dur}s` : `${Math.round(dur / 60)}m`;
+        const time = !dur ? '' : fmtElapsed(dur * 1000);
         const mark = st === 'completed' ? taskMark('completed') : `<span class="tr-x" aria-hidden="true">${icon(st === 'steered' ? 'zap' : st === 'failed' ? 'alert' : 'x', 'xs')}</span>`;
         card.innerHTML = `<span class="tr-mark">${mark}</span><div class="tr-main"><div class="task-title"></div>${t.error_info ? '<div class="task-error"></div>' : ''}</div><span class="task-time">${st === 'completed' ? '' : esc(t.status) + (time ? ' · ' : '')}${esc(time)}</span>`;
         card.title = t.status;
@@ -2025,7 +2025,7 @@ const Panels = (() => {
         const t0 = Number(el.getAttribute('data-start'));
         if (!t0) { el.textContent = 'running'; continue; }
         const s = Math.round((Date.now() - t0) / 1000);
-        el.textContent = s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+        el.textContent = fmtElapsed(s * 1000);
       }
     };
     update();
