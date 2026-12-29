@@ -2528,7 +2528,7 @@ test('one-click Enable Bit arms while busy and starts a working monitor when idl
   execFileSync(process.execPath, [config.drops.cliPath, '--project', proj, '--handover', plan], { stdio: 'pipe' });
   await win.evaluate(() => BitPanel.control().refresh());
   await dialog.getByRole('button', { name: 'Verify and accept' }).click();
-  await dialog.getByText('Accepted', { exact: true }).waitFor();
+  await dialog.getByText('Accepted', { exact: true }).waitFor().catch(async (e) => { throw new Error(`${e.message}\nBit says: ${await dialog.innerText()}`); });
   await dialog.getByText('Watching', { exact: true }).waitFor();
   await dialog.getByRole('button', { name: 'Close Bit Manager' }).click();
 });
