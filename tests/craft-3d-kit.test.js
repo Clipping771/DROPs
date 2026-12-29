@@ -1,0 +1,32 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const kit = require('../src/main/craft-3d-kit');
+
+test('craft-3d-kit ring() accepts 2D centre coordinates without Vector dimension error', (t) => {
+  if (spawnSync('python', ['--version']).status !== 0) return t.skip('no python');
+  const py = `
+import sys, types
+class Vector(tuple):
+    def __new__(cls, seq): return super().__new__(cls, [float(x) for x in seq])
+    def __add__(self, other):
+        if len(self) != len(other):
+            raise AttributeError('Vector addition: vectors must have the same dimensions for this operation')
+        return Vector([a + b for a, b in zip(self, other)])
+mathutils = types.ModuleType('mathutils')
+mathutils.Vector = Vector
+mathutils.Matrix = mathutils.Euler = mathutils.Quaternion = object
+sys.modules['mathutils'] = mathutils
+for m in ('bpy', 'bmesh'): sys.modules[m] = types.ModuleType(m)
+ns = {}
+exec(compile(${JSON.stringify(kit)}, 'drops_kit', 'exec'), ns)
+pts_x = ns['ring']((0.5, 1.0), 0.4, 0.2, axis='X', points=8)
+pts_z = ns['ring']((0.5, 1.0), 0.4, 0.2, axis='Z', points=8)
+assert len(pts_x) == 8 and len(pts_x[0]) == 3 and abs(pts_x[0][0]) < 1e-6
+assert len(pts_z) == 8 and len(pts_z[0]) == 3 and abs(pts_z[0][2]) < 1e-6
+print('OK')
+`;
+  const r = spawnSync('python', ['-'], { input: py, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /OK/);
+});

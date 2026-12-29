@@ -132,11 +132,13 @@ def loft(name, rings, at=(0, 0, 0), subdiv=1, caps=True, **k):
 
 def ring(centre, width, height, axis='X', points=16, power=2.5):
     """A cross-section for loft: width x height around the centre, across the axis. power 2 = ellipse, 4 = rounded box."""
-    c = _v(centre); out = []
+    ax = axis.upper(); c = _v(centre)
+    if len(c) == 2: c = Vector({'X': (0, c[0], c[1]), 'Y': (c[0], 0, c[1]), 'Z': (c[0], c[1], 0)}[ax])
+    out = []
     for i in range(points):
         t = 2 * math.pi * i / points; a, b = math.cos(t), math.sin(t)
         a = math.copysign(abs(a) ** (2 / power), a) * width / 2; b = math.copysign(abs(b) ** (2 / power), b) * height / 2
-        out.append(tuple(c + Vector({'X': (0, a, b), 'Y': (a, 0, b), 'Z': (a, b, 0)}[axis.upper()])))
+        out.append(tuple(c + Vector({'X': (0, a, b), 'Y': (a, 0, b), 'Z': (a, b, 0)}[ax])))
     return out
 
 def _frames(pts, up):
