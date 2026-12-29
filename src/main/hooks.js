@@ -18,7 +18,16 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'];
+const EVENTS = [
+  'SessionStart',
+  'UserPromptSubmit',
+  'PreToolUse',
+  'PostToolUse',
+  'Stop',
+  'PreCompact',
+  'SubagentStop',
+  'Notification',
+];
 
 /** Normalizes one config object into [{event, matcher, command, timeout, source}]. */
 function parseHooks(cfg, source) {
