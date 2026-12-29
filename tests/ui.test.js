@@ -4680,6 +4680,50 @@ test('while a plan runs, a light runs over the words of its current step and the
   assert.deepEqual(shown, { shimmering: ['Build the product list'], clipped: 'text', evenSteps: true, dots: 0, drop: true, offCentre: [0, 0], textLefts: 1, moving: 4 });
 });
 
+test('long work shows five steps at a time: it follows the newest, and stands still while the reader looks at older ones', async () => {
+  const project = path.join(tmp, 'proj-five'); fs.mkdirSync(project, { recursive: true });
+  try {
+    await win.evaluate(async (dir) => {
+      await window.drops.setSettings({ recentProjects: [dir] });
+      await setProject(dir); await newSession();
+      const v = currentView();
+      window.fiveEv = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+      window.fiveStep = (n) => {
+        const [name, input] = n % 2 ? ['edit_file', { path: `e${n}.js` }] : ['read_file', { path: `r${n}.js` }];
+        fiveEv('iteration-start'); fiveEv('tool-start', { id: `s${n}`, name, input, summary: input.path }); fiveEv('tool-end', { id: `s${n}`, ok: ![3, 8].includes(n), output: 'ok' });
+      };
+      v.data.messages.push({ role: 'user', content: 'Build it' }); v.data.turns.push({ msgIndex: 0, files: {} });
+      appendUser(v, 'Build it', null); showCurrent(); v.busy = true;
+      fiveEv('turn-start', { turnIndex: 0 }); fiveEv('status', { busy: true });
+      for (let n = 0; n < 26; n++) fiveStep(n);
+    }, project);
+    const older = win.locator('#flowOlder'), newer = win.locator('#flowNewer'), dots = win.locator('#flowFilm button');
+    const titles = () => dots.evaluateAll((all) => all.map((b) => b._nth));
+    await win.waitForFunction(() => /21/.test(document.querySelector('#flowOlder').innerText));
+    assert.equal((await older.innerText()).replace(/\s+/g, ' '), '‹ 21 older 2 failed', 'nothing is joined or hidden without a word');
+    assert.deepEqual(await titles(), [21, 22, 23, 24, 25]);
+    await win.evaluate(() => fiveStep(26));
+    await win.waitForFunction(() => document.querySelector('#flowFilm button:last-of-type')._nth === 26);
+    assert.deepEqual(await titles(), [22, 23, 24, 25, 26], 'it follows the work');
+    await older.click();
+    assert.deepEqual(await titles(), [18, 19, 20, 21, 22], 'the first one is the last one now');
+    await win.evaluate(() => fiveStep(27));
+    await win.waitForFunction(() => /\+5/.test(document.querySelector('#flowNewer').innerText));
+    assert.deepEqual(await titles(), [18, 19, 20, 21, 22], 'new work does not pull the reader away');
+    await newer.click();
+    assert.deepEqual(await titles(), [23, 24, 25, 26, 27]);
+    // A step that is open keeps its place while the work goes on.
+    await dots.nth(1).click();
+    await win.evaluate(() => { for (let n = 28; n < 36; n++) fiveStep(n); });
+    await win.waitForFunction(() => /\+8/.test(document.querySelector('#flowNewer').innerText));
+    assert.deepEqual(await titles(), [23, 24, 25, 26, 27]);
+    assert.equal(await win.locator('#flowFilm button[aria-selected="true"]').evaluate((b) => b._nth), 24);
+    await win.getByRole('button', { name: 'Live', exact: true }).click();
+    assert.deepEqual(await titles(), [31, 32, 33, 34, 35]);
+    await win.evaluate(() => { fiveEv('status', { busy: false }); fiveEv('done', {}); });
+  } finally { await win.evaluate(() => { delete window.fiveEv; delete window.fiveStep; }); }
+});
+
 test('the chat shows one request on the plain page, its real steps on a line, and the older requests above it', async () => {
   const project = path.join(tmp, 'proj-flow'); fs.mkdirSync(project, { recursive: true });
   try {
@@ -4726,8 +4770,19 @@ test('the chat shows one request on the plain page, its real steps on a line, an
     });
     await win.locator('.chat-answer', { hasText: 'The total is right now.' }).waitFor();
     await win.locator('#flowFilm button', { hasText: 'Result' }).waitFor();
-    assert.deepEqual(await filmLabels(), ['Read, 2 files', 'Edited', 'Test failed', 'Edited again', 'Tested', 'Result']);
+    // Five at most: long work used to press them together until nothing could be read. The rest is one click away.
+    const older = win.locator('#flowOlder'), newer = win.locator('#flowNewer');
+    assert.deepEqual(await filmLabels(), ['Edited', 'Test failed', 'Edited again', 'Tested', 'Result']);
+    assert.match(await older.innerText(), /^‹ 1 older/);
+    assert.equal(await newer.isVisible(), false);
     assert.equal(await win.locator('.tool:visible').count(), 0, 'the result shows no step');
+    await older.click();
+    assert.deepEqual(await filmLabels(), ['Read, 2 files', 'Edited', 'Test failed', 'Edited again', 'Tested']);
+    assert.equal(await older.isVisible(), false);
+    assert.equal(await win.locator('.tool:visible').count(), 0, 'turning the page opens no step');
+    await newer.click();
+    assert.deepEqual((await filmLabels()).at(-1), 'Result');
+    await older.click();
 
     // The point goes to a step with a click, with the keyboard and by dragging.
     await filmStep(0);
@@ -4738,6 +4793,13 @@ test('the chat shows one request on the plain page, its real steps on a line, an
     assert.equal(await win.locator('.flow-solo:visible .ln.a').innerText().then((x) => /sum = a \+ b/.test(x)), true);
     const at = async (nth) => { const b = await win.locator('#flowFilm button').nth(nth).boundingBox(); return [b.x + b.width / 2, b.y + 26]; };
     await win.mouse.move(...await at(1)); await win.mouse.down(); await win.mouse.move(...await at(4), { steps: 6 }); await win.mouse.up();
+    assert.equal(await chosen.innerText(), 'Tested');
+    // The keys walk over the edge of a page.
+    await chosen.focus(); await win.keyboard.press('ArrowRight');
+    assert.equal(await chosen.innerText(), 'Result');
+    await win.keyboard.press('Home');
+    assert.equal(await chosen.innerText(), 'Read, 2 files');
+    await win.keyboard.press('End'); await win.keyboard.press('ArrowLeft');
     assert.equal(await chosen.innerText(), 'Tested');
 
     // No card: neither the request nor the older one above it has a surface, a frame or a shadow of its own.
