@@ -136,6 +136,13 @@ test('an answered request proves the context window is at least its input tokens
   await agent.send('next step', { model: id, effort: 'medium', mode: 'yolo' });
   assert.equal(data.compactions.length, 0, 'must not summarize immediately after learning 98,954');
 
+  // An unknown limit is no reason to let a chat grow without end: a small server would lose its beginning.
+  const from = (settings, model = id) => providers.compactFrom(model, settings);
+  assert.equal(from({}, 'cp_new:some-model'), 49152, 'nothing proven yet: summarized as before');
+  assert.equal(from(s), Math.floor(99500 * 1.25), 'one step above what was answered');
+  assert.equal(from({ ...s, compactAt: 60000 }), 60000, "the user's own threshold always counts");
+  assert.equal(from(settingsFor('cp_ans', srv.url, { context: 32000 })), 24000);
+
   // Smaller answered request does not shrink the proven floor; larger raises it
   inputTokens = 50000;
   await agent.send('hi again', { model: id, effort: 'medium', mode: 'yolo' });

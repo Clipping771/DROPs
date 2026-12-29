@@ -1972,10 +1972,10 @@ const Panels = (() => {
     }
     const totalIn = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
     const hit = totalIn ? Math.round(((u.cacheRead || 0) / totalIn) * 100) : 0;
-    const known = contextKnown(), maxWin = contextMax();
-    const compactLimit = known ? Math.min(S.settings?.compactAt || 180000, Math.floor(maxWin * 0.75)) : Math.max(S.settings?.compactAt || 180000, Math.floor(maxWin * 1.25));
-    const ctxPct = known ? Math.min(100, Math.round(((u.context || 0) / maxWin) * 100)) : 0;
     const curModelId = currentOpts().model || '';
+    const known = contextKnown(), maxWin = contextMax();
+    const compactLimit = S.info?.models.find((x) => x.id === curModelId)?.compactsAt || Math.min(S.settings?.compactAt || 180000, Math.floor(maxWin * 0.75));
+    const ctxPct = known ? Math.min(100, Math.round(((u.context || 0) / maxWin) * 100)) : 0;
     const isGem = /gemini/i.test(curModelId);
     const costNote = u.costUnknown && !u.cost
       ? (isGem ? 'Billed by Google AI Studio' : 'Local or unpriced model · token usage tracked below')

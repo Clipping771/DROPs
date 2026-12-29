@@ -961,7 +961,7 @@ handle('app:info', async (force = false) => {
   const withCtx = (m) => {
     if (!m.id || m.id.startsWith('__') || m.id === 'auto' || m.id === 'fusion') return m;
     const info = providers.contextInfo(m.id, s);
-    return { ...m, context: info.window, contextKnown: info.known };
+    return { ...m, context: info.window, contextKnown: info.known, compactsAt: providers.compactFrom(m.id, s) };
   };
   return { models: [...auto, ...claude, ...gem, ...other, ...local].map(withCtx), efforts: providers.EFFORTS, version: app.getVersion(), theme: effectiveTheme(), platform: process.platform };
 });

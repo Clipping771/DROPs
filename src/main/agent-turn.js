@@ -354,10 +354,7 @@ function createRunState(session, t) {
   if (run.planOnly || run.noChange) run.planRequired = false;
   t.run = run;
   t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
-  t.compactAtFor = (m) => {
-    const info = providers.contextInfo(m, s), cap = s.compactAt || 180000;
-    return info.known ? Math.min(cap, Math.floor(info.window * 0.75)) : Math.max(cap, Math.floor(info.window * 1.25));
-  };
+  t.compactAtFor = (m) => providers.compactFrom(m, s);
   t.jsonRetries = 0;
   // Auto & Fusion routing: start on the optimal historical/phase model, route explore vs work phases,
   // and break blind spots by switching across model families when verification fails or loops occur.

@@ -434,9 +434,15 @@ const contextInfo = (model, settings = {}) => {
     window: effectiveUpper ? Math.min(widened, effectiveUpper) : widened,
     known: !!(base.known || effectiveUpper),
     userSet: !!base.userSet,
+    proven: widened > base.window, // the size is what a request was answered at, not a guess
   };
 };
 const contextWindow = (model, settings = {}) => contextInfo(model, settings).window;
+/** From how many tokens a chat is summarized. An unknown limit is tried one step above what was answered: a refusal is caught and learned. */
+const compactFrom = (model, settings = {}) => {
+  const { window, known, proven } = contextInfo(model, settings);
+  return Math.min(settings?.compactAt || 180000, Math.floor(window * (!known && proven ? 1.25 : 0.75)));
+};
 const defaultContextInfo = (model, settings) => {
   const raw = String(model || '');
   if (raw.startsWith('lmstudio:')) {
@@ -1017,4 +1023,4 @@ function friendlyError(err, model, settings = undefined) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { contextLimitFrom, learnContextWindow, forgetContextWindows, failureKind, setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextInfo, contextWindow, costOf, callModel, callWithRetry, unreadableCall, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { contextLimitFrom, learnContextWindow, forgetContextWindows, failureKind, setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextInfo, contextWindow, compactFrom, costOf, callModel, callWithRetry, unreadableCall, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };
