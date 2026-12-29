@@ -1885,3 +1885,23 @@ test('browser: the live preview leaves a page the agent opened itself where it i
   assert.equal((await browser.act(key, { action: 'read' })).url, url(own));
   assert.equal(loads, 2, 'it was loaded again to show the edit');
 });
+
+test('browser: gotoExplicit backs off when waitForLoadState resolves immediately during an interrupting navigation', async () => {
+  const s = browser.sessionFor('goto-retry-test');
+  const start = Date.now();
+  let calls = 0;
+  const fakePage = {
+    async goto(url) {
+      calls++;
+      if (Date.now() - start < 100) {
+        throw new Error(`page.goto: Navigation to "${url}" is interrupted by another navigation to "${url}"`);
+      }
+      return { ok: true };
+    },
+    async waitForLoadState() { /* resolves immediately in 0ms */ },
+    async waitForURL() {},
+  };
+  const res = await s.gotoExplicit(fakePage, 'http://127.0.0.1:4321/index.html');
+  assert.deepEqual(res, { ok: true });
+  assert.ok(calls >= 2);
+});
