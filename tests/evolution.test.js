@@ -381,7 +381,7 @@ test('CLI verifies a nested package before any model call, with JSONL and correc
     const run = (...flags) => spawnSync(process.execPath, [
       path.resolve(__dirname, '../src/cli.js'), '--project', dir,
       '--verify', '--file', 'pkg/index.js', '--check', 'test', '--jsonl', ...flags,
-    ], { encoding: 'utf8', timeout: 10000 });
+    ], { encoding: 'utf8', timeout: 60000 }); // only a guard: ending a process tree took a busy Windows machine more than 10 s
     for (const expected of [2, 0]) {
       fs.writeFileSync(manifest, JSON.stringify({ scripts: { test: `node -e "process.exit(${expected})"` } }));
       const result = run();

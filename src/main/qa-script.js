@@ -129,7 +129,7 @@ function copyProject(root, to) {
       }
     }
   };
-  try { walk(root, to); return true; } catch { fs.rmSync(to, { recursive: true, force: true, maxRetries: 3 }); return false; }
+  try { walk(root, to); return true; } catch { try { fs.rmSync(to, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); } catch { fs.promises.rm(to, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }).catch(() => {}); } return false; }
 }
 
 /** A check deletes with `remove`, whatever it was written with: that one looks where the file really lies. */
@@ -149,7 +149,12 @@ function prepare(root, id, code, how) {
   fs.writeFileSync(file, (python ? PY : JS)(safeDeletes(code, python)).replace(JSON.stringify(COPY_MARK), () => JSON.stringify(copied ? `.drops/qa/${path.basename(copy)}` : '')));
   return {
     command: `${python ? 'python' : 'node'} .drops/qa/${name}`,
-    remove: () => { fs.rmSync(file, { force: true }); try { fs.rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* still open: DROPs' own folder, never the user's file */ } for (const d of made.reverse()) try { fs.rmdirSync(d); } catch { /* used by something else now */ } },
+    remove: () => {
+      fs.rmSync(file, { force: true });
+      const cleanMade = () => { for (const d of made.reverse()) try { fs.rmdirSync(d); } catch { /* used by something else now */ } };
+      try { fs.rmSync(copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); cleanMade(); }
+      catch { return fs.promises.rm(copy, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }).then(cleanMade, () => {}); }
+    },
   };
 }
 
