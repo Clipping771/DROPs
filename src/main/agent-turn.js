@@ -632,7 +632,7 @@ async function retryTransientServerCutoff(session, t, err) {
     }
     msgs.push({ role: 'user', content: [{ type: 'text', text: '[DROPs resume] The model server cut off mid-response. Continue from where you stopped without repeating completed work.' }] });
   } else if (err?.partialThinking?.trim() && msgs.at(-1)?.role === 'user' && Array.isArray(msgs.at(-1).content)) {
-    run.thoughtsNote = { type: 'text', text: thoughtsNote(err) };
+    run.thoughtsNote = { type: 'text', text: thoughtsNote(err, { again: run.draftCutsHere > 1 }) };
     msgs.at(-1).content.push(run.thoughtsNote);
   }
   const last = msgs.at(-1);
@@ -716,7 +716,9 @@ async function requestStep(session, t) {
         maxChars: ledgerBudgetChars,
         smallWindowChars: ctxWin <= 32768 ? ledgerBudgetChars : 0,
       },
-      effort: t.opts.effort, signal: answer.signal, emit: (type, p) => { answer.note(type, p); session.emit(type, p); }, deps: session.deps, state: session.state,
+      // The draft is in the note already. Asked with the same effort, glm-5.3-flash thought it all out once more (27,000 characters
+      // in 100 s and no file); with low effort the first file came after 18 s. For this one answer only.
+      effort: run.draftCutsHere ? 'low' : t.opts.effort, signal: answer.signal, emit: (type, p) => { answer.note(type, p); session.emit(type, p); }, deps: session.deps, state: session.state,
       maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - t.tokensUsed())) : undefined,
     });
     if (session.steeringInRequest.length && message.content.some((block) =>
