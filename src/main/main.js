@@ -187,6 +187,21 @@ const deps = {
     save: (input) => saveSchedule(input),
     remove: (id) => deleteSchedule(id),
   },
+  // What the agent adds from a link the user gave (install-link.js).
+  installs: {
+    get dataDir() { return store.getDataDir(); },
+    installPlugin: async (dir, digest) => {
+      const servers = store.getSettings().mcpServers || {}, approved = !Object.keys(servers).length || areSettingsServersTrusted(servers);
+      const done = require('./plugins').installPlugin(dir, { dataDir: store.getDataDir(), store, approve: true, expectedDigest: digest });
+      // The user has just agreed to the servers of this plugin; without this, the approval of all the others would be gone too.
+      if (approved) trustSettingsServers(store.getSettings().mcpServers || {});
+      await syncMcp();
+      return done;
+    },
+    addMcpServer: (name, config) => require('./install-link').addMcpServer(name, config, {
+      getServers: () => store.getSettings().mcpServers || {}, setServers: (mcpServers) => store.setSettingsAsync({ mcpServers }),
+      trusted: areSettingsServersTrusted, trust: trustSettingsServers, sync: syncMcp }),
+  },
   // The agent's `other_chats` and `user_terminal` tools; both only see the project of the asking chat.
   chats: {
     search: (query) => store.searchSessions(query),

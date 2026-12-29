@@ -86,11 +86,13 @@ const APP_DEF = {
 
 const COMPUTER_DEF = {
   name: 'computer',
-  description: 'Use the apps on the user\'s Windows computer (Notepad, Excel, Paint, any desktop program) with the mouse and keyboard, when the user asks for something done in an app. Use the separate browser tool for public or local pages. Use the real signed-in browser only if the user asks to work in it or explicitly offers it for the site. Use app for an Electron app you are building. The user approves each desktop app first; system programs (Explorer, terminals, Settings, Task Manager, password managers) can never be used. DROPs never types passwords, card numbers or keys, asks the user before clicking anything like delete, send, pay or confirm, and stops if the user moves the mouse or presses Esc. Work like this: open or focus the app; read it (its controls with numbers and exact names: works with any model and does not move the mouse); click/type by element number or name; take a screenshot only when you need to see layout or the app has no readable controls, then use x,y in that screenshot\'s pixels. Check the result after each step. Actions: windows; open {app: name like "notepad" or a full path}; focus {app?, title?}; read; screenshot; click {element | target | x,y, button?, double?}; type {text, element? | target?, append?}; key {keys: e.g. "ctrl+s", "enter", "alt+f4"}; scroll {x, y, amount}; drag {x, y, x2, y2}; wait {seconds}.',
+  description: 'Use the apps on the user\'s Windows computer (Notepad, Excel, Paint, any desktop program) with the mouse and keyboard, when the user asks for something done in an app. Use the separate browser tool for public or local pages. Use the real signed-in browser only if the user asks to work in it or explicitly offers it for the site. Use app for an Electron app you are building. The user approves each desktop app first; system programs (Explorer, terminals, Settings, Task Manager, password managers) can never be used. DROPs never types passwords, card numbers or keys, asks the user before clicking anything like delete, send, pay or confirm, and stops if the user moves the mouse or presses Esc. Work like this: open or focus the app; read it (its controls with numbers and exact names: works with any model and does not move the mouse); click/type by element number or name; take a screenshot only when you need to see layout or the app has no readable controls, then use x,y in that screenshot\'s pixels. Check the result after each step. Actions: windows; open {app: name like "notepad" or a full path}; focus {app?, title?}; read; screenshot; click {element | target | x,y, button?, double?}; type {text, element? | target?, append?}; key {keys: e.g. "ctrl+s", "enter", "alt+f4"}; scroll {x, y, amount}; drag {x, y, x2, y2}; zoom {x, y, x2, y2}: a part of the latest screenshot in full size, for small text; wait {seconds, or target: a name to wait for, gone?: true}; steps {steps: [actions in order]}: several in one call, for when you know what comes next; it stops at the first that fails.',
   input_schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['windows', 'open', 'focus', 'read', 'screenshot', 'click', 'type', 'key', 'scroll', 'drag', 'wait'] },
+      action: { type: 'string', enum: ['windows', 'open', 'focus', 'read', 'screenshot', 'click', 'type', 'key', 'scroll', 'drag', 'zoom', 'wait', 'steps'] },
+      steps: { type: 'array', items: { type: 'object' }, description: 'For steps: up to 20 actions, e.g. [{"action":"click","target":"Search"},{"action":"type","text":"cats"},{"action":"key","keys":"enter"}]' },
+      gone: { type: 'boolean' },
       app: { type: 'string' }, title: { type: 'string' }, args: { type: 'string' },
       element: { type: 'integer', description: 'An element number from the latest read' },
       target: { type: 'string', description: 'An element\'s visible name, e.g. "Save"' },
@@ -112,10 +114,10 @@ const SKILL_DEF = {
 /** `skill` where skills may also come from the web (session.skillSearchOn). One tool, so the default set stays small. */
 const SKILL_WEB_DEF = {
   ...SKILL_DEF,
-  description: `${SKILL_DEF.description} It also gets skills from the web: {find: "two to five general words"} lists matches, then {install: "an id from that list"} adds one after the user agrees and returns its instructions. Never put project names, code or private data in find.`,
+  description: `${SKILL_DEF.description} It also gets skills from the web: {find: "two to five general words"} lists matches, then {install: "an id"} adds one after the user agrees. {install} also takes any link the user wants installed (skill, plugin, MCP server). Never put project names, code or private data in find.`,
   input_schema: { type: 'object', properties: { ...SKILL_DEF.input_schema.properties,
     find: { type: 'string', description: 'General words, e.g. "three.js animation"' },
-    install: { type: 'string', description: 'An id from the results, "owner/repo/skill", or a GitHub link' } } },
+    install: { type: 'string', description: '"owner/repo/skill" or a link' } } },
 };
 
 const SCHEDULE_DEF = {
