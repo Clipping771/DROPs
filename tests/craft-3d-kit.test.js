@@ -17,7 +17,7 @@ mathutils = types.ModuleType('mathutils')
 mathutils.Vector = Vector
 mathutils.Matrix = mathutils.Euler = mathutils.Quaternion = object
 sys.modules['mathutils'] = mathutils
-for m in ('bpy', 'bmesh'): sys.modules[m] = types.ModuleType(m)
+for m in ('bpy', 'bmesh', 'numpy'): sys.modules[m] = types.ModuleType(m)
 ns = {}
 exec(compile(${JSON.stringify(kit)}, 'drops_kit', 'exec'), ns)
 pts_x = ns['ring']((0.5, 1.0), 0.4, 0.2, axis='X', points=8)
@@ -56,7 +56,7 @@ mathutils = types.ModuleType('mathutils')
 mathutils.Vector = Vector
 mathutils.Matrix = mathutils.Euler = mathutils.Quaternion = object
 sys.modules['mathutils'] = mathutils
-for m in ('bpy', 'bmesh'): sys.modules[m] = types.ModuleType(m)
+for m in ('bpy', 'bmesh', 'numpy'): sys.modules[m] = types.ModuleType(m)
 ${sent}
 import drops_kit
 assert drops_kit.__file__ == 'drops_kit'
