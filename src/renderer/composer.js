@@ -208,6 +208,7 @@ const SLASH = [
   { k: '/ship', d: 'Review, resolve conflicts, fix CI, and ready PR to ship', run: () => sendText('Run the full DROPs Ship workflow using the deterministic `ship_check` tool:\n1. Call `ship_check` first to inspect git conflicts, security/policy rules (`.drops/ship-policy.json`), and open GitHub PR/CI status.\n2. Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch. Resolve any merge conflicts or conflict markers cleanly.\n3. Fix every blocker and address policy warnings (add/update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally.\n4. Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`; if `gh` is missing or unauthenticated, tell me how to sign in without asking for a token), and inspect `gh pr checks`. For any failing CI check, read `gh run view <run-id> --log-failed`, fix the root cause locally, re-verify, commit, and push until CI passes.\n5. Run `ship_check` one final time. If `Auto-Approve: YES` in `ship_check`, approve the PR (`gh pr review --approve`). Report the PR link, CI status, and deterministic `ship_check` verdict. Do not merge unless I explicitly asked to merge.') },
   { k: '/commit', d: 'Write a commit message and commit', run: () => { Panels.showSide('scm'); Panels.generateCommitMessage(); } },
   { k: '/new', d: 'Start a new session', run: () => newSession() },
+  { k: '/fork', d: 'Branch this conversation into a new session', run: () => forkCurrentSession() },
   { k: '/trash-project', d: 'Choose how to remove the open project folder', run: (args) => {
     if (args) return toast('Open the project you want to remove, then use /trash-project without a path.');
     return trashCurrentProject();
@@ -553,6 +554,11 @@ async function forkSession(v) {
   await openSession(r.id);
   Panels.renderSessions();
   toast('Forked: a new session with this conversation');
+}
+async function forkCurrentSession() {
+  const v = currentView();
+  if (!v || v.busy) { toast(v ? 'Wait for the agent to finish' : 'No session'); return; }
+  return forkSession(v);
 }
 async function compactNow() {
   const v = currentView();
