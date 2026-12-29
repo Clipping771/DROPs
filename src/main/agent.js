@@ -1578,7 +1578,7 @@ class AgentSession {
   // ---------- scheduled tasks ----------
   async runSchedule(u, meta, opts) {
     const a = String(u.input.action || 'list');
-    meta.summary = a === 'create' ? `create ${u.input.name || ''}`.trim() : a === 'delete' ? `delete ${u.input.id || ''}` : 'list';
+    meta.summary = a === 'create' ? `create ${u.input.name || ''}`.trim() : ['delete', 'change'].includes(a) ? `${a} ${u.input.id || ''}` : 'list';
     this.emit('tool-start', { id: u.id, name: 'schedule', input: u.input, summary: meta.summary });
     const done = (text, ok) => { meta.status = ok ? 'done' : 'error'; meta.output = text; this.emit('tool-end', { id: u.id, ok, output: text }); return { type: 'tool_result', tool_use_id: u.id, content: text, ...(ok ? {} : { is_error: true }) }; };
     const api = this.deps.schedules;
@@ -1593,6 +1593,22 @@ class AgentSession {
       if (r.decision === 'deny') return done(`The user kept it.${r.feedback ? ` Their words: ${r.feedback}` : ''}`, false);
       api.remove(s.id);
       return done(`Deleted "${s.name}".`, true);
+    }
+    if (a === 'change') {
+      const old = api.list().find((x) => x.id === u.input.id);
+      if (!old) return done(`No scheduled task with id "${u.input.id}". ${this.scheduleText(api.list())}`, false);
+      const patch = { id: old.id };
+      for (const k of ['name', 'prompt', 'repeat', 'every', 'time', 'weekday', 'at', 'mode', 'enabled']) if (u.input[k] !== undefined && u.input[k] !== null) patch[k] = u.input[k];
+      if (Object.keys(patch).length === 1) return done('Say what becomes different: name, prompt, repeat, every, time, weekday, at, mode or enabled.', false);
+      const sch = require('./schedule');
+      let next; try { next = sch.normalize(patch, old, { allowDue: patch.enabled === false }); } catch (e) { return done(e.message, false); }
+      const what = `${sch.describe(next)}${next.enabled ? '' : ', paused'} (${next.mode})${next.prompt !== old.prompt ? `: ${next.prompt.slice(0, 160)}` : ''}`;
+      const r = await this.askPermission(u, { kind: 'schedule', summary: `Change the scheduled task "${old.name}" (${old.when}${old.enabled === false ? ', paused' : ''}) to "${next.name}" ${what}` }, false, 'Scheduled tasks run by themselves later');
+      if (r.decision === 'deny') return done(`The user left it as it was.${r.feedback ? ` Their words: ${r.feedback}` : ''}`, false);
+      try {
+        const saved = api.save(patch);
+        return done(`Changed "${saved.name}": ${saved.when}${saved.enabled ? `. Next run: ${new Date(saved.nextRun).toLocaleString()}` : ', paused'}.`, true);
+      } catch (e) { return done(e.message, false); }
     }
     if (a !== 'create') return done(`Unknown action "${a}".`, false);
     let s;
