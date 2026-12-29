@@ -394,3 +394,13 @@ test('an approved plan of plain sentences is carried out by the model itself, ho
     });
   }
 });
+
+test('a request in Banglish is found again in Bangla letters or English', () => {
+  const { unseenAsks } = require('../src/main/plan-quality'), { finder } = require('../src/main/banglish');
+  const page = '<h1>দোকানের হিসাব</h1> আজকের লাভ, মোট বিক্রি, মোট খরচ, টাকা যোগ করুন';
+  for (const word of ['bikri', 'khoroch', 'labh', 'hisab', 'hishab', 'dokaner', 'taka', 'ajker']) assert.equal(finder(page)(word), true, word);
+  for (const word of ['grahok', 'talika', 'chobi', 'mash', 'notun']) assert.equal(finder(page)(word), false, word);
+  assert.equal(finder('const sales = [];')('bikri'), true);
+  assert.equal(finder('function show() {}')('dekhao'), false, 'an order names nothing');
+  assert.deepEqual(unseenAsks(['bikri likhbo', 'khoroch likhbo', 'browser bondho korleo thakbe', 'grahoker talika dekhao'], `${page} browser`), ['grahoker talika dekhao'], 'only what is really missing');
+});

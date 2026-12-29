@@ -111,7 +111,9 @@ function unseenAsks(asks, work) {
   // "list notes, search notes, export notes": the word they share says nothing about any one of them.
   const all = (asks || []).map((ask) => words(ask)), shared = (word) => all.filter((own) => own.has(word)).length > Math.max(1, all.length / 2);
   const judged = (asks || []).map((ask) => ({ ask, own: [...words(ask)].filter((word) => /^[a-z0-9]+$/.test(word) && !SYNTAX.test(word) && !shared(word)) })).filter((x) => x.own.length);
-  const unseen = judged.filter((x) => !x.own.some((word) => text.includes(word)));
+  const banglish = require('./banglish'), inBangla = banglish.isBanglish((asks || []).join(' ')) ? banglish.finder(text) : () => false;
+  const unseen = judged.filter((x) => !x.own.some((word) => text.includes(word))
+    && !(x.ask.toLowerCase().match(/[a-z]{3,}/g) || []).some((word) => x.own.includes(word.slice(0, 5)) && inBangla(word)));
   return unseen.length < judged.length ? unseen.map((x) => x.ask) : [];
 }
 

@@ -77,4 +77,29 @@ function instead(answer) {
   return kinds(prose(answer), HINDI) ? ` These words of your answer are Hindi; say in Bangla: ${used.map((w) => `${w} -> ${INSTEAD[w]}`).join('; ')}.` : '';
 }
 
-module.exports = { isBanglish, meanings, note, instead, wrongLanguage };
+// The consonants of a word: "khoroch" and "খরচ" are both k-r-c. Vowels and the h of kh, sh, bh are written in many ways.
+const SOUND = Object.fromEntries(Object.entries({ k: 'কখ', g: 'গঘ', n: 'ঙংঞণন', c: 'চছ', j: 'জঝয', t: 'টঠতথৎ', d: 'ডঢদধ', p: 'পফ', b: 'বভ', m: 'ম', r: 'র', l: 'ল', s: 'শষস', h: 'হ' }).flatMap(([sound, letters]) => [...letters].map((c) => [c, sound])));
+const LATIN = { q: 'k', x: 'k', z: 'j', f: 'p', v: 'b' };
+const once = (s) => s.replace(/(.)\1+/g, '$1');
+const soundsLatin = (word) => once(word.toLowerCase().replace(/ng/g, 'n').replace(/([kgcjtdpbs])h+/g, '$1').replace(/[qxzfv]/g, (c) => LATIN[c]).replace(/[^bcdghjklmnprst]/g, ''));
+const soundsBangla = (word) => once([...word.normalize('NFC').replace(/্য/g, '').replace(/ড়|ঢ়|ড\u09BC|ঢ\u09BC/g, 'র').replace(/য়|য\u09BC/g, '')].map((c) => SOUND[c] || '').join(''));
+
+/** Words of any request; they name no thing: do, show, give, will be, this, all. */
+const ORDER = /^(?:kor|dekha|dekhb|likh|lekh|bana|banb|hobe|hoy|thak|lag|dao|dib|day|rakh|jeno|jonno|ekta|egula|oita|eita|shob|sob|shudhu|sudhu|kichu|kisu|theke|diye|amar|tomar|amake|abar|ekhon)/;
+
+/**
+ * Tells whether a Banglish word is in a text that has it in Bangla letters or in English: "bikri" is in "মোট বিক্রি" and in
+ * "sales". Two consonants must be the whole word, more of them its beginning ("dokan" is in "দোকানের").
+ */
+function finder(text) {
+  const said = String(text || '').toLowerCase(), sounds = new Set((said.match(/[\u0980-\u09FF]+/g) || []).map(soundsBangla));
+  return (word) => {
+    if (ORDER.test(word)) return false;
+    const english = Object.hasOwn(MEANS, word) ? MEANS[word].split(/[^a-z]+/).filter((w) => w.length > 3) : [];
+    if (english.some((w) => said.includes(w.replace(/s$/, '')))) return true;
+    const own = soundsLatin(word);
+    return own.length > 1 && (sounds.has(own) || (own.length > 2 && [...sounds].some((s) => s.startsWith(own))));
+  };
+}
+
+module.exports = { finder, isBanglish, meanings, note, instead, wrongLanguage };

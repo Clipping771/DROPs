@@ -614,9 +614,11 @@ async function retryTransientServerCutoff(session, t, err) {
     || TRANSIENT_CUTOFF_RE.test(String(err?.code || '') + ' ' + String(err?.message || ''))
   );
   if (!isTransient) return false;
-  run.serverCutoffRetries = (run.serverCutoffRetries || 0) + 1;
+  const drafted = err?.code === 'ETHINKDRAFT'; // ended by DROPs, not by the server
+  if (drafted) { run.draftCuts = (run.draftCuts || 0) + 1; run.draftCutsHere = (run.draftCutsHere || 0) + 1; }
+  else run.serverCutoffRetries = (run.serverCutoffRetries || 0) + 1;
   if (run.serverCutoffRetries > 3) return false;
-  session.emit('notice', { transient: true, message: err?.code === 'ETHINKLOOP' ? 'The model was going in circles; asking it to decide with what it has…'
+  session.emit('notice', { transient: true, message: drafted ? 'The model was writing the program in its thoughts; asking it to write the file now…' : err?.code === 'ETHINKLOOP' ? 'The model was going in circles; asking it to decide with what it has…'
     : err?.partialText?.trim() || err?.partialThinking?.trim() ? `Model server cut off (${run.serverCutoffRetries}/3); resuming from where it stopped…`
       : `Model server cut off (${run.serverCutoffRetries}/3); asking again…` });
   const msgs = session.data.messages;
@@ -638,7 +640,7 @@ async function retryTransientServerCutoff(session, t, err) {
     run.smallParts = true;
     last.content.push({ type: 'text', text: SMALL_PARTS });
   }
-  const waitMs = Math.min(1500, 250 * (2 ** (run.serverCutoffRetries - 1)));
+  const waitMs = Math.min(1500, 250 * (2 ** ((run.serverCutoffRetries || 1) - 1)));
   await new Promise((resolve) => {
     const timer = setTimeout(() => resolve(undefined), waitMs);
     signal?.addEventListener?.('abort', () => { clearTimeout(timer); resolve(undefined); }, { once: true });
@@ -649,7 +651,9 @@ async function retryTransientServerCutoff(session, t, err) {
 /** One model request with the system prompt and session-state handoff. Returns the message or CONTINUE. */
 async function requestStep(session, t) {
   const { s, run, signal, text } = t;
-  const answer = followAnswer(signal);
+  // Twice for one answer and eight times in a task; after that the model thinks as it likes.
+  const canWrite = !['plan', 'review', 'spec'].includes(t.opts.mode) && !run.planOnly && !run.noChange && (run.draftCutsHere || 0) < 2 && (run.draftCuts || 0) < 8;
+  const answer = followAnswer(signal, { canWrite });
   try {
     const sections = executionLedgerSections(session.data);
     const inline = inlineConversationContext(session.data.inlineExchanges);
@@ -724,6 +728,7 @@ async function requestStep(session, t) {
     t.jsonRetries = 0;
     run.contextRetries = 0;
     refusedPictures.worked(session, t);
+    run.draftCutsHere = 0;
     run.serverCutoffRetries = 0; // the limit is for a server that stays away, not for four short faults in a long task
     return message;
   } catch (cause) {
