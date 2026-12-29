@@ -61,12 +61,13 @@ function insertAtCursor(s) {
 function updateCtx() {
   const u = currentView()?.data.usage;
   const limit = S.settings?.compactAt || 180000;
-  const pct = u ? Math.min(1, u.context / contextMax()) : 0;
+  const known = contextKnown();
+  const pct = known && u ? Math.min(1, u.context / contextMax()) : 0;
   $('#ctxArc').style.strokeDashoffset = String(94.25 * (1 - pct));
-  $('#ctxArc').style.stroke = u && u.context > limit * 0.85 ? 'var(--warn)' : 'var(--accent)';
+  $('#ctxArc').style.stroke = known && u && u.context > limit * 0.85 ? 'var(--warn)' : 'var(--accent)';
   $('#ctxText').textContent = u ? fmtTok(u.context) : '0';
   $('#ctxRing').hidden = !u?.context;
-  $('#ctxRing').title = u ? `${fmtTok(u.context)} tokens in context · auto-compacts at ${fmtTok(limit)}` : 'Context window used';
+  $('#ctxRing').title = u ? `${fmtTok(u.context)} tokens in context · ${known ? `auto-compacts at ${fmtTok(limit)}` : 'limit not known'}` : 'Context window used';
 }
 
 // attachments

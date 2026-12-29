@@ -163,9 +163,12 @@ const deps = {
   },
   save: (data) => store.saveSession(data),
   getSettings: () => store.getSettings(),
-  rememberContextWindow: (model, limit) => {
-    const learnedContext = { ...(store.getSettings().learnedContext || {}), [model]: { size: limit, at: Date.now() } };
-    store.setSettings({ learnedContext }, {}, { internal: true });
+  rememberContextWindow: (model, limit, kind = 'max') => {
+    const all = store.getSettings().learnedContext || {}, prev = all[model] && typeof all[model] === 'object' ? all[model] : {};
+    const next = kind === 'min'
+      ? { ...prev, min: Math.max(Number(prev.min) || 0, limit), minAt: Date.now() }
+      : { ...prev, size: limit, at: Date.now() };
+    store.setSettings({ learnedContext: { ...all, [model]: next } }, {}, { internal: true });
   },
   getApiKey: () => store.getApiKey(),
   getGeminiKey: () => store.getGeminiKey(),
@@ -955,7 +958,11 @@ handle('app:info', async (force = false) => {
   // Keep the Local group visible with a status line, so users know why it's empty and how to fix it.
   if (!local.length && OLLAMA_HINT[ollamaState]) local.push({ id: '__ollama:' + ollamaState, label: OLLAMA_HINT[ollamaState], provider: 'Local (Ollama)', disabled: ollamaState !== 'stopped', action: ollamaState === 'stopped' ? 'start-ollama' : null });
   else if (local.length && local.every((m) => m.cloud)) local.push({ id: '__ollama:onlycloud', label: 'Only cloud models installed — download a free local model in Settings', provider: 'Local (Ollama)', disabled: true });
-  const withCtx = (m) => (m.id && !m.id.startsWith('__') && m.id !== 'auto' && m.id !== 'fusion' ? { ...m, context: providers.contextWindow(m.id, s) } : m);
+  const withCtx = (m) => {
+    if (!m.id || m.id.startsWith('__') || m.id === 'auto' || m.id === 'fusion') return m;
+    const info = providers.contextInfo(m.id, s);
+    return { ...m, context: info.window, contextKnown: info.known, compactsAt: providers.compactFrom(m.id, s) };
+  };
   return { models: [...auto, ...claude, ...gem, ...other, ...local].map(withCtx), efforts: providers.EFFORTS, version: app.getVersion(), theme: effectiveTheme(), platform: process.platform };
 });
 
