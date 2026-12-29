@@ -52,6 +52,7 @@ Use `npm run headless:desktop -- [options]` on a desktop with saved OS-keyring c
   A trusted stdio server runs as local code. Set `"sandbox": true` to require isolation. Linux uses Bubblewrap with read-only access to system runtimes and the optional `cwd` workspace. Windows and macOS use the local Docker engine. Set `sandboxImage` to select a locally installed Docker image on any platform. Docker defaults to `node:22-bookworm`, uses `/workspace` for the optional read-only project mount, and runs the command from inside the image. Both isolated modes disable networking and refuse the launch if isolation is unavailable.
   See [MCP sign-in, prompts and elicitation](#mcp-sign-in-prompts-and-elicitation) below.
 - **Git:** source control panel, AI-written commit messages, and **worktrees**: run several agents in parallel, each on its own branch, then merge with one click.
+- **SDK:** use the agent in your own Node program, with your own tools: `query`, `run` and `tool` from `src/sdk.js` ([docs/SDK.md](docs/SDK.md)).
 - **Headless CLI & GitHub PR Agent:** `src/cli.js` with `--json`, `--jsonl` real-time event streaming, `--save` / `--resume <file>`, and exit codes for CI. See `.github/workflows/drops-agent.yml` for automated issue-to-PR workflows.
 
 ### MCP sign-in, prompts and elicitation
