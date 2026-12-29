@@ -44,6 +44,12 @@ test('play: a step in words is one action, and a wrong one says how steps are wr
   for (const bad of ['', 'jump', 'hold ArrowUp', 'wait soon', 'reload now', null]) assert.throws(() => parseStep(bad), /is not a step\. Steps:/, String(bad));
 });
 
+test('play: reading and waiting do not count as having used the app', () => {
+  const { acts } = require('../src/main/browser-play');
+  for (const steps of [undefined, [], ['read #total'], ['wait 1', 'player.x'], ['reload'], ['nonsense here']]) assert.equal(acts(steps), false, String(steps));
+  for (const steps of [['read #total', 'click Save'], 'press Enter', ['fill #name = Ana'], ['reload', 'press a']]) assert.equal(acts(steps), true, String(steps));
+});
+
 test('play: does a whole path and shows in numbers what moved, what stopped and what never changed', { timeout: 90_000 }, async (t) => {
   if (!browser.available()) return t.skip('playwright-core not installed');
   const web = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end(GAME); });
@@ -69,7 +75,11 @@ test('play: does a whole path and shows in numbers what moved, what stopped and 
     assert.match(again.text, /"click Nowhere at all" could not be done/);
     assert.match(again.issue, /could not be done/);
     assert.equal(x(again.text, 'reload'), 10, 'the same list starts from a clean page');
-    await assert.rejects(browser.act(k, { action: 'play', steps: [] }), /play needs steps[\s\S]*use action "screenshot" with device "phone"/);
+    // No steps: the values are read once and nothing is called played. Three such calls used to end the whole task.
+    const only = await browser.act(k, { action: 'play', read: ['player.stuck', '#score'] });
+    assert.match(only.text, /Nothing was played: there was no step/);
+    assert.match(only.text, /^\(start\) \| [\d.]+ \| 5 \| \d+$/m);
+    assert.match((await browser.act(k, { action: 'play', steps: [] })).text, /Nothing was played[\s\S]*Steps: "click <target>"/);
     const set = await browser.act(k, { action: 'play', steps: ['player.x = 77; localStorage.setItem("a", "1")', 'click Start', 'hold ArrowRight 0.3', 'run location.reload()', 'run nope()', 'press a'], read: ['player.x', "localStorage.getItem('a') === '1'"] });
     assert.ok(x(set.text, 'hold ArrowRight 0.3') > 77, 'a state is set once and the app goes on from it: ' + set.text);
     assert.equal(x(set.text, 'run location.reload()'), 10);

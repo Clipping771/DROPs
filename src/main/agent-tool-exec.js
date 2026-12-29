@@ -400,8 +400,9 @@ async function trackBrowser(session, { u, run, ctx }, res, isError, text) {
   else if (!isError && page && run.uiIssue && run.issueOnLoad?.page === page && run.issueOnLoad.gen !== run.cross?.gen) run.uiIssue = null;
   else if (!isError && !res?.still && ['click', 'double_click', 'press'].includes(u.input.action)) run.uiIssue = null;
   // A plain site has no tests or build: using the page and seeing it work is its real check.
-  if (!isError && ['click', 'double_click', 'press', 'fill', 'play'].includes(u.input.action)) run.pageUsed = true;
-  if (!isError && !issue && u.input.action === 'play') { run.played = true; run.uiIssue = null; } // the whole path ran
+  const played = u.input.action === 'play' && require('./browser-play').acts(u.input.steps); // only reading is not using
+  if (!isError && (played || ['click', 'double_click', 'press', 'fill'].includes(u.input.action))) run.pageUsed = true;
+  if (!isError && !issue && played) { run.played = true; run.uiIssue = null; } // the whole path ran
   if (run.edited && run.pageUsed && !run.uiDirty && !run.uiIssue && !run.diagErrors?.size && session.isStaticSite?.()
     && !session.settings?.().requireVerification && [...run.editedFiles].every((f) => /\.(?:html?|css|m?js|json|svg|md|txt)$/i.test(f))) run.verifiedAfterEdit = true;
 }
