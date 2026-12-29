@@ -3,10 +3,10 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { AgentSession } = require('../src/main/agent');
-const { repeatsItself } = require('../src/main/partial-answer');
+const { draftsCode, repeatsItself } = require('../src/main/partial-answer');
 
 /** A session whose model gives the scripted answers; each gets the request and may stream before it fails. */
-async function run(t, answers) {
+async function run(t, answers, mode = 'ask') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-partial-')), asked = [], notices = [];
   const data = { id: 'p', title: 'P', projectDir: dir, messages: [], turns: [], usage: { input: 0, output: 0, cost: 0 } };
   const session = new AgentSession(data, { send: (_id, type, p) => { if (type === 'notice') notices.push(p?.message || ''); }, save: () => {}, getSettings: () => ({ autoVerify: false }) });
@@ -15,7 +15,7 @@ async function run(t, answers) {
     asked.push(JSON.stringify(request.messages));
     return answers[Math.min(asked.length, answers.length) - 1](request);
   };
-  await session.send('Write the glob matcher', { model: 'claude-haiku-4-5', effort: 'low', mode: 'ask' });
+  await session.send('Write the glob matcher', { model: 'claude-haiku-4-5', effort: 'low', mode });
   return { asked, notices, data };
 }
 const cut = () => Object.assign(new Error('Provider timed out (maximum-duration after 900s).'), { status: 408, partialStream: true });
@@ -55,6 +55,34 @@ test('a model that thinks in circles is stopped and told so; long, varied thinki
   assert.match(notices.join(), /going in circles/);
 });
 
+
+test('a program written in the thoughts is stopped and goes into its file; plain thinking and small sketches are left alone', async (t) => {
+  const plan = 'The page keeps its bookings in one JSON file. ' + Array.from({ length: 30 }, (_, i) => `Rule ${i}: overlap number ${i * 3} is checked before saving.`).join(' ') + '\n';
+  const code = (n) => Array.from({ length: n }, (_, i) => `  const slot${i} = freeSlots(day, ${i});\n  if (slot${i}.length) {\n    rows.push(slot${i}[0]);\n  }`).join('\n') + '\n';
+  const words = Array.from({ length: 400 }, (_, i) => `Point ${i}: a booking of ${i} minutes ends before the shop closes, so it may stay.`).join('\n');
+  assert.equal(draftsCode(plan + code(200)), true);
+  assert.equal(draftsCode(words), false, 'long, but thoughts');
+  assert.equal(draftsCode(words + code(15)), false, 'a sketch of 60 lines');
+  assert.equal(draftsCode(code(30)), false, 'short');
+
+  const drafts = (all) => ({ emit, signal }) => new Promise((ok, fail) => {
+    signal.addEventListener('abort', () => fail(new Error('aborted')), { once: true });
+    for (let i = 0; i < all.length && !signal.aborted; i += 1000) emit('thinking-delta', { index: 0, text: all.slice(i, i + 1000) });
+    if (!signal.aborted) ok(done());
+  });
+  const long = plan + code(300);
+  const { asked, notices, data } = await run(t, [drafts(long), done]);
+  assert.equal(asked.length, 2);
+  assert.match(asked[1], /keeps its bookings in one JSON file[\s\S]*\[\.\.\.\][\s\S]*freeSlots[\s\S]*Write the first file now/);
+  assert.match(notices.join(), /in its thoughts; asking it to write the file now/);
+  assert.equal(data.messages.at(-1).content[0].text, 'Done.');
+  // A model that cannot do otherwise is left alone after the second time, and the task does not fail.
+  const stubborn = await run(t, [drafts(long)]);
+  assert.equal(stubborn.asked.length, 3);
+  assert.equal(stubborn.data.messages.at(-1).content[0].text, 'Done.');
+  const planning = await run(t, [drafts(long)], 'plan');
+  assert.equal(planning.asked.filter((x) => /in your thoughts/.test(x)).length, 0, 'a plan writes no files');
+});
 
 test('a cut after a long silence asks for short tool calls, once; a quick cut does not', async (t) => {
   const real = Date.now;

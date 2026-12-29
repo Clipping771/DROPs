@@ -71,7 +71,7 @@ function summary(name, values) {
  */
 async function play(page, { steps, read, locate, signal }) {
   const todo = (Array.isArray(steps) ? steps : [steps]).filter((s) => s !== undefined && s !== '');
-  if (!todo.length) throw new Error(`play needs steps. ${HELP}`);
+  if (!todo.length) throw new Error(`play needs steps. ${HELP} Only to look at the page, on a phone too, use action "screenshot" with device "phone" instead.`);
   if (todo.length > MAX_STEPS) throw new Error(`play takes at most ${MAX_STEPS} steps in one call.`);
   const parsed = todo.map(parseStep), list = parsed.filter((s) => s.kind !== 'read');
   const reads = [...new Set([...(Array.isArray(read) ? read : read ? [read] : []).map(String), ...parsed.filter((s) => s.kind === 'read').map((s) => s.code)])].slice(0, MAX_READS);
