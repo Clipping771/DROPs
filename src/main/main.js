@@ -1822,6 +1822,11 @@ handle('session:export', async (id, format = 'md') => {
   if (format === 'html') shell.openExternal(require('url').pathToFileURL(r.filePath).href);
   return r.filePath;
 });
+handle('session:context', async (id, model) => {
+  const a = getAgent(id);
+  if (!a) return { error: 'Session not found.' };
+  return require('./context-breakdown').contextBreakdown(a, model);
+});
 
 // ---------- agent & tasks ----------
 handle('agent:send', async (id, text, opts, images, extra = {}) => {
