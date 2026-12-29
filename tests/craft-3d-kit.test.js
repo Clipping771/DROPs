@@ -67,3 +67,9 @@ print('INSPECT_OK')
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /INSPECT_OK/);
 });
+
+test('craft-3d-kit exports collision() helper and save(..., fbx=...) with Unity axes', () => {
+  assert.match(kit, /def collision\(what, name=None, into='Collision'\):/);
+  assert.match(kit, /def save\(blend=None, glb=None, collection=None, fbx=None\):/);
+  assert.match(kit, /bpy\.ops\.export_scene\.fbx\(.*axis_forward='-Z'.*axis_up='Y'.*bake_space_transform=True/);
+});
