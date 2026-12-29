@@ -30,3 +30,12 @@ test('every word is one point that can be seen, and all points hang together', (
     assert.equal(seen.size, w.length, `${name}: no word stands alone`);
   }
 });
+
+test('a long time is told in hours and minutes, never as 352 minutes', () => {
+  const read = (f) => require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/renderer', f), 'utf8');
+  const fmtElapsed = new Function(`${/^function fmtElapsed.*$/m.exec(read('app.js'))[0]}; return fmtElapsed;`)();
+  const said = [0, 42, 59.6, 425, 3599, 3600, 352 * 60 + 26, 26 * 3600].map((s) => fmtElapsed(s * 1000));
+  assert.deepEqual(said, ['0s', '42s', '1m 00s', '7m 05s', '59m 59s', '1h 00m', '5h 52m', '26h 00m']);
+  // one way for all of them: the line under an answer said "19000s"
+  for (const file of ['chat-activity.js', 'panels.js']) assert.doesNotMatch(read(file), /\$\{(?:metrics\.seconds|secs|dur|s)\}s`/, file);
+});

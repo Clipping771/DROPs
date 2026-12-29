@@ -816,7 +816,8 @@ function setWorking(v, on, label = 'Working') {
     if (!on) { const cur = $('#browserBody .bp-agent-cursor'); if (cur) cur.hidden = true; }
   }
 }
-function fmtElapsed(ms) { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; }
+/** How long something took, the same everywhere: 42s, 7m 05s, 5h 52m. */
+function fmtElapsed(ms) { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`; }
 function tickWorking(v) {
   if (!v.working || v.el.hidden) return;
   const out = Math.max(0, (v.data.usage?.output || 0) - (v.turnStartOut || 0));
