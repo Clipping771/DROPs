@@ -244,6 +244,7 @@ async function runHeadless(o, { print = /** @type {(...args: any[]) => void} */ 
     for (const st of await mcp.sync(servers)) print('notice', `MCP ${st.name}: ${st.status}${st.error ? ' — ' + st.error : ` (${st.tools.length} tools)`}`);
   }
 
+  if (o.tools?.length) await require('./sdk').connectTools(mcp ||= new McpManager(), o.tools);
   const result = { errors: [], notices: [], tools: 0, toolErrors: 0, questions: 0, approvalRequests: 0, models: new Set(), stoppedByLimit: false };
   let agent;
   const approvalSignal = new AbortController();
