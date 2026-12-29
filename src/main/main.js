@@ -187,6 +187,15 @@ const deps = {
     save: (input) => saveSchedule(input),
     remove: (id) => deleteSchedule(id),
   },
+  // The agent's `drops_settings` tool; what it may touch is listed in own-settings.js.
+  ownSettings: {
+    get: () => store.getSettings(),
+    set: async (patch) => {
+      const s = await store.setSettingsAsync(patch);
+      if (patch.theme !== undefined) { const t = applyTheme(patch.theme); if (win && !win.isDestroyed()) win.webContents.send('theme:changed', t); }
+      return s;
+    },
+  },
   // What the agent adds from a link the user gave (install-link.js).
   installs: {
     get dataDir() { return store.getDataDir(); },

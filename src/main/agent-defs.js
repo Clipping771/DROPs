@@ -107,7 +107,7 @@ const COMPUTER_DEF = {
 
 const SKILL_DEF = {
   name: 'skill',
-  description: 'Load a skill: written instructions for a kind of task (a house style, a release process, a checklist), listed under "Skills" in your instructions. Call it with the skill name before starting a task that matches its description, then follow it. A skill may point to its own files (templates, scripts): read them with {name, file}. A long one comes in parts: ask for the next with {name, part: 2}.',
+  description: 'Load a skill: written instructions for a kind of task (a house style, a release process, a checklist), listed under "Skills" in your instructions. Call it with the skill name before starting a task that matches its description, then follow it. A skill may point to its own files (templates, scripts): read them with {name, file}. A long one comes in parts: {name, part: 2} is the next.',
   input_schema: { type: 'object', properties: { name: { type: 'string' }, file: { type: 'string', description: 'A file inside the skill folder, e.g. "template.md"' }, part: { type: 'integer', description: 'Next part of a long skill or file' } }, required: ['name'] },
 };
 
@@ -118,6 +118,12 @@ const SKILL_WEB_DEF = {
   input_schema: { type: 'object', properties: { ...SKILL_DEF.input_schema.properties,
     find: { type: 'string', description: 'General words, e.g. "three.js animation"' },
     install: { type: 'string', description: '"owner/repo/skill" or a link' } } },
+};
+
+const DROPS_SETTINGS_DEF = {
+  name: 'drops_settings',
+  description: 'Show or change a setting of DROPs itself when the user asks for it (theme, language, text size, effort, notifications, checks, ...). Without name: every setting with its value and choices. Never change one the user did not ask about.',
+  input_schema: { type: 'object', properties: { name: { type: 'string' }, value: { type: 'string', description: 'The new value; leave out to read it' } } },
 };
 
 const SCHEDULE_DEF = {
@@ -399,7 +405,7 @@ const RECORD_DECISION_DEF = {
 
 const { VISUAL_DEF } = require('./visual');
 const { SHOW_FILES_DEF } = require('./show-files');
-const ALL = [VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
+const ALL = [VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, DROPS_SETTINGS_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
 for (const d of ALL) tools.registerDef(d);
 
-module.exports = { VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };
+module.exports = { VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, DROPS_SETTINGS_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };
