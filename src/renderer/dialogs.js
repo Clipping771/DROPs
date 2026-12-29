@@ -56,7 +56,7 @@ function placeToast() {
 }
 function toast(msg) {
   let t = $('#toast');
-  if (!t) { t = h('div', 'toast'); t.id = 'toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t); const box = $('.composer-wrap'); if (box) new ResizeObserver(placeToast).observe(box); }
+  if (!t) { t = h('div', 'toast'); t.id = 'toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t); const box = $('.composer-wrap'); if (box) new ResizeObserver(placeToast).observe(box, { box: 'border-box' }); }
   t.textContent = msg; t.hidden = false;
   placeToast();
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2600);
