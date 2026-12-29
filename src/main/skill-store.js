@@ -67,9 +67,8 @@ function parseId(id) {
 const safePath = (p) => !/(^|\/)\.\.?(\/|$)|[\\:*?"<>|\u0000-\u001f]|^\//.test(p)
   && !p.split('/').some((s) => /[. ]$/.test(s) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(s));
 
-/** Downloads one skill into memory, pinned to one commit. With several skills and no name, returns `choices` instead. */
-async function fetchSkill(id, opts = {}) {
-  const { source, skill } = parseId(id);
+/** A public repository at its newest commit: its files, one file, or a whole folder in memory. */
+async function openRepo(source, opts = {}) {
   const api = `https://api.github.com/repos/${source}`;
   const commit = (await (await get(`${api}/commits/HEAD`, { ...opts, headers: { accept: 'application/vnd.github.sha' } })).text()).trim();
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('GitHub did not say which version this is.');
@@ -79,6 +78,27 @@ async function fetchSkill(id, opts = {}) {
     const r = await get(`https://raw.githubusercontent.com/${source}/${commit}/${p.split('/').map(encodeURIComponent).join('/')}`, opts);
     return r.bytes ? await r.bytes() : Buffer.from(await r.text(), 'utf8');
   };
+  /** The given files, or all in a folder: programs and names that are not safe are left out and named in `skipped`. */
+  const download = async (dir, only = undefined, what = 'plugin') => {
+    const inside = (only || blobs.filter((f) => !dir || f.path.startsWith(`${dir}/`))).map((f) => ({ ...f, rel: dir ? f.path.slice(dir.length + 1) : f.path }));
+    const skipped = inside.filter((f) => PROGRAM_FILE.test(f.rel) || !safePath(f.rel) || f.rel === RECORD).map((f) => f.rel);
+    const wanted = inside.filter((f) => !skipped.includes(f.rel));
+    const total = wanted.reduce((n, f) => n + (Number(f.size) || 0), 0);
+    if (wanted.length > MAX_FILES || total > MAX_BYTES) throw new Error(`That ${what} is too large (${wanted.length} files, ${(total / 1048576).toFixed(1)} MB).`);
+    const files = [];
+    for (let i = 0; i < wanted.length; i += 8) {
+      files.push(...await Promise.all(wanted.slice(i, i + 8).map(async (f) => ({ path: f.rel, bytes: await raw(f.path) }))));
+    }
+    if (files.reduce((n, f) => n + f.bytes.length, 0) > MAX_BYTES) throw new Error(`That ${what} is too large.`);
+    return { files, skipped };
+  };
+  return { commit, blobs, raw, download };
+}
+
+/** Downloads one skill into memory, pinned to one commit. With several skills and no name, returns `choices` instead. */
+async function fetchSkill(id, opts = {}) {
+  const { source, skill } = parseId(id);
+  const { commit, blobs, raw, download } = await openRepo(source, opts);
   const dirs = blobs.filter((f) => /(^|\/)SKILL\.md$/i.test(f.path)).map((f) => ({ file: f.path, dir: path.posix.dirname(f.path) }))
     .sort((a, b) => a.file.length - b.file.length);
   if (!dirs.length) throw new Error('That repository has no skill (no SKILL.md).');
@@ -97,17 +117,9 @@ async function fetchSkill(id, opts = {}) {
   }
   // A skill at the top of a repository shares it with other things: take the usual skill folders only.
   const root = hit.dir === '.';
-  const inside = blobs.filter((f) => (root ? f.path === hit.file || /^(?:scripts|references?|assets|templates|data|examples)\//i.test(f.path) : f.path.startsWith(`${hit.dir}/`)))
-    .map((f) => ({ ...f, rel: root ? f.path : f.path.slice(hit.dir.length + 1) }));
-  const skipped = inside.filter((f) => PROGRAM_FILE.test(f.rel) || !safePath(f.rel) || f.rel === RECORD).map((f) => f.rel);
-  const wanted = inside.filter((f) => !skipped.includes(f.rel));
-  const total = wanted.reduce((n, f) => n + (Number(f.size) || 0), 0);
-  if (wanted.length > MAX_FILES || total > MAX_BYTES) throw new Error(`That skill is too large (${wanted.length} files, ${(total / 1048576).toFixed(1)} MB).`);
-  const files = [];
-  for (let i = 0; i < wanted.length; i += 8) {
-    files.push(...await Promise.all(wanted.slice(i, i + 8).map(async (f) => ({ path: f.path === hit.file ? 'SKILL.md' : f.rel, bytes: await raw(f.path) }))));
-  }
-  if (files.reduce((n, f) => n + f.bytes.length, 0) > MAX_BYTES) throw new Error('That skill is too large.');
+  const inside = blobs.filter((f) => (root ? f.path === hit.file || /^(?:scripts|references?|assets|templates|data|examples)\//i.test(f.path) : f.path.startsWith(`${hit.dir}/`)));
+  const { files, skipped } = await download(root ? '' : hit.dir, inside, 'skill');
+  files.find((f) => f.path.toLowerCase() === 'skill.md').path = 'SKILL.md';
   const main = files.find((f) => f.path === 'SKILL.md').bytes.toString('utf8');
   const parsed = parseSkill(main, root ? path.posix.basename(source) : path.posix.basename(hit.dir));
   if (!parsed) throw new Error('Its SKILL.md is empty.');
@@ -165,4 +177,4 @@ function removeSkill(name, userDir) {
   return true;
 }
 
-module.exports = { KNOWN_PUBLISHERS, searchSkills, parseId, fetchSkill, installConflict, installSkill, installedSkills, removeSkill, reviewFiles };
+module.exports = { get, openRepo, KNOWN_PUBLISHERS, searchSkills, parseId, fetchSkill, installConflict, installSkill, installedSkills, removeSkill, reviewFiles };

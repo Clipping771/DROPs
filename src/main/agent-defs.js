@@ -113,10 +113,10 @@ const SKILL_DEF = {
 /** `skill` where skills may also come from the web (session.skillSearchOn). One tool, so the default set stays small. */
 const SKILL_WEB_DEF = {
   ...SKILL_DEF,
-  description: `${SKILL_DEF.description} It also gets skills from the web: {find: "two to five general words"} lists matches, then {install: "an id from that list"} adds one after the user agrees and returns its instructions. Never put project names, code or private data in find.`,
+  description: `${SKILL_DEF.description} It also gets skills from the web: {find: "two to five general words"} lists matches, then {install: "an id"} adds one after the user agrees. {install} also takes any link the user wants installed (skill, plugin, MCP server). Never put project names, code or private data in find.`,
   input_schema: { type: 'object', properties: { ...SKILL_DEF.input_schema.properties,
     find: { type: 'string', description: 'General words, e.g. "three.js animation"' },
-    install: { type: 'string', description: 'An id from the results, "owner/repo/skill", or a GitHub link' } } },
+    install: { type: 'string', description: '"owner/repo/skill" or a link' } } },
 };
 
 const SCHEDULE_DEF = {
