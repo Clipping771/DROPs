@@ -89,7 +89,7 @@ function stepsGroup(parent) {
       const waiting = cards.some((c) => c.classList.contains('waiting'));
       const lastThink = thinks[thinks.length - 1];
       const secs = thinks.reduce((n, t) => n + Number(t.dataset.secs || 0), 0);
-      const thought = !thinks.length ? '' : lastThink.dataset.heading ? lastThink.dataset.heading.replace(/^./, (c) => c.toLowerCase()) : secs ? `thought for ${secs}s` : 'thought';
+      const thought = !thinks.length ? '' : lastThink.dataset.heading ? lastThink.dataset.heading.replace(/^./, (c) => c.toLowerCase()) : secs ? `thought for ${fmtElapsed(secs * 1000)}` : 'thought';
       const phrase = stepsPhrase(cards, thought);
       const waitFor = cards.some((c) => c.classList.contains('waiting') && c.dataset.name !== 'ask_user') ? 'approval' : 'answer';
       $('.steps-sum', head).textContent = waiting ? (phrase ? `${phrase} · waiting for your ${waitFor}` : `Waiting for your ${waitFor}`) : phrase || (cards.length || hasNotes ? 'Activity' : 'Thinking');
@@ -160,7 +160,7 @@ function setThinkInfo(el, text, secs) {
   const t = $('.think-title', el);
   if (t) t.textContent = head || (el.classList.contains('is-live') ? 'Thinking…' : 'Thought');
   const meta = $('.think-meta', el);
-  if (meta) meta.textContent = secs != null ? `${secs}s` : (() => { const w = countWords(text); return w ? `${w} words` : ''; })();
+  if (meta) meta.textContent = secs != null ? fmtElapsed(secs * 1000) : (() => { const w = countWords(text); return w ? `${w} words` : ''; })();
 }
 function thinkingEl(text, live) {
   const d = h('details', 'thinking' + (live ? ' is-live' : ''));
@@ -254,7 +254,7 @@ function toolCard(v, id, name, parent) {
   // Elapsed time while a tool runs (shown from 2 s), kept after it ends when it took a while.
   let t0 = 0, timer = null;
   const timeEl = $('.tool-time', head);
-  const fmt = (ms) => { const sec = Math.round(ms / 1000); return sec < 60 ? sec + 's' : Math.floor(sec / 60) + 'm ' + String(sec % 60).padStart(2, '0') + 's'; };
+  const fmt = fmtElapsed;
   const tickTime = (on) => {
     if (on && !timer) { t0 = t0 || Date.now(); timer = setInterval(() => { const ms = Date.now() - t0; if (ms >= 2000) timeEl.textContent = fmt(ms); }, 1000); }
     if (!on && timer) { clearInterval(timer); timer = null; const ms = Date.now() - t0; timeEl.textContent = ms >= 2000 ? fmt(ms) : ''; }
@@ -1208,7 +1208,7 @@ function turnFooterMetrics(metrics) {
   if (!metrics) return footer;
   footer.appendChild(h('span', 'tf-metrics', [
     metrics.at > 0 && messageTime(metrics.at),
-    metrics.seconds > 0 && `${metrics.seconds}s`,
+    metrics.seconds > 0 && fmtElapsed(metrics.seconds * 1000),
     (!metrics.costUnknown || metrics.cost) && fmtCost(metrics.cost),
     Number.isFinite(metrics.context) && `${fmtTok(metrics.context)} context`,
   ].filter(Boolean).join(' · ')));
