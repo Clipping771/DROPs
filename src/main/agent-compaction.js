@@ -60,10 +60,12 @@ async function compactSession(session, opts, signal, reason, { inTurn = false } 
   if (hooks.some((h) => h.event === 'PreCompact')) {
     const r = await require('./hooks').runHooks(hooks, 'PreCompact', session.hookPayload({ reason, messages: head.length, inTurn }), { cwd: session.data.projectDir, signal });
     for (const n of r.notes) session.emit('notice', { message: `Hook: ${n}` });
-    if (r.blocked) {
+    // Only the user's own /compact can be held back: without the automatic one a long chat no longer fits into the model.
+    if (r.blocked && reason === 'manual') {
       session.emit('notice', { message: `Compaction cancelled by PreCompact hook: ${r.reason}` });
       return false;
     }
+    if (r.blocked) r.context.push(r.reason);
     if (r.context.length) preCompactNote = `\n\n<pre_compact_hook>\n${r.context.join('\n\n')}\n</pre_compact_hook>`;
   }
   session.emit('compact-start', { reason, messages: head.length });

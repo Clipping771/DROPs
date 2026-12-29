@@ -12,6 +12,10 @@
 //   PreToolUse        before a tool; exit 2 (or stdout {"decision":"block","reason":...}) blocks it
 //   PostToolUse       after a tool; stdout is added to the result; exit 2 sends stderr back to the agent
 //   Stop              when the agent wants to finish; exit 2 sends stderr back and the agent goes on
+//   SubagentStop      the same for a sub-agent
+//   PreCompact        before the chat is summed up; stdout goes into the summary; exit 2 holds back a /compact of the user
+//   Notification      DROPs asks something or has ended (notification_type: question, permission, idle); cannot block
+//   SessionEnd        the chat is closed (at most 5 seconds); cannot block
 // Each command gets the event as JSON on stdin, and DROPS_EVENT / DROPS_PROJECT_DIR in its environment.
 const { spawn } = require('child_process');
 const crypto = require('crypto');
@@ -27,6 +31,7 @@ const EVENTS = [
   'PreCompact',
   'SubagentStop',
   'Notification',
+  'SessionEnd',
 ];
 
 /** Normalizes one config object into [{event, matcher, command, timeout, source}]. */

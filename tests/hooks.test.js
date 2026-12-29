@@ -139,18 +139,20 @@ test('hooks: project hooks need approval and Full auto skips untrusted hooks', a
 test('hooks: PreCompact, SubagentStop, and Notification lifecycle events', async () => {
   const dir = project({
     'substop.js': "const fs = require('fs'); const p = 'substop.count'; const n = fs.existsSync(p) ? Number(fs.readFileSync(p, 'utf8')) : 0; fs.writeFileSync(p, String(n + 1)); if (n === 0) { process.stderr.write('Check one more file'); process.exit(2); }",
+    'end.js': "require('fs').writeFileSync('ended', JSON.parse(require('fs').readFileSync(0, 'utf8')).event);",
     'notify.js': "const fs = require('fs'); const d = JSON.parse(fs.readFileSync(0, 'utf8')); fs.appendFileSync('notify.log', d.notification_type + ':' + d.message + '\\n');",
-    'precompact.js': "const fs = require('fs'); const d = JSON.parse(fs.readFileSync(0, 'utf8')); if (d.reason === 'block-me') { process.stderr.write('Hold compaction'); process.exit(2); } console.log('Keep auth invariant');",
+    'precompact.js': "const fs = require('fs'); const d = JSON.parse(fs.readFileSync(0, 'utf8')); if (fs.existsSync('hold')) { process.stderr.write('Hold compaction'); process.exit(2); } console.log('Keep auth invariant');",
   });
   const hooks = {
     hooks: {
       PreCompact: [{ command: 'node precompact.js' }],
       SubagentStop: [{ command: 'node substop.js' }],
       Notification: [{ command: 'node notify.js' }],
+      SessionEnd: [{ command: 'node end.js' }],
     },
   };
   const parsed = parseHooks(hooks, 'user');
-  assert.equal(parsed.length, 3);
+  assert.equal(parsed.length, 4);
 
   const { agent, data } = agentWith(dir, [
     { tool: 'task', input: { description: 'check code', prompt: 'inspect' } },
@@ -182,11 +184,19 @@ test('hooks: PreCompact, SubagentStop, and Notification lifecycle events', async
       { role: 'user', content: [{ type: 'text', text: 'u3' }] },
       { role: 'assistant', content: [{ type: 'text', text: 'a3' }] },
     );
-    const blocked = await agent.compact({ model: 'claude-opus-5-5' }, new AbortController().signal, 'block-me');
+    fs.writeFileSync(path.join(dir, 'hold'), '');
+    const blocked = await agent.compact({ model: 'claude-opus-5-5' }, new AbortController().signal, 'manual');
     assert.equal(blocked, false);
-    const ok = await agent.compact({ model: 'claude-opus-5-5' }, new AbortController().signal, 'manual');
-    assert.equal(ok, true);
-    assert.match(compactPrompts[0], /Keep auth invariant/);
+    // The automatic one goes on: a chat that does not fit any more would only fail.
+    const kept = data.messages.map((m) => m); data.turns.at(-1).msgIndex = data.messages.length - 2;
+    assert.equal(await agent.compact({ model: 'claude-opus-5-5' }, new AbortController().signal, 'auto'), true);
+    assert.match(compactPrompts[0], /Hold compaction/);
+    data.messages.splice(0, data.messages.length, ...kept);
+    fs.rmSync(path.join(dir, 'hold'));
+    assert.equal(await agent.compact({ model: 'claude-opus-5-5' }, new AbortController().signal, 'manual'), true);
+    assert.match(compactPrompts[1], /Keep auth invariant/);
+    await agent.dispose();
+    assert.equal(fs.readFileSync(path.join(dir, 'ended'), 'utf8'), 'SessionEnd');
   } finally {
     providers.complete = realComplete;
     agent.dispose();

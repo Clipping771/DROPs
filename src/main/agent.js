@@ -993,7 +993,7 @@ class AgentSession {
     const emptyResponse = !stoppedByUser && !endTurn?.error && Array.isArray(lastAnswer?.content) &&
       lastAnswer.content.length === 1 && lastAnswer.content[0].text === '(no response)';
     this.emit('done', { aborted: stoppedByUser, emptyResponse, proof: endTurn?.proof || [], result: endTurn?.result || null });
-    this.notifyHooks('idle', endTurn?.result?.summary || (stoppedByUser ? 'Stopped' : 'Turn complete'), { aborted: stoppedByUser });
+    this.notifyHooks?.('idle', endTurn?.result?.summary || (stoppedByUser ? 'Stopped' : 'Turn complete'), { aborted: stoppedByUser });
     try { require('./event-bus').emitEvent('session.turn_done', { sessionId: this.data.id, projectDir: this.data.projectDir, data: { aborted: stoppedByUser, editedFiles: Object.keys(this.data.changes || {}).slice(0, 20) } }); } catch { /* best-effort audit */ }
     require('./own-skills').afterTurn(this, endTurn).catch((e) => require('./logger').logger.warn(`Own skill: ${e?.message || e}`));
     const hadWrapUp = !!this._turnWrapUp;
@@ -1921,7 +1921,7 @@ class AgentSession {
           signal?.addEventListener('abort', onAbort, { once: true });
           this.pending.set(reqId, done);
           this.emit('question', { reqId, toolId: u.id, question, options, multiSelect: !!u.input.multi_select });
-          this.notifyHooks('question', question);
+          this.notifyHooks?.('question', question);
         });
     const answer = r.decision === 'answer' ? String(r.feedback || '').trim() : '';
     const content = answer ? `The user answered: ${answer}` : 'The user did not answer. Make a reasonable assumption, state it clearly in your report, and continue.';
@@ -2425,7 +2425,7 @@ class AgentSession {
       const commandPrefix = prep.kind === 'shell' && !dangerous ? shell.prefixPatternFor(u.input?.command) : null;
       this.emit('permission', { reqId, toolId: u.id, name: u.name, kind: prep.kind, input: u.input, summary: prep.summary, diff: prep.preview, dangerous, reason, commandPrefix,
         approval, commandPreview: details ? shell.redact(String(details)).text : '' });
-      this.notifyHooks('permission', approval?.title || prep.summary, { tool_name: u.name });
+      this.notifyHooks?.('permission', approval?.title || prep.summary, { tool_name: u.name });
     });
   }
 
@@ -2639,7 +2639,7 @@ class AgentSession {
       signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(reqId, done);
       this.emit('question', { reqId, toolId: u.id, question, options, multiSelect: false });
-      this.notifyHooks('question', question);
+      this.notifyHooks?.('question', question);
     });
     const result = await require('./mcp').elicitViaQuestions(request, ask);
     if (signal?.aborted) return { action: 'cancel' };
@@ -2827,6 +2827,8 @@ class AgentSession {
     this.desktop?.close();
     this.desktop = null;
     const cleanup = [];
+    const atEnd = (this.activeHooks || []).filter((h) => h.event === 'SessionEnd').map((h) => ({ ...h, timeout: Math.min(h.timeout, 5) }));
+    if (atEnd.length) cleanup.push(require('./hooks').runHooks(atEnd, 'SessionEnd', this.hookPayload(), { cwd: this.data.projectDir }));
     // The language servers, live-preview HTTP server, sandbox, and live browser belong to the project,
     // so they are closed only when no other session in that project is still open.
     if (this.data.projectDir && !projectStillLive(this.data.projectDir)) {
