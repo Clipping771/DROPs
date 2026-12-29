@@ -37,3 +37,33 @@ test('craft-3d-kit _studio keeps Studio_Ground radius compact (<= r * 2.5) so lo
   assert.doesNotMatch(m[1], /\br\s*\*\s*5\b/);
   assert.match(m[1], /\br\s*\*\s*2\.2\b/);
 });
+
+test('craft-3d giveKit sets __file__ and linecache so inspect.getsource(drops_kit.ring) works', async (t) => {
+  if (spawnSync('python', ['--version']).status !== 0) return t.skip('no python');
+  const { giveKit } = require('../src/main/craft-3d');
+  let sent = '';
+  const mcp = {
+    servers: new Map([['blender', { tools: [{ name: 'execute_blender_code', inputSchema: { properties: { code: {} } } }] }]]),
+    call: async (_n, a) => { sent = a.code; return { text: 'DROPS_KIT ready' }; },
+  };
+  const ok = await giveKit({}, mcp, 'blender', 'mcp__blender__execute_blender_code', null);
+  assert.equal(ok, true);
+  const py = `
+import sys, types, inspect
+class Vector(tuple):
+    def __new__(cls, seq): return super().__new__(cls, [float(x) for x in seq])
+mathutils = types.ModuleType('mathutils')
+mathutils.Vector = Vector
+mathutils.Matrix = mathutils.Euler = mathutils.Quaternion = object
+sys.modules['mathutils'] = mathutils
+for m in ('bpy', 'bmesh'): sys.modules[m] = types.ModuleType(m)
+${sent}
+import drops_kit
+assert drops_kit.__file__ == 'drops_kit'
+assert 'def ring(' in inspect.getsource(drops_kit.ring)
+print('INSPECT_OK')
+`;
+  const r = spawnSync('python', ['-'], { input: py, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /INSPECT_OK/);
+});

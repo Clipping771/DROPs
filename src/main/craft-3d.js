@@ -203,7 +203,7 @@ async function giveKit(run, mcp, server, name, signal, again = false, sheet = nu
   const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
   if (!tool || !run || name !== `mcp__${server}__${tool.name}` || (!again && run.mcpKit?.has(server))) return false;
   (run.mcpKit ||= new Set()).add(server);
-  const code = `import sys, types, json as _json\n_m = types.ModuleType('drops_kit')\nexec(compile(${JSON.stringify(require('./craft-3d-kit'))}, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}sys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
+  const code = `import sys, types, json as _json, linecache as _lc\n_src = ${JSON.stringify(require('./craft-3d-kit'))}\n_lc.cache['drops_kit'] = (len(_src), None, _src.splitlines(True), 'drops_kit')\n_m = types.ModuleType('drops_kit'); _m.__file__ = 'drops_kit'\nexec(compile(_src, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}sys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
   try { return /DROPS_KIT ready/.test((await mcp.call(name, { code }, signal))?.text || ''); }
   catch (e) { if (signal?.aborted) throw e; return false; }
 }
