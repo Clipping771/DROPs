@@ -1041,6 +1041,16 @@ test('unresolved verification survives reopening a session and clears after a pa
     const activity = win.locator('#activityBody');
     const failed = activity.getByText(/^Failed · \d+(\.\d+)?(?:ms|s)$/);
     await failed.waitFor({ state: 'attached' });
+    // A setting the agent changed from a chat shows in the window at once.
+    const changed = await win.evaluate(() => {
+      const before = { chatSize: S.settings.chatSize, sendKey: S.settings.sendKey };
+      onEvent({ sessionId: S.current, type: 'settings-changed', settings: { chatSize: 'large', sendKey: 'ctrl-enter' } });
+      const seen = [document.documentElement.dataset.chatSize, sendWithCtrl()];
+      onEvent({ sessionId: S.current, type: 'settings-changed', settings: before });
+      return { seen, back: document.documentElement.dataset.chatSize };
+    });
+    assert.deepEqual(changed.seen, ['large', true]);
+    assert.notEqual(changed.back, 'large');
     await win.evaluate(() => applyAppearance({ ...S.settings, chatActivity: 'inspector' }));
     await filmResult();
     await failedCard.waitFor({ state: 'hidden' });
