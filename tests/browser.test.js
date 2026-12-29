@@ -1407,6 +1407,8 @@ test('browser: download saves into project only after asking with name and size,
     res.end(`<!doctype html><title>Download Test</title><body>
       <a id="dl" href="/file" download="report.txt">Download Report</a>
       <a id="dlHuge" href="/huge" download="huge.bin">Download Huge</a>
+      <a href="data:text/plain,picture" download="p.png">Save Picture</a>
+      <a href="http://outside.example/file">Away</a>
     </body>`);
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -1483,21 +1485,43 @@ test('browser: download saves into project only after asking with name and size,
     assert.equal(denyRes[0].is_error, true);
     assert.equal(fs.existsSync(path.join(proj, 'downloads', 'denied.txt')), false);
 
-    // 4. Full Auto (yolo) still asks with name & size, and saves to custom path on allow
-    let yoloAsked = false;
-    const yoloRes = await runWithSession({
-      mode: 'yolo',
-      input: { action: 'download', target: 'Download Report', path: 'downloads/custom.txt' },
-      onPerm: (agent, p) => {
-        yoloAsked = true;
-        assert.match(p.summary || '', /custom\.txt/);
-        assert.match(p.summary || '', /13 B/);
-        answerPermission(agent, p.reqId, 'allow');
-      },
-    });
-    assert.equal(yoloAsked, true);
-    assert.equal(yoloRes[0].is_error, undefined);
+    // 4. Full Auto saves a new picture or data file from a page on this computer without asking; everything else is still asked
+    const yolo = async (input) => {
+      const asked = [];
+      const r = await runWithSession({ mode: 'yolo', input: { action: 'download', ...input }, onPerm: (agent, p) => { asked.push(p.summary || ''); answerPermission(agent, p.reqId, 'deny'); } });
+      return { asked, error: r[0].is_error, content: String(r[0].content) };
+    };
+    const custom = await yolo({ target: 'Download Report', path: 'downloads/custom.txt' });
+    assert.deepEqual([custom.asked, custom.error], [[], undefined], custom.content);
     assert.equal(fs.readFileSync(path.join(proj, 'downloads', 'custom.txt'), 'utf8'), 'hello-report!');
+    // a picture the page made itself, with the full path of the project in front: into the project, not into a folder "C_"
+    const made = await yolo({ target: 'Save Picture', path: path.join(proj, 'pics', 'plate.png') });
+    assert.deepEqual([made.asked, made.error], [[], undefined], made.content);
+    assert.equal(fs.readFileSync(path.join(proj, 'pics', 'plate.png'), 'utf8'), 'picture');
+    // still asked: a file that is there already, a program, settings, notes, a hidden folder
+    for (const file of ['downloads/custom.txt', 'run.cmd', 'package.json', 'AGENTS.md', '.vscode/a.txt']) {
+      const full = path.join(proj, file);
+      const now = () => fs.existsSync(full) && fs.readFileSync(full, 'utf8');
+      const before = now();
+      const r = await yolo({ target: 'Download Report', path: file });
+      assert.equal(r.asked.length, 1, `${file} must be asked: ${r.content}`);
+      assert.match(r.asked[0], /13 B/);
+      assert.equal(r.error, true);
+      assert.equal(now(), before);
+    }
+    // still asked: a local link that leads to another site, and a page from outside that makes the picture itself
+    const s = browser.sessionFor(proj);
+    await s.page.context().route('http://outside.example/**', (route) => route.fulfill(route.request().url().endsWith('/file')
+      ? { status: 200, contentType: 'text/plain', headers: { 'content-disposition': 'attachment; filename="away.txt"' }, body: 'from outside' }
+      : { status: 200, contentType: 'text/html', body: '<a href="data:text/plain,picture" download="p.png">Save Picture</a>' }));
+    const away = await yolo({ target: 'Away', path: 'away.txt' });
+    assert.deepEqual([away.asked.length, away.error], [1, true], away.content);
+    assert.match(away.asked[0], /outside\.example/);
+    await s.page.goto('http://outside.example/');
+    const outside = await yolo({ target: 'Save Picture', path: 'outside.png' });
+    assert.deepEqual([outside.asked.length, outside.error], [1, true], outside.content);
+    assert.equal(fs.existsSync(path.join(proj, 'outside.png')), false);
+    await s.page.goto(baseUrl + '/');
 
     // 5. >25 MB download is refused without asking or saving
     let hugeAsked = false;
