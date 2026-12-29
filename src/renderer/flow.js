@@ -7,7 +7,7 @@
  * Nothing is copied: a step on the line shows the real tool card with its real diff, output and pictures.
  */
 window.Flow = (() => {
-  const MAX_STOPS = 32, MARK = 20, MARK_MIN = 6; // px a request takes beside the chat, and the least it may shrink to
+  const AT_ONCE = 5, MARK = 20, MARK_MIN = 6; // px a request takes beside the chat, and the least it may shrink to
   const WORDS = {
     look: ['Read', 'পড়ল'], list: ['Looked', 'দেখল'], search: ['Searched', 'খুঁজল'], edit: ['Edited', 'বদলাল'], create: ['Created', 'বানাল'],
     again: ['Edited again', 'আবার বদলাল'], test: ['Tested', 'টেস্ট'], testbad: ['Test failed', 'টেস্ট ব্যর্থ'], run: ['Ran', 'চালাল'], web: ['Web', 'ওয়েব'],
@@ -15,12 +15,13 @@ window.Flow = (() => {
     file: ['file', 'ফাইল'], files: ['files', 'ফাইল'], result: ['Result', 'ফল'], now: ['Now', 'এখন'], stopped: ['Stopped', 'থেমেছে'],
     passed: ['passed', 'পাস'], failed: ['failed', 'ব্যর্থ'], output: ['Show output', 'আউটপুট দেখুন'], hide: ['Hide output', 'আউটপুট লুকান'],
     before: ['Before', 'আগে'], after: ['Now', 'এখন'], steps: ['Steps of this request', 'এই কাজের ধাপ'], all: ['All requests in this chat', 'এই চ্যাটের সব কাজ'],
+    older: ['older', 'আগের'],
     drag: ['Compare before and now', 'আগের ও এখনকার তুলনা'], request: ['Request', 'অনুরোধ'], plan: ['Show the checklist', 'তালিকা দেখুন'],
   };
   const bn = () => S.settings?.uiLanguage === 'bn';
   const word = (key) => WORDS[key][bn() ? 1 : 0];
   const calm = () => reducedChatMotion.matches;
-  let deck, card, wrap, peek, film, rail, work, now, list, owner = null, on = false, frame = 0, drawnView = null, drawnTurn = null, asked = null;
+  let deck, card, wrap, peek, film, older, newer, rail, work, now, list, owner = null, on = false, frame = 0, drawnView = null, drawnTurn = null, asked = null;
 
   // ---------- which elements belong to which request ----------
   const isStart = (el) => el.classList.contains('msg-user') && (!!el.querySelector(':scope > .tools')
@@ -67,7 +68,7 @@ window.Flow = (() => {
   const isBad = (tool) => tool.classList.contains('error') && !tool.classList.contains('recovered');
   /** Steps one after another of the same kind are one stop; the agent's remark before a step belongs to that step. */
   function stopsOf(turn) {
-    let stops = [], notes = [];
+    const stops = [], notes = [];
     for (const row of turn.els) {
       if (!row.classList.contains('agent-turn-row')) continue;
       for (const group of row.querySelectorAll(':scope > .agent-turn-body > .step-group')) {
@@ -82,15 +83,6 @@ window.Flow = (() => {
       }
     }
     if (notes.length && stops.length) stops.at(-1).notes.push(...notes);
-    // Long work stays readable: neighbours are joined until the line fits.
-    while (stops.length > MAX_STOPS) {
-      const joined = [];
-      for (let i = 0; i < stops.length; i += 2) {
-        const a = stops[i], b = stops[i + 1];
-        joined.push(!b ? a : { kind: a.kind === b.kind ? a.kind : [a, b].find((s) => ['edit', 'create', 'test'].includes(s.kind))?.kind || a.kind, tools: [...a.tools, ...b.tools], notes: [...a.notes, ...b.notes] });
-      }
-      stops = joined;
-    }
     let edited = false, failed = false;
     for (const stop of stops) {
       stop.bad = stop.kind === 'test' ? isBad(stop.tools.at(-1)) : stop.tools.some(isBad);
@@ -123,7 +115,7 @@ window.Flow = (() => {
   const atLatest = (v) => !on || !v?.flow || (!v.flow.head && v.flow.stop === null);
   /** The way back to the newest: from an older request, or from an earlier step while DROPs works. */
   const away = (v) => on && !!v?.flow && (!!v.flow.head || (v.flow.stop !== null && v.busy));
-  function latest(v) { if (v.flow && !atLatest(v)) { v.flow.head = null; v.flow.stop = null; if (v === currentView()) draw(); } }
+  function latest(v) { if (v.flow && !atLatest(v)) { paged.end = null; v.flow.head = null; v.flow.stop = null; if (v === currentView()) draw(); } }
 
   function openTurn(v, i, stop = null, reading = false, fromBelow = false) {
     let turns = turnsOf(v);
@@ -316,32 +308,55 @@ window.Flow = (() => {
     if (!busy && stops.length) items.push({ label: last && v.lastAborted ? word('stopped') : word('result'), i: null });
     else if (busy && stops.length && shown < 0) items.push({ label: word('now'), i: null });
     film.hidden = !items.length;
-    if (!items.length) { film.replaceChildren(); return; }
+    if (!items.length) { film.replaceChildren(); named = null; older.hidden = newer.hidden = true; return; }
     let at = items.findIndex((x) => x.i === (shown < 0 ? null : shown));
     if (at < 0) at = items.length - 1;
     const head = items.length - 1, live = busy && at === head;
     if (!film.querySelector('.fill')) film.innerHTML = `<span class="fill"></span><span class="flow-here"></span>`;
+    const from = pageFrom(v, turn, items.length, at), part = items.slice(from, from + AT_ONCE), inside = at >= from && at < from + part.length;
     const here = film.querySelector('.flow-here'), tabs = [...film.querySelectorAll('button')];
-    while (tabs.length > items.length) tabs.pop().remove();
-    while (tabs.length < items.length) { const b = h('button'); b.type = 'button'; b.setAttribute('role', 'tab'); here.before(b); tabs.push(b); }
-    film.style.setProperty('--n', String(items.length)); film.style.setProperty('--at', String(at));
-    mark(film, 'live', live);
-    items.forEach((x, i) => {
-      const b = tabs[i];
+    while (tabs.length > part.length) tabs.pop().remove();
+    while (tabs.length < part.length) { const b = h('button'); b.type = 'button'; b.setAttribute('role', 'tab'); here.before(b); tabs.push(b); }
+    film.style.setProperty('--n', String(part.length)); film.style.setProperty('--at', String(Math.max(0, Math.min(part.length - 1, at - from))));
+    mark(film, 'live', live && inside); mark(film, 'off', !inside);
+    part.forEach((x, k) => {
+      const b = tabs[k], i = from + k;
       if (b.firstChild?.data !== x.label) b.textContent = x.label;
       if (b.title !== x.label) b.title = x.label;
       mark(b, 'bad', !!x.bad); mark(b, 'run', busy && i === head);
-      b.setAttribute('aria-selected', String(i === at)); b.tabIndex = i === at ? 0 : -1;
-      b._stop = x.i;
+      b.setAttribute('aria-selected', String(i === at)); b.tabIndex = (inside ? i === at : k === part.length - 1) ? 0 : -1;
+      b._nth = i;
     });
-    named = { items, at, head, tabs };
+    drawMore(items, from, from + part.length);
+    named = { items, part, from, at, head, tabs };
     fitNames();
+  }
+  /** Long work: never more than a few steps at once. The page follows the newest until the reader turns back. */
+  let paged = { turn: null, end: null, at: -1, last: 0 };
+  function pageFrom(v, turn, count, at) {
+    if (paged.turn !== (turn.head || turn)) paged = { turn: turn.head || turn, end: null, at, last: count - 1 };
+    // An open step keeps its place while new steps arrive.
+    let end = paged.end ?? (typeof spot(v).stop === 'number' && paged.at === at ? paged.last : count - 1);
+    // A step that was chosen (by a click, the keys or a search) is on the page; new steps alone never turn it.
+    if (paged.at !== at && spot(v).stop !== null) end = at < end - AT_ONCE + 1 ? at + AT_ONCE - 1 : Math.max(at, end);
+    paged.at = at; paged.end = end >= count - 1 ? null : end; paged.last = Math.min(end, count - 1);
+    return Math.max(0, Math.min(end, count - 1) - AT_ONCE + 1);
+  }
+  /** The first step on the page becomes the last one, so the reader sees where the pages meet. */
+  function turnBack() { if (!named) return; paged.end = Math.max(AT_ONCE - 1, named.from); draw(); if (older.classList.contains('none')) film.querySelector('button[tabindex="0"]')?.focus(); }
+  function turnToNow() { paged.end = null; draw(); film.querySelector('button[tabindex="0"]')?.focus(); }
+  function drawMore(items, from, to) {
+    older.hidden = newer.hidden = items.length <= AT_ONCE; // both keep their room on a long line, so that turning a page does not move it
+    const count = (n) => (bn() ? n.toLocaleString('bn') : String(n)), bad = items.slice(0, from).filter((x) => x.bad).length;
+    const say = (b, first, second, none) => { const key = `${first}|${second}`; mark(b, 'none', none); b.disabled = none; if (b.dataset.key === key) return; b.dataset.key = key; b.replaceChildren(h('b', '', first), h('span', '', second)); };
+    say(older, `‹ ${count(from)} ${word('older')}`, bad ? `${count(bad)} ${word('failed')}` : '', !from);
+    say(newer, `${word('now')} ›`, `+${count(items.length - to)}`, to >= items.length);
   }
   let named = null, filmWidth = 0;
   /** On a narrow line only the names that fit are written; every stop keeps its dot and its tooltip. */
   function fitNames() {
     if (!named || film.hidden) return;
-    const { items, at, head, tabs } = named, gap = (filmWidth || 600) / items.length, taken = [], written = new Set();
+    const { part: items, from: first, tabs } = named, at = named.at - first, head = named.head - first, gap = (filmWidth || 600) / items.length, taken = [], written = new Set();
     const order = items.map((x, i) => ({ i, rank: i === at ? 0 : i === head ? 1 : x.bad ? 2 : i === 0 ? 3 : 4 })).sort((a, b) => a.rank - b.rank || a.i - b.i);
     for (const { i } of order) {
       const half = items[i].label.length * 3.4 + 8, mid = (i + .5) * gap;
@@ -470,17 +485,18 @@ window.Flow = (() => {
   // ---------- start ----------
   function init() {
     deck = $('#flowDeck'); card = $('#flowCard'); wrap = $('#threadWrap'); peek = $('#flowPeek'); film = $('#flowFilm'); rail = $('#flowRail'); work = $('#flowWork');
+    older = $('#flowOlder'); newer = $('#flowNewer'); older.onclick = turnBack; newer.onclick = turnToNow;
     now = $('.flow-nowrow', work); list = $('.flow-list', work);
     now.insertAdjacentHTML('afterbegin', waterOrbSVG(24));
     now.insertAdjacentHTML('beforeend', icon('chevronDown', 'xs'));
     now.onclick = () => { const open = now.getAttribute('aria-expanded') !== 'true'; now.setAttribute('aria-expanded', String(open)); mark(list, 'open', open); };
     film.setAttribute('aria-label', word('steps')); rail.setAttribute('aria-label', word('all'));
-    const seek = (b) => {
-      const v = currentView();
-      if (!v || !b || b.getAttribute('aria-selected') === 'true') return;
-      const at = spot(v), forward = [...film.querySelectorAll('button')].indexOf(b) > Number(film.style.getPropertyValue('--at'));
-      const newest = v.busy && !at.head && b === [...film.querySelectorAll('button')].at(-1);
-      at.stop = newest ? null : b._stop;
+    const seek = (nth) => {
+      const v = currentView(), item = named?.items[nth];
+      if (!v || !item || nth === named.at) return;
+      const at = spot(v), forward = nth > named.at, end = nth === named.head;
+      if (end) paged.end = null;
+      at.stop = v.busy && !at.head && end ? null : item.i;
       draw();
       v.el.style.setProperty('--from', forward ? '14px' : '-14px');
       if (!calm()) for (const el of v.el.querySelectorAll('.flow-on.flow-solo, .step-group.flow-on')) el.animate([{ opacity: 0, transform: `translateX(${forward ? 14 : -14}px)` }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.3,1)' });
@@ -488,15 +504,14 @@ window.Flow = (() => {
       updateFloatIsland();
     };
     const under = (e) => { const r = film.getBoundingClientRect(), tabs = [...film.querySelectorAll('button')]; return tabs[Math.max(0, Math.min(tabs.length - 1, Math.floor((e.clientX - r.x) / r.width * tabs.length)))]; };
-    film.addEventListener('pointerdown', (e) => { if (e.button) return; film.setPointerCapture(e.pointerId); film.classList.add('drag'); seek(under(e)); });
-    film.addEventListener('pointermove', (e) => { if (film.hasPointerCapture(e.pointerId)) seek(under(e)); });
+    film.addEventListener('pointerdown', (e) => { if (e.button) return; film.setPointerCapture(e.pointerId); film.classList.add('drag'); seek(under(e)?._nth); });
+    film.addEventListener('pointermove', (e) => { if (film.hasPointerCapture(e.pointerId)) seek(under(e)?._nth); });
     film.addEventListener('lostpointercapture', () => film.classList.remove('drag'));
-    film.addEventListener('click', (e) => seek((/** @type {Element} */ (e.target)).closest('button')));
+    film.addEventListener('click', (e) => seek((/** @type {any} */ (e.target)).closest('button')?._nth));
     film.addEventListener('keydown', (e) => {
-      const tabs = [...film.querySelectorAll('button')], at = tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true');
-      const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: tabs.length - 1 }[e.key];
-      if (to === undefined || !tabs[to]) return;
-      e.preventDefault(); seek(tabs[to]); film.querySelector('[aria-selected="true"]')?.focus();
+      const at = named?.at, to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: named?.head }[e.key];
+      if (to === undefined || !named?.items[to]) return;
+      e.preventDefault(); seek(to); film.querySelector('[aria-selected="true"]')?.focus();
     });
     // The whole chat is one way up and down: at the upper or lower end of a request the wheel goes on to the next one.
     // Not with the same turn of the wheel that reached the end, so nobody flies past it; who keeps turning means it.
