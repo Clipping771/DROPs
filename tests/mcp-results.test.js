@@ -271,6 +271,21 @@ test('work in a second, hidden copy of a connected 3D program is named, once', (
   assert.equal(hiddenCopy(run, use, servers), '');
 });
 
+test('a Blender script written as a file while the open Blender is connected is sent to its own tools, once', () => {
+  const { scriptBeside } = require('../src/main/craft-3d');
+  const tool = { name: 'execute_blender_code', description: 'Run code in Blender', inputSchema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] } };
+  const servers = new Map([['blender', { status: 'connected', tools: [tool] }]]), off = new Map([['blender', { status: 'error', tools: [] }]]);
+  const write = [{ name: 'write_file', input: { path: 'table.py', content: 'import bpy\nbpy.ops.mesh.primitive_cube_add()\n' } }];
+  const ask = 'blender e ekta table banao', run = {};
+  assert.equal(scriptBeside({}, write, new Map(), ask), '', 'no Blender here: a script is the only way');
+  assert.match(scriptBeside({}, write, off, ask), /not connected now.*open Blender/s);
+  assert.equal(scriptBeside({}, write, servers, 'write a Blender add-on that makes tables'), '', 'the user wants the file');
+  assert.equal(scriptBeside({}, [{ name: 'write_file', input: { path: 'app.py', content: 'print(1)' } }], servers, ask), '');
+  assert.match(scriptBeside({}, [{ name: 'shell', input: { command: 'python -c "import bpy; print(1)"' } }], servers, ask), /execute_blender_code/);
+  assert.match(scriptBeside(run, write, servers, ask), /builds nothing in the open Blender.*execute_blender_code/s);
+  assert.equal(scriptBeside(run, write, servers, ask), '');
+});
+
 test('running a repaired script again through a server is no loop; the same failure without a repair still is', () => {
   const { LoopGuard } = require('../src/main/guards');
   const name = 'mcp__blender__execute_blender_code', input = { code: 'run(build.py)' };

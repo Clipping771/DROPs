@@ -170,6 +170,15 @@ async function otherChats(session, call) {
   return typeof out === 'string' ? done(session, u, meta, out) : out;
 }
 
+async function watchWork(session, call) {
+  const { u, meta, fail, run } = call;
+  meta.summary = String(u.input?.name || u.input?.path || 'watch').slice(0, 80);
+  session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: meta.summary });
+  let out;
+  try { out = await require('./watch-work').run(session, u, fail, run); } catch (e) { return fail(`Watching: ${e.message}`); }
+  return typeof out === 'string' ? done(session, u, meta, out) : out;
+}
+
 function userTerminal(session, call) {
   const lines = Math.min(Math.max(Number(call.u.input?.lines) || 80, 1), 400);
   return reportTool(session, call, 'User terminal', async () => {
@@ -541,6 +550,7 @@ const TOOL_HANDLERS = Object.assign(Object.create(null), {
   wrap_up: (s, { u, meta, run }) => s.runWrapUp(u, meta, run),
   mark_chapter: markChapter,
   other_chats: otherChats,
+  watch_work: watchWork,
   user_terminal: userTerminal,
   show_visual: (s, call) => require('./visual').showVisual(s, call),
   show_files: (s, call) => require('./show-files').showFiles(s, call),

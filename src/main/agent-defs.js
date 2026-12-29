@@ -320,6 +320,22 @@ const OTHER_CHATS_DEF = {
   },
 };
 
+const WATCH_WORK_DEF = {
+  name: 'watch_work',
+  description: 'Look after the work of another agent or program (Antigravity, Codex, a render, a long download): DROPs watches its log file or its folder without using you and starts you again when the work stands still, shows it is done, or takes too long. Then you check the result yourself.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'The log it writes, or the folder it works in' },
+      name: { type: 'string', description: 'Short label' },
+      quiet_minutes: { type: 'number', description: 'Nothing new for so long means it stands still (default 20)' },
+      done_when: { type: 'string', description: 'Words in the log, or part of a file name in the folder, that show it is done' },
+      max_hours: { type: 'number', description: 'Default 8' },
+      stop: { type: 'boolean', description: 'End watching this path, or everything without a path' },
+    },
+  },
+};
+
 const USER_TERMINAL_DEF = {
   name: 'user_terminal',
   description: 'Read what is on screen in the terminals of the DROPs window, where the user types commands ("this error", "the command I just ran"). Reads only.',
@@ -380,7 +396,7 @@ const RECORD_DECISION_DEF = {
 
 const { VISUAL_DEF } = require('./visual');
 const { SHOW_FILES_DEF } = require('./show-files');
-const ALL = [VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
+const ALL = [VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
 for (const d of ALL) tools.registerDef(d);
 
-module.exports = { VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };
+module.exports = { VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };

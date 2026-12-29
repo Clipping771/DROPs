@@ -293,7 +293,7 @@ function registerAgent(id, agent) {
   return agent;
 }
 function canEvictAgent(id, agent) {
-  if (agent.busy || agent.pending.size || agent.steerQueue.length || agent._childChats?.size || agent.inlineRequests.size || agent.procs.list().some((p) => p.running)) return false;
+  if (agent.busy || agent.pending.size || agent.steerQueue.length || agent._childChats?.size || agent._watches?.size || agent.inlineRequests.size || agent.procs.list().some((p) => p.running)) return false;
   // isSessionRunning can load the agent and re-enter eviction.
   return !tasks().getActiveTaskForSession(id) && !(tasks().queues.get(id) || []).length;
 }
