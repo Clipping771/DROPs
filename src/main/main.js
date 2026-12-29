@@ -1729,7 +1729,7 @@ handle('worktree:remove', async (id) => {
   const wt = a.data.worktree;
   const peers = sessionsUsingWorktree(wt.worktree, id);
   if (peers.length) return { error: `Another session (${peers.length}) still uses this worktree. Delete or move it first.` };
-  a.dispose();
+  await a.dispose(); // a SessionEnd hook may still stand in that folder
   try { await git.withWorktreeLock(wt.repo, () => git.worktreeRemove(wt)); }
   catch (e) { return { error: e.stderr?.trim() || e.message }; }
   agents.delete(id);

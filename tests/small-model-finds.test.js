@@ -292,6 +292,17 @@ test('a clean-up leaves the notes of a person, unless the user names them', asyn
   }
 });
 
+test('a file from the same millisecond in which the request came counts as the file of the user', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-finds-')), abs = path.join(dir, 'notes-owner.txt');
+  try {
+    fs.writeFileSync(abs, 'Call the bank on Monday.\n');
+    const born = Math.floor(fs.statSync(abs).birthtimeMs);
+    const made = async (at) => (await require('../src/main/tools').prepare({ root: dir, turn: { at, files: {} }, signal: new AbortController().signal }, 'delete_file', { path: 'notes-owner.txt' })).madeHere;
+    assert.equal(await made(born), false, 'nobody can say which came first');
+    assert.equal(await made(born - 1), true, 'a file made after the request');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // A free model made two saves at once safe and kept the empty catch: a damaged file was still wiped by the next save.
 test('a damaged data file that is read as empty and written over is named', () => {
   const lost = (code) => silentSlips(code).filter((s) => /read as empty/.test(s)).length;
