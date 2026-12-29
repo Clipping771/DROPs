@@ -5977,7 +5977,9 @@ test('an approval and a notice cover neither the steps nor the message box', asy
     // Both at one moment: the box takes its old height back while the approval goes.
     const { note, box } = await win.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { y: b.y, height: b.height }; }; done({ note: r('#toast'), box: r('.composer-wrap') }); })); }));
     assert.ok(note.y + note.height <= box.y, 'the notice stands above the message box');
-    // The box grows while the notice is still there (a long message is typed or comes back).
+    // The box grows while the notice is still there (a long message is typed or comes back). First it stands still:
+    // while it still moves from the approval, the notice is placed again anyway and hides a missing call.
+    await win.evaluate(() => new Promise((done) => { const b = document.querySelector('.composer-wrap'); let last = -1, same = 0; const look = () => { const y = b.getBoundingClientRect().top; same = y === last ? same + 1 : 0; last = y; if (same > 20) done(); else requestAnimationFrame(look); }; look(); }));
     await win.evaluate(() => { toast('Saved.'); document.querySelector('.composer-wrap').style.paddingTop = '90px'; });
     await win.waitForFunction(() => { const n = document.querySelector('#toast').getBoundingClientRect(), b = document.querySelector('.composer-wrap').getBoundingClientRect(); return n.height > 0 && n.bottom <= b.top; }, null, { timeout: 2000 });
   } finally { await win.evaluate(() => { document.querySelector('.composer-wrap').style.paddingTop = ''; }); await endPlayed(); }
