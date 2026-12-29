@@ -513,9 +513,9 @@ async function lookAtDevApp(session, signal, { browser = require('./browser'), s
     if (serverErrors.length) look.errors = [...look.errors, ...serverErrors.map((l) => `(dev server) ${l}`)];
     return look;
   } finally {
-    // Wait for it to exit, so its port is free again for the model's own `npm run dev`.
+    // Wait for it to exit, so its port is free again for the model's own `npm run dev`. A busy PC took more than 5 s for it.
     if (session.procs.stop(p.id)) {
-      for (let i = 0; i < 50 && p.running; i++) await new Promise((r) => setTimeout(r, 100));
+      for (let i = 0; i < 300 && p.running; i++) await new Promise((r) => setTimeout(r, 100));
     }
   }
 }
