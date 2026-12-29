@@ -144,3 +144,26 @@ test('a check starts without a data file, and never touches the files of the use
   }
   assert.equal(fs.existsSync(path.join(dir, '.drops')), false);
 });
+
+test('prepare.remove falls back to fs.promises.rm when rmSync fails with EBUSY', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-qa-rm-'));
+  fs.writeFileSync(path.join(dir, 'a.js'), 'module.exports = 1;\n');
+  const { prepare } = require('../src/main/qa-script');
+  const made = prepare(dir, 'RM-1', 'assert.ok(1)', 'js');
+  const origRmSync = fs.rmSync;
+  fs.rmSync = (p, o) => {
+    if (String(p).includes('RM-1') && o?.recursive) {
+      const e = new Error('EBUSY');
+      e.code = 'EBUSY';
+      throw e;
+    }
+    return origRmSync.call(fs, p, o);
+  };
+  try {
+    await made.remove();
+  } finally {
+    fs.rmSync = origRmSync;
+  }
+  assert.equal(fs.existsSync(path.join(dir, '.drops')), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

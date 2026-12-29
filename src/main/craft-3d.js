@@ -27,7 +27,7 @@ const KIT = `Ready building tools (tested, use them instead of writing these ste
 - End wall of a curved cover: kit.panel with the cover's own side outline (points along the curve, then straight back)
 - kit.around(obj, count, axis, centre) spokes, bolts | kit.copies(obj, places) rivets | kit.twin(obj, new_name, axis='Y') other side | kit.hang(child, parent) | kit.move(what, (dx,dy,dz)) | kit.wipe(names)
 - kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.glass(name) | kit.paint(obj, material)
-- At the end, in this order: kit.fit(collection, (x,y,z)) exact size, on the ground, centred; kit.lods(collection); kit.picture(collection, 'file.png', view=(1,-1.3,.55)) lights, camera, render; kit.save('file.blend', 'file.glb', collection); the Studio stays in the scene, it is never in the .glb. kit.size(what) gives (low, high, size).
+- At the end, in this order: kit.fit(collection, (x,y,z)) exact size, on the ground, centred; kit.lods(collection); kit.collision(collection) for game engines; kit.picture(collection, 'file.png', view=(1,-1.3,.55)) lights, camera, render; kit.save('file.blend', 'file.glb', collection, fbx='file.fbx'); the Studio stays in the scene, it is never in the .glb/.fbx. kit.size(what) gives (low, high, size).
 kit.help('name') prints how a tool is called. A complicated body needs 8 or more rings of different width, height and centre, taken from the real outline.`;
 
 /** The craft notes for a server that drives a 3D program; '' for any other. */
@@ -203,7 +203,7 @@ async function giveKit(run, mcp, server, name, signal, again = false, sheet = nu
   const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
   if (!tool || !run || name !== `mcp__${server}__${tool.name}` || (!again && run.mcpKit?.has(server))) return false;
   (run.mcpKit ||= new Set()).add(server);
-  const code = `import sys, types, json as _json\n_m = types.ModuleType('drops_kit')\nexec(compile(${JSON.stringify(require('./craft-3d-kit'))}, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}sys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
+  const code = `import sys, types, json as _json, linecache as _lc\n_src = ${JSON.stringify(require('./craft-3d-kit'))}\n_lc.cache['drops_kit'] = (len(_src), None, _src.splitlines(True), 'drops_kit')\n_m = types.ModuleType('drops_kit'); _m.__file__ = 'drops_kit'\nexec(compile(_src, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}sys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
   try { return /DROPS_KIT ready/.test((await mcp.call(name, { code }, signal))?.text || ''); }
   catch (e) { if (signal?.aborted) throw e; return false; }
 }
