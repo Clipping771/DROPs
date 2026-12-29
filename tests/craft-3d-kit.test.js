@@ -30,3 +30,10 @@ print('OK')
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /OK/);
 });
+
+test('craft-3d-kit _studio keeps Studio_Ground radius compact (<= r * 2.5) so look() does not shrink model', () => {
+  const m = /lathe\('Studio_Ground',\s*\[([^\]]+)\]/.exec(kit);
+  assert.ok(m, 'Studio_Ground lathe call found');
+  assert.doesNotMatch(m[1], /\br\s*\*\s*5\b/);
+  assert.match(m[1], /\br\s*\*\s*2\.2\b/);
+});
