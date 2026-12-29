@@ -593,4 +593,4 @@ function runPreparedTool(session, call) {
   });
 }
 
-module.exports = { pageProblem, trackBrowser, trackEdit, runPreparedTool, keepNamedScreenshot, assessRisk, needsApproval };
+module.exports = { authorize, pageProblem, trackBrowser, trackEdit, runPreparedTool, keepNamedScreenshot, assessRisk, needsApproval };
