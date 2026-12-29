@@ -19,13 +19,15 @@ async function listAnthropicModels(apiKey, client = new (anthropicSdk().default 
   return [...models.values()];
 }
 
+// USD per million tokens. `cached`: the part of the input price that text read from the cache costs (0.1 where it is not named).
+// `long`: the price of a request whose whole prompt is longer than `from` tokens.
 const CLAUDE = {
-  'claude-opus-5-6': { label: 'Claude Opus 5.6', in: 4, out: 20, web: true, fallback: true, ctx: 1_000_000 },
-  'claude-sonnet-5-6': { label: 'Claude Sonnet 5.6', in: 2, out: 10, web: true, fallback: true, ctx: 1_000_000 },
-  'claude-opus-5-5': { label: 'Claude Opus 5.5', in: 4, out: 20, web: true, fallback: true, ctx: 1_000_000 },
-  'claude-sonnet-5-5': { label: 'Claude Sonnet 5.5', in: 2, out: 10, web: true, fallback: true, ctx: 1_000_000 },
-  'claude-fable-5-2': { label: 'Claude Fable 5.2', in: 8, out: 40, web: true, fallback: true, ctx: 1_000_000 },
-  'claude-haiku-5-5': { label: 'Claude Haiku 5.5', in: 0.1, out: 0.5, web: false, fallback: false, ctx: 1_000_000 },
+  'claude-opus-5-6': { label: 'Claude Opus 5.6', in: 4, out: 20, cached: 0.05, web: true, fallback: true, ctx: 1_000_000 },
+  'claude-sonnet-5-6': { label: 'Claude Sonnet 5.6', in: 2, out: 10, cached: 0.05, web: true, fallback: true, ctx: 1_000_000 },
+  'claude-opus-5-5': { label: 'Claude Opus 5.5', in: 4, out: 20, cached: 0.05, web: true, fallback: true, ctx: 1_000_000 },
+  'claude-sonnet-5-5': { label: 'Claude Sonnet 5.5', in: 2, out: 10, cached: 0.05, web: true, fallback: true, ctx: 1_000_000 },
+  'claude-fable-5-2': { label: 'Claude Fable 5.2', in: 8, out: 40, cached: 0.025, web: true, fallback: true, ctx: 1_000_000 },
+  'claude-haiku-5-5': { label: 'Claude Haiku 5.5', in: 0.1, out: 0.5, long: { from: 100_000, in: 0.5, out: 2.5 }, web: false, fallback: false, ctx: 1_000_000 },
 };
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -464,8 +466,9 @@ function costOf(model, u) {
   const bare = model.includes(':') ? model.slice(model.indexOf(':') + 1) : model;
   const p = CLAUDE[model] || MODEL_PRICES[bare] || PRICE_PREFIXES.find(([k]) => bare.startsWith(k))?.[1];
   if (!p) return null;
-  return ((u.input_tokens || 0) * p.in + (u.output_tokens || 0) * p.out +
-    (u.cache_read_input_tokens || 0) * p.in * 0.1 + (u.cache_creation_input_tokens || 0) * p.in * 1.25) / 1e6;
+  const fresh = u?.input_tokens || 0, read = u?.cache_read_input_tokens || 0, written = u?.cache_creation_input_tokens || 0;
+  const rate = p.long && fresh + read + written > p.long.from ? p.long : p;
+  return (fresh * rate.in + (u?.output_tokens || 0) * rate.out + read * rate.in * (p.cached ?? 0.1) + written * rate.in * 1.25) / 1e6;
 }
 
 // Strip provider-private data so a transcript is valid for the Anthropic API.
