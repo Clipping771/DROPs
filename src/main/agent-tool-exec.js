@@ -442,8 +442,10 @@ async function execute(session, call, prep) {
   const generation = run.cross?.gen;
   let isVerification = prep.kind === 'shell' && guards.isVerificationCommand(u.input.command, run.verify, [...run.editedFiles]);
   const beforeVerification = isVerification ? run.fingerprint?.() : null;
+  // Full Auto saves a new picture or data file from a page on this computer itself (the owner's decision, 2026-12-29):
+  // the question held a task for 76 minutes while nobody was there. Every other file is still asked.
   const onNeedApproval = prep.isDownload
-    ? (info) => askInteractiveTransferApproval(session, call, prep, {
+    ? (info) => (session.data.mode === 'yolo' && info.harmless) || askInteractiveTransferApproval(session, call, prep, {
         summary: info.summary || `Save ${info.fileName} (${info.sizeText}) from ${info.origin} to ${info.destRel}`,
         reason: info.reason || `Saves ${info.fileName} (${info.sizeText}) into the project at ${info.destRel}.`,
         permKey: `browser-download:${info.origin}`,

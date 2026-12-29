@@ -1607,7 +1607,20 @@ async function prepare(ctx, name, input) {
         const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
         const EXECUTABLE_EXT = /\.(?:exe|msi|bat|cmd|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|scr|pif|com|lnk|jar|app|dmg|pkg|deb|rpm|appimage|run|sh|bash|zsh|csh|ksh|pl|py|rb)$/i;
         const formatSize = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
-        const resolveDownloadDest = (rawRel) => {
+        // Pictures and plain data: nothing here runs, and nothing here steers a tool (no scripts, settings, web pages or notes).
+        const PLAIN_EXT = /\.(?:png|jpe?g|gif|webp|avif|bmp|txt|csv|tsv)$/i;
+        // Only what a page on this computer hands over counts, never a site from outside.
+        const fromThisComputer = (url) => {
+          try {
+            const hostname = (address) => new URL(address).hostname;
+            if (!browser.isLoopbackHost(input.url ? hostname(input.url) : hostname(`http://${browser.activeHost(root)}`))) return false;
+            const from = String(url || '');
+            return /^data:/i.test(from) || browser.isLoopbackHost(hostname(from.replace(/^blob:/i, '')));
+          } catch { return false; }
+        };
+        const resolveDownloadDest = (rawPath) => {
+          // A full path is made relative first: its colon would become part of a wrong folder name ("C_").
+          const rawRel = rawPath && path.isAbsolute(String(rawPath)) ? relOf(root, resolveInRoot(root, String(rawPath))) : rawPath;
           const clean = String(rawRel || '').replace(/[<>:"|?*\x00-\x1f]/g, '_').trim();
           if (!clean || clean === '.' || clean === '..') throw new Error('Invalid download filename.');
           resolveInRoot(root, clean);
@@ -1692,6 +1705,7 @@ async function prepare(ctx, name, input) {
                   reason,
                   dangerous: isExe,
                   isNew: !exists,
+                  harmless: !exists && !isExe && PLAIN_EXT.test(dest.rel) && !/(?:^|\/)\./.test(dest.rel) && fromThisComputer(url),
                 });
                 if (!approved) throw new Error('Download was not approved.');
                 let afterStat = null;
