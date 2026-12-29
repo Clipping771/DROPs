@@ -96,8 +96,8 @@ window.Shell = (() => {
   }
   let overLive = false; // open over a narrow window: only for now
   function drawLive() {
-    const v = currentView(), box = $('#liveBody'), f = liveFacts(v);
-    const pct = f.usage ? Math.min(100, Math.round(((f.usage.context || 0) / contextMax()) * 100)) : 0;
+    const v = currentView(), box = $('#liveBody'), f = liveFacts(v), known = contextKnown();
+    const pct = known && f.usage ? Math.min(100, Math.round(((f.usage.context || 0) / contextMax()) * 100)) : 0;
     const sig = JSON.stringify([v?.id, f.todos, f.files.map(([p, c]) => [p, c.added, c.removed]), f.checks, pct, f.usage?.cost, folds, S.git?.files?.length]) + (f.frame ? f.frame.data.length + f.frame.data.slice(-40) : '');
     if (sig === liveSig) return;
     liveSig = sig;
@@ -160,9 +160,9 @@ window.Shell = (() => {
       }
     });
     const cost = f.usage ? (f.usage.costUnknown && !f.usage.cost ? 'No price' : fmtCost(f.usage.cost || 0)) : '';
-    fold('cost', 'Context and cost', f.usage ? `${pct}%` : '', (b) => {
+    fold('cost', 'Context and cost', f.usage ? (known ? `${pct}%` : fmtTok(f.usage.context || 0)) : '', (b) => {
       if (!f.usage) { b.append(h('p', 'live-empty', 'Appears after the first answer.')); return; }
-      b.innerHTML = `<div class="live-bar"><i style="width:${pct}%"></i></div><div class="live-kv"><span>Context used</span><span>${fmtTok(f.usage.context || 0)} of ${fmtTok(contextMax())}</span></div><div class="live-kv"><span>Cost of this chat</span><span>${esc(cost)}</span></div>`;
+      b.innerHTML = `${known ? `<div class="live-bar"><i style="width:${pct}%"></i></div>` : ''}<div class="live-kv"><span>Context used</span><span>${known ? `${fmtTok(f.usage.context || 0)} of ${fmtTok(contextMax())}` : `${fmtTok(f.usage.context || 0)} (limit not known)`}</span></div><div class="live-kv"><span>Cost of this chat</span><span>${esc(cost)}</span></div>`;
       const all = h('button', 'more-btn', 'Show all numbers'); all.type = 'button'; all.onclick = () => openChatDetails('usage'); b.append(all);
     });
     box.replaceChildren(out);

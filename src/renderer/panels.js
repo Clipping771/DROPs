@@ -1324,8 +1324,9 @@ const Panels = (() => {
     const secSession = h('section', 'ov-sec ov-session');
     const stCls = busy ? 'busy' : waiting ? 'waiting' : 'ready';
     const stLabel = busy ? (v.workLabel || 'Working') : waiting ? 'Needs input' : v ? 'Ready' : 'Idle';
-    const pct = u?.context ? Math.min(1, u.context / contextMax()) : 0;
-    const pctLabel = `${u?.context ? Math.max(1, Math.round(pct * 100)) : 0}%`;
+    const known = contextKnown();
+    const pct = known && u?.context ? Math.min(1, u.context / contextMax()) : 0;
+    const pctLabel = known ? `${u?.context ? Math.max(1, Math.round(pct * 100)) : 0}%` : (u?.context ? fmtTok(u.context) : '0');
     const costText = u?.costUnknown && !u.cost ? (fmtTok((u.input || 0) + (u.output || 0)) + ' tok') : fmtCost(u?.cost || 0);
 
     secSession.innerHTML = `
@@ -1971,9 +1972,9 @@ const Panels = (() => {
     }
     const totalIn = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
     const hit = totalIn ? Math.round(((u.cacheRead || 0) / totalIn) * 100) : 0;
-    const maxWin = contextMax();
-    const compactLimit = Math.min(S.settings?.compactAt || 180000, Math.floor(maxWin * 0.75)); // as compactAtFor in agent-turn.js
-    const ctxPct = Math.min(100, Math.round(((u.context || 0) / maxWin) * 100));
+    const known = contextKnown(), maxWin = contextMax();
+    const compactLimit = known ? Math.min(S.settings?.compactAt || 180000, Math.floor(maxWin * 0.75)) : Math.max(S.settings?.compactAt || 180000, Math.floor(maxWin * 1.25));
+    const ctxPct = known ? Math.min(100, Math.round(((u.context || 0) / maxWin) * 100)) : 0;
     const curModelId = currentOpts().model || '';
     const isGem = /gemini/i.test(curModelId);
     const costNote = u.costUnknown && !u.cost
@@ -2001,10 +2002,10 @@ const Panels = (() => {
         </div>
       </section>
       <section class="ov-sec">
-        <div class="ov-sec-head"><span class="ov-sec-t">Context window</span><span class="ov-st mono">${fmtTok(u.context)} / ${fmtTok(maxWin)} (${ctxPct}%)</span></div>
-        <div class="ov-ctx-row" style="padding:4px 2px">
+        <div class="ov-sec-head"><span class="ov-sec-t">Context window</span><span class="ov-st mono">${known ? `${fmtTok(u.context)} / ${fmtTok(maxWin)} (${ctxPct}%)` : `${fmtTok(u.context)} · limit not known`}</span></div>
+        ${known ? `<div class="ov-ctx-row" style="padding:4px 2px">
           <span class="ov-ctx-track"><i style="width:${ctxPct}%"></i></span>
-        </div>
+        </div>` : ''}
         <div class="ov-spec">
           <div class="ov-spec-row"><span class="ov-sk">Auto-compact threshold</span><span class="ov-sv mono">${fmtTok(compactLimit)} tokens</span></div>
         </div>

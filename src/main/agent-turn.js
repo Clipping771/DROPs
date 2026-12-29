@@ -354,7 +354,10 @@ function createRunState(session, t) {
   if (run.planOnly || run.noChange) run.planRequired = false;
   t.run = run;
   t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
-  t.compactAtFor = (m) => Math.min(s.compactAt || 180000, Math.floor(providers.contextWindow(m, s) * 0.75));
+  t.compactAtFor = (m) => {
+    const info = providers.contextInfo(m, s), cap = s.compactAt || 180000;
+    return info.known ? Math.min(cap, Math.floor(info.window * 0.75)) : Math.max(cap, Math.floor(info.window * 1.25));
+  };
   t.jsonRetries = 0;
   // Auto & Fusion routing: start on the optimal historical/phase model, route explore vs work phases,
   // and break blind spots by switching across model families when verification fails or loops occur.
@@ -751,7 +754,8 @@ function handleResponseLimits(session, t, message, uses) {
   // Without a count from the server the chat looked empty: it was never summarized, and a long job ended when it was full.
   session.accountUsage(message.usage, message.model || t.opts.model, () => requestTokens(session, t, message.content));
   const u = message.usage || {}, answeredIn = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
-  if (answeredIn > providers.contextWindow(t.opts.model, t.s)) {
+  const info = providers.contextInfo(t.opts.model, t.s);
+  if (!info.userSet && answeredIn > info.window) {
     rememberWindow(session, t.opts.model, answeredIn, 'min');
     t.compactAt = t.compactAtFor(t.opts.model);
   }

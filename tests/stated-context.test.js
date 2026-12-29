@@ -123,22 +123,45 @@ test('an answered request proves the context window is at least its input tokens
   });
   t.after(() => { agent.dispose(); providers.forgetContextWindows((x) => x === id); fs.rmSync(dir, { recursive: true, force: true }); });
   assert.equal(providers.contextWindow(id, s), 65536, 'default guess before any answered request');
+  assert.equal(providers.contextInfo(id, s).known, false);
   await agent.send('hi', { model: id, effort: 'medium', mode: 'yolo' });
   assert.equal(providers.contextWindow(id, s), 98954, 'learned exact answered input tokens, never guessed higher');
+  assert.equal(providers.contextInfo(id, s).known, false, 'proven minimum still has unknown upper limit');
   assert.deepEqual(remembered, [[id, 98954, 'min']]);
+
+  // c) Answered at 98,954 must NOT trigger compaction on the next request
+  const notices = [];
+  agent.deps.send = (_id, typ, p) => { if (typ === 'notice') notices.push(p?.message || ''); };
+  inputTokens = 99500;
+  await agent.send('next step', { model: id, effort: 'medium', mode: 'yolo' });
+  assert.equal(data.compactions.length, 0, 'must not summarize immediately after learning 98,954');
 
   // Smaller answered request does not shrink the proven floor; larger raises it
   inputTokens = 50000;
   await agent.send('hi again', { model: id, effort: 'medium', mode: 'yolo' });
-  assert.equal(providers.contextWindow(id, s), 98954);
+  assert.equal(providers.contextWindow(id, s), 99500);
   inputTokens = 112000;
   await agent.send('bigger', { model: id, effort: 'medium', mode: 'yolo' });
   assert.equal(providers.contextWindow(id, s), 112000);
 
-  // Persisted min survives restart, expires after 24h, and is still capped by an explicit overflow limit
+  // b) User-set sizes (own.context, oaiCtx, lmstudioCtx, ollamaCtx) are NEVER widened by an answer
+  assert.equal(providers.contextWindow(id, settingsFor('cp_ans', srv.url, { context: 32000 })), 32000);
+  assert.equal(providers.contextInfo(id, settingsFor('cp_ans', srv.url, { context: 32000 })).known, true);
+  providers.learnContextWindow('openai:x', 98954, 'min');
+  providers.learnContextWindow('lmstudio:x', 98954, 'min');
+  providers.learnContextWindow('ollama:x', 98954, 'min');
+  t.after(() => providers.forgetContextWindows((x) => /^(?:openai|lmstudio|ollama):x$/.test(x)));
+  assert.equal(providers.contextWindow('openai:x', { oaiCtx: 32000 }), 32000);
+  assert.equal(providers.contextWindow('lmstudio:x', { lmstudioCtx: 32000 }), 32000);
+  assert.equal(providers.contextWindow('ollama:x', { ollamaCtx: 32000 }), 32000);
+
+  // d) A newer larger answer beats an older smaller refusal; a newer refusal still caps
   providers.forgetContextWindows((x) => x === id);
-  const day = 24 * 3600_000;
-  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { min: 98954, minAt: Date.now() - day / 2 } } }), 98954);
-  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { min: 98954, minAt: Date.now() - day * 2 } } }), 65536);
-  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { min: 98954, minAt: Date.now(), size: 80000, at: Date.now() } } }), 80000);
+  const now = Date.now(), day = 24 * 3600_000;
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { min: 98954, minAt: now - day / 2 } } }), 98954);
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { min: 98954, minAt: now - day * 2 } } }), 65536);
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { size: 80000, at: now - 5000, min: 98954, minAt: now } } }), 98954, 'newer larger answer beats older smaller refusal');
+  assert.equal(providers.contextInfo(id, { learnedContext: { [id]: { size: 80000, at: now - 5000, min: 98954, minAt: now } } }).known, false);
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { size: 80000, at: now, min: 98954, minAt: now - 5000 } } }), 80000, 'newer refusal caps older answer');
+  assert.equal(providers.contextInfo(id, { learnedContext: { [id]: { size: 80000, at: now, min: 98954, minAt: now - 5000 } } }).known, true);
 });

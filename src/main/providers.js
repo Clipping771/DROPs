@@ -393,8 +393,11 @@ const criticModelFor = (workerModel, settings = {}) => criticSelectionFor(worker
 // It counts for a day: the owner may give the server more, and learning it again costs one request.
 const learnedContext = new Map(); // model id -> { size, at, min, minAt }
 const LEARNED_FOR = 24 * 3600_000;
-const stillKnown = (entry) => (Number(entry?.size) > 0 && Date.now() - Number(entry.at) < LEARNED_FOR ? Number(entry.size) : 0);
-const stillKnownMin = (entry) => (Number(entry?.min) > 0 && Date.now() - Number(entry.minAt) < LEARNED_FOR ? Number(entry.min) : 0);
+const stillEntry = (entry, vKey, tKey) => {
+  const val = Number(entry?.[vKey]), at = Number(entry?.[tKey]);
+  return val > 0 && Date.now() - at < LEARNED_FOR ? { val, at } : null;
+};
+const stillKnownMin = (entry) => stillEntry(entry, 'min', 'minAt')?.val || 0;
 function contextLimitFrom(message) {
   const text = String(message || '');
   const hit = text.match(/context (?:size|length|window|limit)\D{0,24}(\d[\d,]{2,})/i) || text.match(/>\s*(\d[\d,]{2,})\s*(?:tokens\s*)?maximum/i);
@@ -414,36 +417,49 @@ function forgetContextWindows(match) {
   for (const id of learnedContext.keys()) if (match(id)) learnedContext.delete(id);
   require('./oai').forgetStated(match);
 }
-/** Tokens the model can take: what the user set for its provider, or a default, widened by answered requests, never more than its server allows. */
-const contextWindow = (model, settings = {}) => {
+/** Tokens the model can take and whether the limit is known (user-set, stated, or learned from a refusal) rather than guessed/floored. */
+const contextInfo = (model, settings = {}) => {
   const id = String(model || '');
   const own = (settings?.customProviders || []).find((p) => p?.id && id.startsWith(`${p.id}:`));
-  const window = Number(own?.context) > 0 ? Number(own.context) : defaultContextWindow(model, settings);
+  const ownCtx = Number(own?.context) > 0 ? Number(own.context) : 0;
+  const base = ownCtx ? { window: ownCtx, known: true, userSet: true } : defaultContextInfo(model, settings);
   const mem = learnedContext.get(id), disk = settings?.learnedContext?.[id];
-  const upper = stillKnown(mem) || stillKnown(disk);
-  const lower = Math.max(stillKnownMin(mem), stillKnownMin(disk));
-  const widened = lower ? Math.max(window, lower) : window;
-  return upper ? Math.min(widened, upper) : widened;
+  const uMem = stillEntry(mem, 'size', 'at'), uDisk = stillEntry(disk, 'size', 'at');
+  const upper = uMem && uDisk ? (uMem.at >= uDisk.at ? uMem : uDisk) : (uMem || uDisk);
+  const lMem = stillEntry(mem, 'min', 'minAt'), lDisk = stillEntry(disk, 'min', 'minAt');
+  const lower = lMem && lDisk ? (lMem.val >= lDisk.val ? lMem : lDisk) : (lMem || lDisk);
+  const effectiveUpper = upper && !(lower && lower.val > upper.val && lower.at > upper.at) ? upper.val : 0;
+  const widened = !base.userSet && lower ? Math.max(base.window, lower.val) : base.window;
+  return {
+    window: effectiveUpper ? Math.min(widened, effectiveUpper) : widened,
+    known: !!(base.known || effectiveUpper),
+    userSet: !!base.userSet,
+  };
 };
-const defaultContextWindow = (model, settings) => {
+const contextWindow = (model, settings = {}) => contextInfo(model, settings).window;
+const defaultContextInfo = (model, settings) => {
   const raw = String(model || '');
-  if (raw.startsWith('lmstudio:')) return Number(settings?.lmstudioCtx || settings?.oaiCtx) || 32_768;
+  if (raw.startsWith('lmstudio:')) {
+    const v = Number(settings?.lmstudioCtx || settings?.oaiCtx) || 0;
+    return { window: v || 32_768, known: v > 0, userSet: v > 0 };
+  }
   const prov = providerOf(model, settings);
   if (prov === 'ollama') {
-    const requested = Number(settings?.ollamaCtx) > 0 ? Number(settings.ollamaCtx) : require('./ollama').autoCtx();
-    return isRemote(settings.ollamaUrl) ? requested : require('./ollama').effectiveCtx(model, requested);
+    const req = Number(settings?.ollamaCtx) || 0;
+    const requested = req > 0 ? req : require('./ollama').autoCtx();
+    return { window: isRemote(settings.ollamaUrl) ? requested : require('./ollama').effectiveCtx(model, requested), known: true, userSet: req > 0 };
   }
-  if (prov === 'anthropic') return CLAUDE[model]?.ctx || 200_000;
-  if (prov === 'gemini') return 1_000_000;
+  if (prov === 'anthropic') return { window: CLAUDE[model]?.ctx || 200_000, known: true, userSet: false };
+  if (prov === 'gemini') return { window: 1_000_000, known: true, userSet: false };
   const bare = raw.replace(/^(?:oai|openai):/, '').toLowerCase();
-  if (settings?.oaiCtx) return Number(settings.oaiCtx) || 65_536;
+  if (settings?.oaiCtx) return { window: Number(settings.oaiCtx) || 65_536, known: Number(settings.oaiCtx) > 0, userSet: Number(settings.oaiCtx) > 0 };
   const stated = require('./oai').statedContext.get(raw);
-  if (stated) return stated;
-  if (/deepseek/.test(bare)) return 65_536;
-  if (/^(?:gpt-4\.1|gpt-5)/.test(bare)) return 1_000_000;
-  if (/^(?:o1|o3|o4)/.test(bare)) return 200_000;
-  if (/^gpt-4o/.test(bare)) return 128_000;
-  return 65_536;
+  if (stated) return { window: stated, known: true, userSet: false };
+  if (/deepseek/.test(bare)) return { window: 65_536, known: true, userSet: false };
+  if (/^(?:gpt-4\.1|gpt-5)/.test(bare)) return { window: 1_000_000, known: true, userSet: false };
+  if (/^(?:o1|o3|o4)/.test(bare)) return { window: 200_000, known: true, userSet: false };
+  if (/^gpt-4o/.test(bare)) return { window: 128_000, known: true, userSet: false };
+  return { window: 65_536, known: false, userSet: false };
 };
 
 const MODEL_PRICES = {
@@ -1001,4 +1017,4 @@ function friendlyError(err, model, settings = undefined) {
   return { message: msg, needsKey: !!err?.needsKey };
 }
 
-module.exports = { contextLimitFrom, learnContextWindow, forgetContextWindows, failureKind, setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextWindow, costOf, callModel, callWithRetry, unreadableCall, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };
+module.exports = { contextLimitFrom, learnContextWindow, forgetContextWindows, failureKind, setInstalledOllama, ollamaModelForTier, listAnthropicModels, TIERS, familyOf, unitCost, fusionPool, selectFusionModel, autoProvider, initialTier, inferTaskCategory, resolveAuto, resolveConcreteModel, scoreModelCandidate, selectOptimalModel, cheapModelFor, criticModelFor, criticSelectionFor, CLAUDE, EFFORTS, providerOf, contextInfo, contextWindow, costOf, callModel, callWithRetry, unreadableCall, detectRepetitionLoop, retryAfterMs, recordModelHealth, getModelHealth, getProviderHealthSummary, anthropicTurn, createStreamWatchdog, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_STREAM_STALL_MS, DEFAULT_RETRY_BUDGET_MS, complete, completeEconomy, friendlyError, isGemini, isCapacityError, isTransientError, exhaustedUntil };

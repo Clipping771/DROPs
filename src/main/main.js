@@ -958,7 +958,11 @@ handle('app:info', async (force = false) => {
   // Keep the Local group visible with a status line, so users know why it's empty and how to fix it.
   if (!local.length && OLLAMA_HINT[ollamaState]) local.push({ id: '__ollama:' + ollamaState, label: OLLAMA_HINT[ollamaState], provider: 'Local (Ollama)', disabled: ollamaState !== 'stopped', action: ollamaState === 'stopped' ? 'start-ollama' : null });
   else if (local.length && local.every((m) => m.cloud)) local.push({ id: '__ollama:onlycloud', label: 'Only cloud models installed — download a free local model in Settings', provider: 'Local (Ollama)', disabled: true });
-  const withCtx = (m) => (m.id && !m.id.startsWith('__') && m.id !== 'auto' && m.id !== 'fusion' ? { ...m, context: providers.contextWindow(m.id, s) } : m);
+  const withCtx = (m) => {
+    if (!m.id || m.id.startsWith('__') || m.id === 'auto' || m.id === 'fusion') return m;
+    const info = providers.contextInfo(m.id, s);
+    return { ...m, context: info.window, contextKnown: info.known };
+  };
   return { models: [...auto, ...claude, ...gem, ...other, ...local].map(withCtx), efforts: providers.EFFORTS, version: app.getVersion(), theme: effectiveTheme(), platform: process.platform };
 });
 
