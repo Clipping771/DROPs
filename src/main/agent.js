@@ -1664,7 +1664,7 @@ class AgentSession {
 
   async runComputer(u, meta, ctx, run) {
     const action = String(u.input.action || '');
-    meta.summary = [action, u.input.app || u.input.target || (u.input.element !== undefined ? `#${u.input.element}` : '') || (u.input.keys || '') || (u.input.x !== undefined ? `${u.input.x},${u.input.y}` : '')].filter(Boolean).join(' ');
+    meta.summary = action === 'steps' && Array.isArray(u.input.steps) ? u.input.steps.map((s) => `${s?.action || '?'}${s?.target || s?.app || s?.keys ? ` ${s.target || s.app || s.keys}` : ''}`).join(' · ').slice(0, 200) : [action, u.input.app || u.input.target || (u.input.element !== undefined ? `#${u.input.element}` : '') || (u.input.keys || '') || (u.input.x !== undefined ? `${u.input.x},${u.input.y}` : '')].filter(Boolean).join(' ');
     this.emit('tool-start', { id: u.id, name: 'computer', input: u.input, summary: meta.summary });
     const done = (text, ok, images) => {
       require('./connector-policy').recordConnectorAudit({
@@ -1708,7 +1708,7 @@ class AgentSession {
     if (this.desktopTurn !== run) { this.desktopTurn = run; this.desktop.resetRequest(); }
     this.desktopUse = { tool: u, meta, signal: ctx.signal };
     try {
-      const res = await this.desktop.act(u.input);
+      const res = await this.desktop.act(u.input, ctx.signal);
       if (ctx.signal?.aborted) return done('Stopped.', false);
       return done(res.text, true, res.images || null);
     } catch (e) {
