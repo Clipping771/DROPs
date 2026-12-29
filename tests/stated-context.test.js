@@ -102,3 +102,43 @@ test('a loaded model is found under its full name too, and one the list never sh
   for (let i = 0; i < 20; i++) await oai.learnRunningContext('cp_name:alias', s, () => 'k');
   assert.ok(asked <= 3, `asked ${asked} times`);
 });
+
+test('an answered request proves the context window is at least its input tokens, without guessing higher', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { AgentSession } = require('../src/main/agent');
+  const id = 'cp_ans:z-ai/glm-5.3-flash';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-ans-ctx-'));
+  let inputTokens = 98954;
+  const srv = await serve(t, (res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ id: '1', choices: [{ index: 0, delta: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: inputTokens, completion_tokens: 4 } })}\n\n`);
+    res.end('data: [DONE]\n\n');
+  });
+  const remembered = [];
+  const s = settingsFor('cp_ans', srv.url);
+  const data = { id: 'ctx-ans', title: 't', projectDir: dir, mode: 'yolo', messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+  const agent = new AgentSession(data, {
+    send() {}, save() {}, getSettings: () => s, getApiKey: () => '', getGeminiKey: () => '', getProviderKey: () => 'k',
+    rememberContextWindow: (m, limit, kind) => remembered.push([m, limit, kind]),
+  });
+  t.after(() => { agent.dispose(); providers.forgetContextWindows((x) => x === id); fs.rmSync(dir, { recursive: true, force: true }); });
+  assert.equal(providers.contextWindow(id, s), 65536, 'default guess before any answered request');
+  await agent.send('hi', { model: id, effort: 'medium', mode: 'yolo' });
+  assert.equal(providers.contextWindow(id, s), 98954, 'learned exact answered input tokens, never guessed higher');
+  assert.deepEqual(remembered, [[id, 98954, 'min']]);
+
+  // Smaller answered request does not shrink the proven floor; larger raises it
+  inputTokens = 50000;
+  await agent.send('hi again', { model: id, effort: 'medium', mode: 'yolo' });
+  assert.equal(providers.contextWindow(id, s), 98954);
+  inputTokens = 112000;
+  await agent.send('bigger', { model: id, effort: 'medium', mode: 'yolo' });
+  assert.equal(providers.contextWindow(id, s), 112000);
+
+  // Persisted min survives restart, expires after 24h, and is still capped by an explicit overflow limit
+  providers.forgetContextWindows((x) => x === id);
+  const day = 24 * 3600_000;
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { min: 98954, minAt: Date.now() - day / 2 } } }), 98954);
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { min: 98954, minAt: Date.now() - day * 2 } } }), 65536);
+  assert.equal(providers.contextWindow(id, { learnedContext: { [id]: { min: 98954, minAt: Date.now(), size: 80000, at: Date.now() } } }), 80000);
+});

@@ -163,9 +163,12 @@ const deps = {
   },
   save: (data) => store.saveSession(data),
   getSettings: () => store.getSettings(),
-  rememberContextWindow: (model, limit) => {
-    const learnedContext = { ...(store.getSettings().learnedContext || {}), [model]: { size: limit, at: Date.now() } };
-    store.setSettings({ learnedContext }, {}, { internal: true });
+  rememberContextWindow: (model, limit, kind = 'max') => {
+    const all = store.getSettings().learnedContext || {}, prev = all[model] && typeof all[model] === 'object' ? all[model] : {};
+    const next = kind === 'min'
+      ? { ...prev, min: Math.max(Number(prev.min) || 0, limit), minAt: Date.now() }
+      : { ...prev, size: limit, at: Date.now() };
+    store.setSettings({ learnedContext: { ...all, [model]: next } }, {}, { internal: true });
   },
   getApiKey: () => store.getApiKey(),
   getGeminiKey: () => store.getGeminiKey(),
