@@ -423,6 +423,11 @@ function renderDiff(diff) {
 
 // ---------- live events ----------
 function onEvent(ev) {
+  if (ev.type === 'settings-changed') { // the agent changed one: the window shows it at once
+    S.settings = { ...S.settings, ...ev.settings };
+    applyAppearance(S.settings); applySendKey(); window.applyI18n?.(S.settings.uiLanguage || 'en');
+    return;
+  }
   const v = S.views.get(ev.sessionId);
   if (!v) { if (ev.type === 'status' || ev.type === 'done' || ev.type === 'session-title') Panels.renderSessions(); return; }
   const cur = S.current === v.id;

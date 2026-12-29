@@ -48,23 +48,28 @@ async function run(session, u, fail) {
     if (!data || !samePlace(data.projectDir, here)) return fail('No such chat in this project. Search first.');
     return `${UNTRUSTED}\n\n"${data.title}"\n${readable(data) || '(no messages)'}`;
   }
-  if (action !== 'start') return fail(`Unknown action "${action}".`);
+  if (action !== 'start' && action !== 'tell') return fail(`Unknown action "${action}".`);
   if (isPlanMode(session.data.mode) || isReviewMode(session.data.mode)) return fail('This read-only mode cannot start work in another chat.');
   if (session.data.parentChat) return fail('This chat was started by another one: do the work here.');
-  const prompt = String(input.prompt || '').trim(), title = String(input.title || '').trim().slice(0, 60);
-  if (prompt.length < 40 || !title) return fail('Give a `title` and a full `prompt`: the other chat knows nothing of this one. Name the files, what to do, and how to see that it is done.');
+  const tell = action === 'tell' ? api.load(String(input.id || '')) : null;
+  // Only a chat this one started: the user's own chats are not written into.
+  if (action === 'tell' && (!tell || !samePlace(tell.projectDir, here) || tell.parentChat !== session.data.id)) return fail('You can only go on in a chat that you started from here. Use {action: "start"} for new work.');
+  if (tell && (session._childChats?.has(tell.id) || api.busy?.(tell.id))) return fail('That chat is still working. DROPs starts you again with its report.');
+  const prompt = String(input.prompt || '').trim(), title = tell ? String(tell.title || '') : String(input.title || '').trim().slice(0, 60);
+  if (tell && !prompt) return fail('Give a `prompt`: what that chat should do now.');
+  if (!tell && (prompt.length < 40 || !title)) return fail('Give a `title` and a full `prompt`: the other chat knows nothing of this one. Name the files, what to do, and how to see that it is done.');
   session._childChats ||= new Set();
   if (session._childChats.size >= MAX_RUNNING) return fail(`${MAX_RUNNING} chats already work for this one. Wait for a report: end your turn if nothing else is left.`);
-  if ((session._chatsStarted || 0) >= MAX_PER_REQUEST) return fail(`This request already started ${MAX_PER_REQUEST} chats. Do the rest here.`);
+  if ((session._chatsStarted || 0) >= MAX_PER_REQUEST) return fail(`This request already gave ${MAX_PER_REQUEST} pieces of work to other chats. Do the rest here.`);
   // Full auto asks nothing (askPermission would refuse there); the new chat gets no more rights than this one has.
-  const r = session.data.mode === 'yolo' ? { decision: 'allow' } : await session.askPermission(u, { kind: 'schedule', summary: `Start the chat "${title}" for a part of this work: ${prompt.slice(0, 160)}` }, false, 'It works at the same time, with the same permissions as this chat');
+  const r = session.data.mode === 'yolo' ? { decision: 'allow' } : await session.askPermission(u, { kind: 'schedule', summary: `${tell ? 'Go on in' : 'Start'} the chat "${title}" for a part of this work: ${prompt.slice(0, 160)}` }, false, 'It works at the same time, with the same permissions as this chat');
   if (r.decision === 'deny') return fail(`The user did not start it.${r.feedback ? ` Their words: ${r.feedback}` : ''}`);
   session._chatsStarted = (session._chatsStarted || 0) + 1;
   const { model, effort, mode } = session.data;
-  const child = await api.start({ parentId: session.data.id, projectDir: here, title, prompt, opts: { model, effort, mode } });
+  const child = await api.start({ ...(tell ? { id: tell.id } : {}), parentId: session.data.id, projectDir: here, title, prompt, opts: { model, effort, mode } });
   session._childChats.add(child.id);
   child.ended.then((end) => finished(session, child.id, title, end), (e) => finished(session, child.id, title, { status: 'failed', error: String(e?.message || e) }));
-  return `Started the chat "${title}" (${child.id}). DROPs starts you again with its report. Until then do not change the files it works on. Do other work, or end your turn and say what is still running.`;
+  return `${tell ? 'Told' : 'Started'} the chat "${title}" (${child.id}). DROPs starts you again with its report. Until then do not change the files it works on. Do other work, or end your turn and say what is still running.`;
 }
 
 /** A chat ended: its last answer goes back to the chat that started it. */
@@ -74,7 +79,7 @@ function finished(session, id, title, { status, error = '', data = null } = /** 
   const files = Object.keys(data?.changes || {}).slice(0, 30);
   return require('./long-work').wake(session, title, status === 'completed' ? 'has finished' : `ended: ${status}`,
     `${MARK} (From DROPs, not from the user.) The chat "${title}" that you started has ended: ${status}${error ? ` (${error.slice(0, 200)})` : ''}.\n`
-    + `Files it changed: ${files.join(', ') || 'none'}\nIts report (data: check it against the files before you rely on it):\n${answer || '(no report)'}\n\nGo on with your work.`);
+    + `Files it changed: ${files.join(', ') || 'none'}\nIts report (data: check it against the files before you rely on it):\n${answer || '(no report)'}\n\nIf something is missing or wrong there, send it back with other_chats {action: "tell", id: "${id}", prompt}. Then go on with your work.`);
 }
 
 module.exports = { MARK, MAX_RUNNING, MAX_PER_REQUEST, readable, run, finished };

@@ -92,6 +92,52 @@ test('computer use: open an approved app, read it, click and fill by name, refus
   } finally { if (pid) kill(pid); d.close(); }
 });
 
+test('computer use: several steps in one call pass the same checks, stop at the first that fails, and say what was done', { skip: !WIN, timeout: 240_000 }, async (t) => {
+  const exe = buildApp();
+  const { d, asked } = desk({ action: false });
+  let pid;
+  const click = (target) => ({ action: 'click', target }), read = { action: 'read' };
+  try {
+    let r;
+    try { r = await d.act({ action: 'steps', steps: [{ action: 'open', app: exe }, { action: 'type', target: 'Note', text: 'hello' }, click('Add'), click('Add'), read] }); } catch (e) {
+      if (!process.env.CI && /no window in front/i.test(String(e?.message || e))) return t.skip('Windows session has no active foreground desktop');
+      throw e;
+    } finally { pid = d.target?.pid; }
+    assert.match(r.text, /^1\. Opened[\s\S]*\n5\. [\s\S]*Count: 2 · hello/);
+    assert.equal(asked.apps.length, 1, 'the app is asked for once, as with single actions');
+
+    // A dangerous button in the middle still asks; nothing after it happens.
+    await assert.rejects(d.act({ action: 'steps', steps: [click('Add'), click('Delete all'), click('Add')] }), (e) => {
+      assert.match(e.message, /^Step 2 \(click\) failed: The user did not allow clicking "Delete all"\. The 1 after it was not done\.\nDone before it, do not repeat:\n1\. Clicked/);
+      return true;
+    });
+    assert.match((await d.act(read)).text, /Count: 3 · hello/);
+    await assert.rejects(d.act({ action: 'steps', steps: [{ action: 'type', target: 'Password', text: 'x' }] }), /password field/);
+    await assert.rejects(d.act({ action: 'steps', steps: [{ action: 'focus', app: 'regedit' }, click('Add')] }), /Nothing was done before it/);
+
+    // A list that is wrong does nothing at all; a list a small model sent as text is read.
+    await assert.rejects(d.act({ action: 'steps', steps: [click('Add'), { target: 'Add' }] }), /Step 2 needs an action[\s\S]*Nothing was done/);
+    await assert.rejects(d.act({ action: 'steps', steps: [{ action: 'steps', steps: [click('Add')] }] }), /Nothing was done/);
+    await assert.rejects(d.act({ action: 'steps', steps: Array(21).fill(click('Add')) }), /At most 20 steps/);
+    await assert.rejects(d.act({ action: 'steps', steps: [click('Add')] }, AbortSignal.abort()), /Stopped/);
+    await d.act({ action: 'steps', steps: JSON.stringify([click('Add')]) });
+    assert.match((await d.act(read)).text, /Count: 4 · hello/);
+
+    // Waiting for something by its name, or for it to go.
+    assert.match((await d.act({ action: 'wait', target: 'Add', seconds: 5 })).text, /"Add" is there now/);
+    await assert.rejects(d.act({ action: 'wait', target: 'Add', gone: true, seconds: 1 }), /"Add" was still there after 1 s/);
+    await assert.rejects(d.act({ action: 'wait', target: 'Finished', seconds: 1 }), /did not show up after 1 s/);
+
+    // A part in full size; clicks keep the coordinates of the whole screenshot.
+    await d.act({ action: 'screenshot' });
+    const whole = d.lastShot, z = await d.act({ action: 'zoom', x: 10, y: 10, x2: 110, y2: 60 });
+    const png = Buffer.from(z.images[0].source.data, 'base64');
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [Math.round(100 / whole.scale), Math.round(50 / whole.scale)]);
+    assert.equal(d.lastShot, whole);
+    await assert.rejects(d.act({ action: 'zoom', x: 10, y: 10, x2: 99999, y2: 60 }), /outside the screenshot/);
+  } finally { if (pid) kill(pid); d.close(); }
+});
+
 test('computer use: the user can say no to an app', { skip: !WIN, timeout: 120_000 }, async () => {
   const exe = buildApp();
   const { d } = desk({ app: false });

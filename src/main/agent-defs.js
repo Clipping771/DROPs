@@ -68,13 +68,14 @@ const CHAPTER_DEF = {
 
 const APP_DEF = {
   name: 'app',
-  description: 'Test a desktop app you are building (Electron) the way a user would: launch it, click, type, read what its window shows, take a screenshot, close it. It runs with its own empty data folder, so it never touches the user\'s real settings, and it is closed at the end of every request. Each step reports the window\'s text, interactive elements, messages, console errors and clicks that changed nothing, like the browser tool. Actions: launch {path?: the app folder, default the project}; click {target}; double_click {target}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; read; screenshot; close. target = visible text or label, "testid=<id>", or a CSS selector.',
+  description: 'Test a desktop app you are building (Electron) the way a user would: launch it, click, type, read what its window shows, take a screenshot, close it. It runs with its own empty data folder, so it never touches the user\'s real settings, and it is closed at the end of every request. Each step reports the window\'s text, interactive elements, messages, console errors and clicks that changed nothing, like the browser tool. Actions: launch {path?: the app folder, default the project}; click {target}; double_click {target}; hover {target}; drag {target, to}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; read; screenshot; close. target = visible text or label, "testid=<id>", or a CSS selector.',
   input_schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['launch', 'click', 'double_click', 'fill', 'select', 'check', 'press', 'wait', 'read', 'screenshot', 'close'] },
+      action: { type: 'string', enum: ['launch', 'click', 'double_click', 'hover', 'drag', 'fill', 'select', 'check', 'press', 'wait', 'read', 'screenshot', 'close'] },
       path: { type: 'string', description: 'For launch: the app folder relative to the project (default ".")' },
       target: { type: 'string' }, value: { type: 'string' }, key: { type: 'string' }, seconds: { type: 'number' }, full: { type: 'boolean' },
+      to: { type: 'string', description: 'For drag: where to drop it; or dx, dy in pixels' }, dx: { type: 'number' }, dy: { type: 'number' },
       width: { type: 'integer' }, height: { type: 'integer' },
       label: { type: 'string', description: 'For screenshot: a short caption to show the capture in the final chat gallery, such as Before — Home or After — Home.' },
       comparison_id: { type: 'string', description: 'For screenshot: reuse the same stable ID on Before and After captures of the same screen, theme and device.' },
@@ -85,11 +86,13 @@ const APP_DEF = {
 
 const COMPUTER_DEF = {
   name: 'computer',
-  description: 'Use the apps on the user\'s Windows computer (Notepad, Excel, Paint, any desktop program) with the mouse and keyboard, when the user asks for something done in an app. Use the separate browser tool for public or local pages. Use the real signed-in browser only if the user asks to work in it or explicitly offers it for the site. Use app for an Electron app you are building. The user approves each desktop app first; system programs (Explorer, terminals, Settings, Task Manager, password managers) can never be used. DROPs never types passwords, card numbers or keys, asks the user before clicking anything like delete, send, pay or confirm, and stops if the user moves the mouse or presses Esc. Work like this: open or focus the app; read it (its controls with numbers and exact names: works with any model and does not move the mouse); click/type by element number or name; take a screenshot only when you need to see layout or the app has no readable controls, then use x,y in that screenshot\'s pixels. Check the result after each step. Actions: windows; open {app: name like "notepad" or a full path}; focus {app?, title?}; read; screenshot; click {element | target | x,y, button?, double?}; type {text, element? | target?, append?}; key {keys: e.g. "ctrl+s", "enter", "alt+f4"}; scroll {x, y, amount}; drag {x, y, x2, y2}; wait {seconds}.',
+  description: 'Use the apps on the user\'s Windows computer (Notepad, Excel, Paint, any desktop program) with the mouse and keyboard, when the user asks for something done in an app. Use the separate browser tool for public or local pages. Use the real signed-in browser only if the user asks to work in it or explicitly offers it for the site. Use app for an Electron app you are building. The user approves each desktop app first; system programs (Explorer, terminals, Settings, Task Manager, password managers) can never be used. DROPs never types passwords, card numbers or keys, asks the user before clicking anything like delete, send, pay or confirm, and stops if the user moves the mouse or presses Esc. Work like this: open or focus the app; read it (its controls with numbers and exact names: works with any model and does not move the mouse); click/type by element number or name; take a screenshot only when you need to see layout or the app has no readable controls, then use x,y in that screenshot\'s pixels. Check the result after each step. Actions: windows; open {app: name like "notepad" or a full path}; focus {app?, title?}; read; screenshot; click {element | target | x,y, button?, double?}; type {text, element? | target?, append?}; key {keys: e.g. "ctrl+s", "enter", "alt+f4"}; scroll {x, y, amount}; drag {x, y, x2, y2}; zoom {x, y, x2, y2}: a part of the latest screenshot in full size, for small text; wait {seconds, or target: a name to wait for, gone?: true}; steps {steps: [actions in order]}: several in one call, for when you know what comes next; it stops at the first that fails.',
   input_schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['windows', 'open', 'focus', 'read', 'screenshot', 'click', 'type', 'key', 'scroll', 'drag', 'wait'] },
+      action: { type: 'string', enum: ['windows', 'open', 'focus', 'read', 'screenshot', 'click', 'type', 'key', 'scroll', 'drag', 'zoom', 'wait', 'steps'] },
+      steps: { type: 'array', items: { type: 'object' }, description: 'For steps: up to 20 actions, e.g. [{"action":"click","target":"Search"},{"action":"type","text":"cats"},{"action":"key","keys":"enter"}]' },
+      gone: { type: 'boolean' },
       app: { type: 'string' }, title: { type: 'string' }, args: { type: 'string' },
       element: { type: 'integer', description: 'An element number from the latest read' },
       target: { type: 'string', description: 'An element\'s visible name, e.g. "Save"' },
@@ -104,27 +107,33 @@ const COMPUTER_DEF = {
 
 const SKILL_DEF = {
   name: 'skill',
-  description: 'Load a skill: written instructions for a kind of task (a house style, a release process, a checklist), listed under "Skills" in your instructions. Call it with the skill name before starting a task that matches its description, then follow it. A skill may point to its own files (templates, scripts): read them with {name, file}. A long one comes in parts: ask for the next with {name, part: 2}.',
+  description: 'Load a skill: written instructions for a kind of task (a house style, a release process, a checklist), listed under "Skills" in your instructions. Call it with the skill name before starting a task that matches its description, then follow it. A skill may point to its own files (templates, scripts): read them with {name, file}. A long one comes in parts: {name, part: 2} is the next.',
   input_schema: { type: 'object', properties: { name: { type: 'string' }, file: { type: 'string', description: 'A file inside the skill folder, e.g. "template.md"' }, part: { type: 'integer', description: 'Next part of a long skill or file' } }, required: ['name'] },
 };
 
 /** `skill` where skills may also come from the web (session.skillSearchOn). One tool, so the default set stays small. */
 const SKILL_WEB_DEF = {
   ...SKILL_DEF,
-  description: `${SKILL_DEF.description} It also gets skills from the web: {find: "two to five general words"} lists matches, then {install: "an id from that list"} adds one after the user agrees and returns its instructions. Never put project names, code or private data in find.`,
+  description: `${SKILL_DEF.description} It also gets skills from the web: {find: "two to five general words"} lists matches, then {install: "an id"} adds one after the user agrees. {install} also takes any link the user wants installed (skill, plugin, MCP server). Never put project names, code or private data in find.`,
   input_schema: { type: 'object', properties: { ...SKILL_DEF.input_schema.properties,
     find: { type: 'string', description: 'General words, e.g. "three.js animation"' },
-    install: { type: 'string', description: 'An id from the results, "owner/repo/skill", or a GitHub link' } } },
+    install: { type: 'string', description: '"owner/repo/skill" or a link' } } },
+};
+
+const DROPS_SETTINGS_DEF = {
+  name: 'drops_settings',
+  description: 'Show or change a setting of DROPs itself when the user asks for it (theme, language, text size, effort, notifications, checks, ...). Without name: every setting with its value and choices. Never change one the user did not ask about.',
+  input_schema: { type: 'object', properties: { name: { type: 'string' }, value: { type: 'string', description: 'The new value; leave out to read it' } } },
 };
 
 const SCHEDULE_DEF = {
   name: 'schedule',
-  description: 'Scheduled tasks: a prompt DROPs runs by itself later, in a new session of this project or in this chat ("every weekday at 9 run the tests and tell me what broke"). Use it only when the user asks for something to happen later or on a repeat. Creating or deleting asks the user. Actions: list; create {name, prompt, repeat: once|minutes|hourly|daily|weekdays|weekly, every: 10-720 (minutes), time: "HH:MM", weekday: 0-6 (weekly, 0 = Sunday), at: "YYYY-MM-DDTHH:MM" (once), mode: ask|auto-edit, chat: "this" to go on in this chat with all it knows (long work in several rounds), "new" (default) for a fresh one}; delete {id}. For a new chat write the prompt so it stands alone: that session has none of this conversation.',
+  description: 'Scheduled tasks: a prompt DROPs runs by itself later, in a new session of this project or in this chat ("every weekday at 9 run the tests and tell me what broke"). Use it only when the user asks for something to happen later or on a repeat. Creating, changing or deleting asks the user. Actions: list; create {name, prompt, repeat: once|minutes|hourly|daily|weekdays|weekly, every: 10-720 (minutes), time: "HH:MM", weekday: 0-6 (weekly, 0 = Sunday), at: "YYYY-MM-DDTHH:MM" (once), mode: ask|auto-edit, chat: "this" to go on in this chat with all it knows (long work in several rounds), "new" (default) for a fresh one}; change {id, and only the fields that become different, enabled: false to pause it}; delete {id}. For a new chat write the prompt so it stands alone: that session has none of this conversation.',
   input_schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['list', 'create', 'delete'] },
-      id: { type: 'string' }, name: { type: 'string' }, prompt: { type: 'string' },
+      action: { type: 'string', enum: ['list', 'create', 'change', 'delete'] },
+      enabled: { type: 'boolean' }, id: { type: 'string' }, name: { type: 'string' }, prompt: { type: 'string' },
       repeat: { type: 'string', enum: ['once', 'minutes', 'hourly', 'daily', 'weekdays', 'weekly'] }, every: { type: 'integer' },
       time: { type: 'string' }, weekday: { type: 'integer' }, at: { type: 'string' },
       mode: { type: 'string', enum: ['ask', 'auto-edit', 'spec'] },
@@ -308,11 +317,11 @@ const SHIP_CHECK_DEF = {
 
 const OTHER_CHATS_DEF = {
   name: 'other_chats',
-  description: 'Other chats of this project. search {query}: find an earlier chat by a word used in it ("we fixed this last week"). read {id}: what was asked and answered there. start {title, prompt}: give one large, separate piece of work to a new chat that works at the same time and reports back here; only for work on other files than yours, with a prompt that stands alone.',
+  description: 'Other chats of this project. search {query}: find an earlier chat by a word used in it ("we fixed this last week"). read {id}: what was asked and answered there. start {title, prompt}: give one large, separate piece of work to a new chat that works at the same time and reports back here; only for work on other files than yours, with a prompt that stands alone. tell {id, prompt}: go on in a chat you started, after its report: it still knows its work.',
   input_schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['search', 'read', 'start'] },
+      action: { type: 'string', enum: ['search', 'read', 'start', 'tell'] },
       query: { type: 'string' }, id: { type: 'string' },
       title: { type: 'string' }, prompt: { type: 'string', description: 'Files, what to do, how to see that it is done' },
     },
@@ -396,7 +405,7 @@ const RECORD_DECISION_DEF = {
 
 const { VISUAL_DEF } = require('./visual');
 const { SHOW_FILES_DEF } = require('./show-files');
-const ALL = [VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
+const ALL = [VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, DROPS_SETTINGS_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF];
 for (const d of ALL) tools.registerDef(d);
 
-module.exports = { VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };
+module.exports = { VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, WIKI_DEF, VERIFY_BUILD_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, DROPS_SETTINGS_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, INSTALL_BIT_DEF, RECORD_DECISION_DEF };
