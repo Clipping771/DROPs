@@ -132,11 +132,13 @@ def loft(name, rings, at=(0, 0, 0), subdiv=1, caps=True, **k):
 
 def ring(centre, width, height, axis='X', points=16, power=2.5):
     """A cross-section for loft: width x height around the centre, across the axis. power 2 = ellipse, 4 = rounded box."""
-    c = _v(centre); out = []
+    ax = axis.upper(); c = _v(centre)
+    if len(c) == 2: c = Vector({'X': (0, c[0], c[1]), 'Y': (c[0], 0, c[1]), 'Z': (c[0], c[1], 0)}[ax])
+    out = []
     for i in range(points):
         t = 2 * math.pi * i / points; a, b = math.cos(t), math.sin(t)
         a = math.copysign(abs(a) ** (2 / power), a) * width / 2; b = math.copysign(abs(b) ** (2 / power), b) * height / 2
-        out.append(tuple(c + Vector({'X': (0, a, b), 'Y': (a, 0, b), 'Z': (a, b, 0)}[axis.upper()])))
+        out.append(tuple(c + Vector({'X': (0, a, b), 'Y': (a, 0, b), 'Z': (a, b, 0)}[ax])))
     return out
 
 def _frames(pts, up):
@@ -585,7 +587,7 @@ def _studio(what, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), ground=(0.3
     pts = [Vector((x, y, z)) - mid for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]; dist = max(max(abs(p.dot(ax)) / tx, abs(p.dot(ay)) / ty) + p.dot(d) for p in pts); cam.location = mid + d * dist; cam.data.clip_end = dist * 20; cam.data.clip_start = dist / 500
     for n, side, up, power, wide in (('Key', -0.9, 1.3, 55, 1.2), ('Fill', 1.4, 0.5, 14, 2.5), ('Back', 0.3, 1.5, 45, 1.0)):
         l = bpy.data.lights.new('Studio_' + n, 'AREA'); l.energy = power * r * r * 5; l.size = wide * r * 1.5; o = bpy.data.objects.new('Studio_' + n, l); c.objects.link(o); flat = Vector((d.x, d.y, 0)).normalized() if abs(d.x) + abs(d.y) > 1e-3 else Vector((0, -1, 0)); o.location = mid + ((flat if n != 'Back' else -flat) + ax * side + Vector((0, 0, up))) * r * 2.2; o.rotation_euler = (mid - o.location).to_track_quat('-Z', 'Y').to_euler()
-    g = lathe('Studio_Ground', [(0, 0), (r * 5, 0), (r * 5, -r * 0.01), (0, -r * 0.01)], (mid.x, mid.y, lo[2]), into='Studio', sides=96); gm = bpy.data.materials.get('Studio_Ground') or bpy.data.materials.new('Studio_Ground'); gm.use_nodes = True; b = next(n for n in gm.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'); b.inputs['Base Color'].default_value = (*ground, 1); b.inputs['Roughness'].default_value = 0.8; paint(g, gm)
+    g = lathe('Studio_Ground', [(0, 0), (r * 2.2, 0), (r * 2.2, -r * 0.01), (0, -r * 0.01)], (mid.x, mid.y, lo[2]), into='Studio', sides=96); gm = bpy.data.materials.get('Studio_Ground') or bpy.data.materials.new('Studio_Ground'); gm.use_nodes = True; b = next(n for n in gm.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'); b.inputs['Base Color'].default_value = (*ground, 1); b.inputs['Roughness'].default_value = 0.8; paint(g, gm)
     w = sc.world or bpy.data.worlds.new('Studio'); sc.world = w; w.use_nodes = True; bg = next((n for n in w.node_tree.nodes if n.type == 'BACKGROUND'), None)
     if bg: bg.inputs[0].default_value = (0.55, 0.62, 0.7, 1); bg.inputs[1].default_value = 0.45
     return c, sc
@@ -616,8 +618,18 @@ def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), groun
         for o, h in keep.items(): o.hide_render = h
     return sc.render.filepath
 
-def save(blend=None, glb=None, collection=None):
-    """Pack the pictures and save the .blend; write only this collection to the .glb. Lights, camera, ground and LODs never get into the .glb: leave them in the scene."""
+def collision(what, name=None, into='Collision'):
+    """Simplified box collision mesh (UCX_<name>) for game engines; hidden from renders, kept in its own collection."""
+    lo, hi, s = size(what)
+    base = name or (what if isinstance(what, str) else getattr(what, 'name', 'Model'))
+    cname = base if base.startswith(('UCX_', 'COL_')) else 'UCX_' + base
+    mid = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2)
+    o = box(cname, tuple(max(float(v), 0.01) for v in s), at=mid, into=into, bevel=0)
+    o.display_type = 'WIRE'; o.hide_render = True
+    return o
+
+def save(blend=None, glb=None, collection=None, fbx=None):
+    """Pack the pictures and save the .blend; write only this collection to .glb/.fbx. Lights, camera, ground and LODs never get into the export: leave them in the scene."""
     out = {}; notes = []; name = collection if isinstance(collection, str) else getattr(collection, 'name', None)
     if blend and not bpy.context.scene.camera: notes.append('the scene has no camera any more: run kit.picture again and leave Studio in place, it is not written to the .glb')
     if name:
@@ -625,13 +637,18 @@ def save(blend=None, glb=None, collection=None):
         old = [c.name for c in bpy.data.collections if c.name.startswith(name + '_LOD') and c.get('made_from_tris') not in (None, now)]
         if old: notes.append(', '.join(old) + ' were made before the last change of ' + name + ': run kit.lods again, then save again')
     if notes: out['to_do'] = notes
-    if glb:
+    if glb or fbx:
         vl = bpy.context.view_layer; obs = _objs(collection); was = [o for o in vl.objects if o.select_get()]
         for o in vl.objects: o.select_set(o in obs)
-        try: bpy.ops.export_scene.gltf(filepath=os.path.abspath(glb), export_format='GLB', use_selection=True, export_apply=True)
+        try:
+            if glb:
+                bpy.ops.export_scene.gltf(filepath=os.path.abspath(glb), export_format='GLB', use_selection=True, export_apply=True)
+                out['glb'] = os.path.getsize(glb)
+            if fbx:
+                bpy.ops.export_scene.fbx(filepath=os.path.abspath(fbx), use_selection=True, apply_unit_scale=True, axis_forward='-Z', axis_up='Y', bake_space_transform=True)
+                out['fbx'] = os.path.getsize(fbx)
         finally:
             for o in vl.objects: o.select_set(o in was)
-        out['glb'] = os.path.getsize(glb)
     if blend:
         for i in bpy.data.images:
             if i.source == 'FILE' and not i.packed_file and i.users and os.path.exists(bpy.path.abspath(i.filepath)): i.pack()
