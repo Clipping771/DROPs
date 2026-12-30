@@ -935,14 +935,15 @@ function lastCheck(session, t) {
   const scopeNote = `Focus only on the changed code (${changedCode.slice(0, 5).join(', ')}${changedCode.length > 5 ? `, +${changedCode.length - 5} more` : ''}).`;
   const retestNote = changedTests.length ? `only ${changedTests[0]}` : 'only the single affected test file';
   run.lastChecked = true;
+  run.shortAnswer = true;
   session.emit('notice', { internal: true, message: 'Last check: DROPs asked the agent to try to break its own work once before calling it done.' });
   return `[DROPs last check] (From DROPs, not from the user: do not answer or thank this note.) ${tested ? 'The tests pass, but a test' : 'Your check passed, but it'} proves only the inputs it uses, and you chose those. Try to break the work once before calling it done.
 
-${scopeNote} ${situations[0] === POINT_LINE ? 'Take the whole request, not only the rule you find most interesting, and write' : covering ? 'Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write' : 'Take the situation the request describes and write'} ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
+${scopeNote} ${situations[0] === POINT_LINE ? 'Take the whole request, not only the rule you find most interesting, and write' : covering ? 'Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write' : 'Take the situation the request describes and write'} ONE short throwaway script of at most 40 lines, without long thinking first, tmp-check.js in the project folder (or the project's own language), that:
 ${[...situations, ...(covering ? INPUT_LINES : [])].join('\n')}
 - prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap. When a case is slow because the work is slow on purpose (hashing a password, a waiting time), take fewer inputs; never make the work itself weaker for this script.
 
-Run that script now (not the whole test suite) and read the output. If everything passes, finish: DROPs removes tmp-check.js itself. Only if something fails, fix it, add the failing inputs to the test, then re-run tmp-check.js and ${retestNote}.`;
+Run that script now (not the whole test suite) and read the output. If everything passes, finish: DROPs removes tmp-check.js itself. Repair only what breaks something the request asks for; name anything else in your answer and leave the code as it is. Only if such a thing fails, fix it, add the failing inputs to the test, then re-run tmp-check.js and ${retestNote}.`;
 }
 
 /**
