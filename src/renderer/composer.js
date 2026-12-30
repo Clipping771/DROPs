@@ -203,16 +203,20 @@ const SLASH = [
     } catch (e) { toast(`Heal drills failed: ${e.message || e}`); }
   } },
   { k: '/compact', d: 'Summarize the conversation to free context', run: () => compactNow() },
+  { k: '/context', d: 'Show token breakdown by system, tools, and messages', run: () => showContextBreakdown() },
+  { k: '/output-style', d: 'Switch response style (default, concise, explanatory, banglish)', needsArgs: false, run: (args) => switchOutputStyle(args) },
   { k: '/pr', d: 'Open a pull request for this work', run: () => sendText('First check the GitHub CLI: run `gh --version` and `gh auth status`. If gh is missing, stop and tell me to install it (winget install GitHub.cli) and sign in (gh auth login) myself; never ask for or type a token. Then: if I am on the default branch, create a new branch named after the change. Commit the work with a clear message, push the branch, and open a pull request with gh pr create (a short title, and a body that says what changed, why, and how it was verified). Then run gh pr checks and report the PR link and the state of each check. Do not merge.') },
   { k: '/ci', d: 'Read failing CI checks and fix them', run: () => sendText('First check the GitHub CLI: run `gh --version` and `gh auth status`. If gh is missing, stop and tell me to install it (winget install GitHub.cli) and sign in (gh auth login) myself; never ask for or type a token. Then run gh pr checks for this branch. For each failing check, read its log (gh run view <run-id> --log-failed), find the real cause, fix it here, verify locally with the same command, commit and push. Repeat until the checks pass or the failure is clearly not caused by this change; report what you fixed and what is left.') },
   { k: '/ship', d: 'Review, resolve conflicts, fix CI, and ready PR to ship', run: () => sendText('Run the full DROPs Ship workflow using the deterministic `ship_check` tool:\n1. Call `ship_check` first to inspect git conflicts, security/policy rules (`.drops/ship-policy.json`), and open GitHub PR/CI status.\n2. Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch. Resolve any merge conflicts or conflict markers cleanly.\n3. Fix every blocker and address policy warnings (add/update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally.\n4. Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`; if `gh` is missing or unauthenticated, tell me how to sign in without asking for a token), and inspect `gh pr checks`. For any failing CI check, read `gh run view <run-id> --log-failed`, fix the root cause locally, re-verify, commit, and push until CI passes.\n5. Run `ship_check` one final time. If `Auto-Approve: YES` in `ship_check`, approve the PR (`gh pr review --approve`). Report the PR link, CI status, and deterministic `ship_check` verdict. Do not merge unless I explicitly asked to merge.') },
   { k: '/commit', d: 'Write a commit message and commit', run: () => { Panels.showSide('scm'); Panels.generateCommitMessage(); } },
   { k: '/new', d: 'Start a new session', run: () => newSession() },
+  { k: '/fork', d: 'Branch this conversation into a new session', run: () => forkCurrentSession() },
   { k: '/trash-project', d: 'Choose how to remove the open project folder', run: (args) => {
     if (args) return toast('Open the project you want to remove, then use /trash-project without a path.');
     return trashCurrentProject();
   } },
   { k: '/export', d: 'Export this conversation to Markdown', run: () => exportSession('md') },
+  { k: '/doctor', d: 'Check git, tools, providers, MCP, hooks, and disk health', run: () => runDoctor() },
   { k: '/report', d: 'Export an HTML review report to share', run: () => exportSession('html') },
   { k: '/share', d: 'Export a shareable session file', run: () => exportSession('json') },
   { k: '/worktree', d: 'New parallel session in its own git worktree', run: () => newWorktreeSession() },
@@ -554,6 +558,11 @@ async function forkSession(v) {
   Panels.renderSessions();
   toast('Forked: a new session with this conversation');
 }
+async function forkCurrentSession() {
+  const v = currentView();
+  if (!v || v.busy) { toast(v ? 'Wait for the agent to finish' : 'No session'); return; }
+  return forkSession(v);
+}
 async function compactNow() {
   const v = currentView();
   if (!v || v.busy) { toast(v ? 'Wait for the agent to finish' : 'No session'); return; }
@@ -567,6 +576,38 @@ async function compactNow() {
   showCurrent();
   toast('Context compacted');
 }
+async function showContextBreakdown() {
+  const v = currentView();
+  if (!v) { toast('Open a session first'); return; }
+  try {
+    const r = await api.contextBreakdown(v.id, currentOpts()?.model);
+    if (r?.error) { toast(r.error); return; }
+    const copy = await confirmBox('Context Breakdown', r.summaryText, 'Copy');
+    if (copy) { try { await navigator.clipboard.writeText(r.summaryText); toast('Context breakdown copied'); } catch {} }
+  } catch (e) {
+    toast(`Context check failed: ${e?.message || e}`);
+  }
+}
+async function switchOutputStyle(args) {
+  const v = currentView();
+  const r = await api.listOutputStyles(v?.id);
+  const styles = r?.styles || [];
+  const wanted = String(args || '').trim().toLowerCase();
+  if (wanted) {
+    const match = styles.find((s) => s.name === wanted);
+    if (!match) { toast(`Unknown style "${wanted}". Available: ${styles.map((s) => s.name).join(', ')}`); return; }
+    await api.setOutputStyle(match.name);
+    toast(`Output style: ${match.name}`);
+    return;
+  }
+  const summary = styles.map((s) => `${s.name === r.current ? '* ' : '  '}${s.name} (${s.source}) — ${s.description}`).join('\n');
+  const next = await promptText('Output style', 'Enter style name (e.g. concise, explanatory, banglish, default)', r.current || 'default', 'Apply');
+  if (!next) { if (summary) toast(`Current style: ${r.current || 'default'}`); return; }
+  const clean = next.trim().toLowerCase();
+  if (!styles.some((s) => s.name === clean)) { toast(`Unknown style "${clean}"`); return; }
+  await api.setOutputStyle(clean);
+  toast(`Output style: ${clean}`);
+}
 async function exportSession(format = 'md') {
   const v = currentView(); if (!v) { toast('Open a session first'); return; }
   try {
@@ -576,6 +617,17 @@ async function exportSession(format = 'md') {
     else toast('Export cancelled');
   } catch (e) {
     toast(`Export failed: ${e?.message || e}`);
+  }
+}
+async function runDoctor() {
+  const v = currentView();
+  try {
+    const r = await api.doctor(v?.id);
+    if (!r || !r.summaryText) { toast('Doctor check returned no data'); return; }
+    const copy = await confirmBox(r.ok ? 'DROPs Doctor · Healthy' : 'DROPs Doctor · Issues found', r.summaryText, 'Copy');
+    if (copy) { try { await navigator.clipboard.writeText(r.summaryText); toast('Diagnostics copied'); } catch {} }
+  } catch (e) {
+    toast(`Doctor failed: ${e?.message || e}`);
   }
 }
 /** A private link (a secret GitHub Gist) with the report of this chat. Only after a clear yes. */
