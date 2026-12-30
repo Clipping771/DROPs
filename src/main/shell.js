@@ -400,7 +400,8 @@ const DANGEROUS = [
   /\bdocker\s+(system|volume|image)\s+prune\b/i, /\bdocker\s+rm\s+-f\b/i, /\bkubectl\s+delete\b/i, /\bterraform\s+(destroy|apply)\b/i, /\bhelm\s+(uninstall|delete)\b/i,
   /\b(drop|truncate)\s+(table|database|schema)\b/i, /\bdelete\s+from\s+["'`\[]?[\w.]+["'`\]]?\s*(;|["'`]\s*(?:$|[\s;|&)])|$)/i,
   /\bprisma\s+(?:migrate\s+reset\b|db\s+push\b[^\r\n;|&]*--force-reset\b)/i, /\b(?:artisan\s+(?:migrate:(?:fresh|reset|refresh)|db:wipe)|(?:rails|rake)\s+db:(?:drop|reset))\b/i, /\bmanage\.py\s+flush\b/i,
-  /\b(powershell|pwsh)(\.exe)?\b[\s\S]*?(?:^|[\s/'"])-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\b[\s=:]*['"]?[A-Za-z0-9+/=]{4,}/i,
+  // The -e of a node command that PowerShell is given to run is no encoded command.
+  /\b(powershell|pwsh)(\.exe)?\b[\s\S]*?(?:^|(?<!["';|&(\n]\s*(?:node|deno|bun)(?:\.exe)?)[\s/'"])-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\b[\s=:]*['"]?[A-Za-z0-9+/=]{4,}/i,
   /\bbase64\b[^\n]*(-d|-D|--decode)\b[^\n]*\|\s*(sh|bash|zsh|dash|pwsh|powershell|python[\d.]*|node|perl|ruby)\b/i,
   /\[(?:System\.)?Convert\]::FromBase64String\s*\(/i,
   /\[scriptblock\]::Create\s*\(/i,
@@ -426,8 +427,11 @@ const WRITE_VERB = /(\bRemove-Item\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b|\
 // Only inside the quoted code of an inline script, where the shell itself cannot redirect; paths in that code stay.
 // The same for a comparison: `if (Math.abs(a-b)>1e-9) throw new Error(c+'/'+f)` writes nothing. Code that can start another
 // shell, or a "$(...)" that PowerShell itself runs, keeps its ">".
-const INLINE_JS = /(\b(?:node|deno|bun)(?:\.exe)?\s+(?:-e|-p|-pe|--eval|--print)\s+|\b(?:python[\d.]*|py)(?:\.exe)?\s+-c\s+)("[^"]*"|'[^']*')/gi;
-const STARTS_SHELL = /child_process|\bexec|\bspawn|\bsystem\b|subprocess|popen|\$\(|`|import\s*\(|\brequire\s*\(\s*[^'"\s]|fromCharCode|\beval\b|\bconstructor\b|\\[xu]/i;
+const INLINE_JS = /(\b(?:node|deno|bun)(?:\.exe)?\s+(?:--[\w-]+(?:=[\w-]+)?\s+)*(?:-e|-p|-pe|--eval|--print)\s+|\b(?:python[\d.]*|py)(?:\.exe)?\s+-c\s+)("[^"]*"|'[^']*')/gi;
+const STARTS_SHELL = /child_process|\bexec|\bspawn|\bsystem\b|subprocess|popen|\$\(|`|import\s*\(\s*[^'"\s]|\brequire\s*\(\s*[^'"\s]|fromCharCode|\beval\b|\bconstructor\b|\\[xu]/i;
+// "2>&1" joins two outputs and "2>/dev/null" drops one: neither writes a file. Where nothing else in the line writes, an
+// address such as '/carts' inside plain inline code is no folder. The rest of the line, such as a "cd" elsewhere, stays checked.
+const NO_FILE = /(?<![\w>&])[12*]?>(?:&[12](?![\w.:/\\-])|\s*(?:\/dev\/null|\$null|nul)(?=$|[\s;|&)"']))/gi;
 const withoutJsPatterns = (cmd) => cmd.replace(INLINE_JS, (_all, run, code) => {
   const plain = code.replace(/=>\s*!?\/(?:\\.|[^/\\\r\n"'])+\/[a-z]*\.(?:test|exec)\(/gi, '=> matches(');
   return run + (STARTS_SHELL.test(plain) ? plain : plain.replace(/>/g, ' '));
@@ -438,6 +442,10 @@ function writesOutsideRoot(command, root, sandbox = false) {
   const cmd = withoutJsPatterns(String(command || ''));
   const interpWrite = /\b(?:node|deno|bun)\b[\s\S]*?\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b|\bpy(?:thon[\d.]*)?\b[\s\S]*?\bopen\s*\(/i.test(cmd);
   if (!WRITE_VERB.test(cmd) && !interpWrite) return false;
+  if (!interpWrite && !WRITE_VERB.test(cmd.replace(NO_FILE, ' '))) {
+    const line = cmd.replace(INLINE_JS, (all, run, code) => (STARTS_SHELL.test(code) ? all : `${run}''`));
+    if (line !== cmd) return writesOutsideRoot(line, root, sandbox);
+  }
   if (/(?:^|[\s"'=(>]|-[oO])(?:\.[\\/])?\.\.[\\/]|(?:^|[\s"'=(>]|-[oO])(?:~[\\/]|\$HOME[\\/]|\$env:(?:USERPROFILE|APPDATA|LOCALAPPDATA)[\\/]|%(?:USERPROFILE|APPDATA|LOCALAPPDATA)%[\\/])/i.test(cmd)) return true;
   const norm = sandbox
     ? (p) => path.posix.normalize(p).replace(/\/+$/, '')

@@ -758,6 +758,30 @@ test('a JavaScript pattern in inline code is not a file outside the project; rea
   ]) assert.strictEqual(out(cmd), true, cmd);
 });
 
+// 30 December 2026: in 20 real runs DROPs refused 47 commands; 24 of them neither wrote nor deleted anything. "2>&1" counted as
+// writing a file, and the address '/carts' as a folder outside the project.
+test('trying out code with node is no write outside the project; joined output, flags and import change nothing about that', () => {
+  const out = (cmd) => shell.assessCommand(cmd, 'C:\\proj').dangerous;
+  for (const cmd of [
+    `cd C:\\proj && node -e "\nconst { call } = require('./src/app');\nconst r = call('POST', '/carts/' + 1 + '/items');\nconsole.log(r.body);\n" 2>&1`,
+    `node -e 'const r = call("GET", "/carts"); console.log(r)' 2>&1`,
+    `node --input-type=module -e " import('./src/a.js').then(m => { console.log(m.f(4 / 2)); }) // rows / 2"`,
+    `node --input-type=module -e "import { f } from './a.js'; f({ now: () => 5 }); console.log(1 / 2, ' / ')"`,
+    `powershell -Command "node -e 'const m = require(\\"./src/app\\"); console.log(Object.keys(m))'" 2>&1`,
+    `type a.txt 2>nul`, `node /tmp/a.js 2>/dev/null`,
+  ]) assert.strictEqual(out(cmd), false, cmd);
+  for (const cmd of [
+    `cd C:\\other && node -e "console.log('/carts')" 2>&1`, 'node a.js > C:\\other\\x.txt 2>&1', 'node a.js 2>C:\\other\\x.txt', 'echo hi 2>&1 > /etc/passwd', 'echo hi >/etc/x 2>/dev/null',
+    `node -e "console.log('/carts')" 2>&1 > C:\\other\\x`, `node --input-type=module -e "import('./a.js')" > C:\\other\\x`,
+    `node --input-type=module -e "import { writeFileSync } from 'fs'; writeFileSync('C:/other/x', '1')" 2>&1`,
+    `node --input-type=module -e "import('child_process').then(c => c.execSync('echo 1 > C:/other/x'))"`,
+    `node --input-type=module -e "import(name).then(c => c.run('echo 1 > C:/other/x'))"`,
+    'Remove-Item C:\\other\\x 2>&1', 'node -e "require(\'fs\').unlinkSync(\'a\')" 2>&1',
+    'powershell -e SQBFAFgA', 'powershell -NoProfile -enc SQBFAFgA', 'powershell -Command "node -v"; powershell -e SQBFAFgA',
+    'powershell -WorkingDirectory node -e SQBFAFgA', 'powershell -WorkingDirectory "node" -e SQBFAFgA', `powershell -Command "node -e '1'; powershell -e SQBFAFgA"`,
+  ]) assert.strictEqual(out(cmd), true, cmd);
+});
+
 test('a test run that printed results but never ended says what to look for', () => {
   const { stillOpenNote } = require('../src/main/tools');
   assert.match(stillOpenNote('npm run test', 'TAP version 13\nnot ok 1 - health'), /still running/);
