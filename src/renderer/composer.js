@@ -202,7 +202,7 @@ const SLASH = [
       toast(`Self-Healing Drills: ${r.passed}/${r.total} passed (${r.accuracy}%)`);
     } catch (e) { toast(`Heal drills failed: ${e.message || e}`); }
   } },
-  { k: '/compact', d: 'Summarize the conversation to free context', run: () => compactNow() },
+  { k: '/compact', d: 'Summarize the conversation to free context; words after it say what to keep', run: (args) => compactNow(args) },
   { k: '/context', d: 'Show token breakdown by system, tools, and messages', run: () => showContextBreakdown() },
   { k: '/output-style', d: 'Switch response style (default, concise, explanatory, banglish)', needsArgs: false, run: (args) => switchOutputStyle(args) },
   { k: '/pr', d: 'Open a pull request for this work', run: () => sendText('First check the GitHub CLI: run `gh --version` and `gh auth status`. If gh is missing, stop and tell me to install it (winget install GitHub.cli) and sign in (gh auth login) myself; never ask for or type a token. Then: if I am on the default branch, create a new branch named after the change. Commit the work with a clear message, push the branch, and open a pull request with gh pr create (a short title, and a body that says what changed, why, and how it was verified). Then run gh pr checks and report the PR link and the state of each check. Do not merge.') },
@@ -210,6 +210,13 @@ const SLASH = [
   { k: '/ship', d: 'Review, resolve conflicts, fix CI, and ready PR to ship', run: () => sendText('Run the full DROPs Ship workflow using the deterministic `ship_check` tool:\n1. Call `ship_check` first to inspect git conflicts, security/policy rules (`.drops/ship-policy.json`), and open GitHub PR/CI status.\n2. Sync with the base branch (`git fetch origin`); if on the default branch, create a feature branch. Resolve any merge conflicts or conflict markers cleanly.\n3. Fix every blocker and address policy warnings (add/update tests if source changed without tests, fix any security findings), then run lint, typecheck, build, and tests locally.\n4. Commit and push the branch, create or update the PR (`gh pr create` / `gh pr view`; if `gh` is missing or unauthenticated, tell me how to sign in without asking for a token), and inspect `gh pr checks`. For any failing CI check, read `gh run view <run-id> --log-failed`, fix the root cause locally, re-verify, commit, and push until CI passes.\n5. Run `ship_check` one final time. If `Auto-Approve: YES` in `ship_check`, approve the PR (`gh pr review --approve`). Report the PR link, CI status, and deterministic `ship_check` verdict. Do not merge unless I explicitly asked to merge.') },
   { k: '/commit', d: 'Write a commit message and commit', run: () => { Panels.showSide('scm'); Panels.generateCommitMessage(); } },
   { k: '/new', d: 'Start a new session', run: () => newSession() },
+  { k: '/clear', d: 'Start with an empty chat; this one stays in the list', run: () => newSession() },
+  { k: '/status', d: 'Show the model, the mode, the branch, and what this chat cost', run: () => showStatus() },
+  { k: '/cost', d: 'Show the tokens and the cost of this chat', run: () => showStatus() },
+  { k: '/permissions', d: 'Show what runs in this chat without asking', run: () => showPermissions() },
+  { k: '/rename', d: 'Give this chat another name', run: (args) => renameCurrent(args) },
+  { k: '/copy', d: 'Copy the last answer', run: () => copyLastAnswer() },
+  { k: '/memory', d: 'Show what DROPs has learned here', run: () => lessonsBox() },
   { k: '/fork', d: 'Branch this conversation into a new session', run: () => forkCurrentSession() },
   { k: '/trash-project', d: 'Choose how to remove the open project folder', run: (args) => {
     if (args) return toast('Open the project you want to remove, then use /trash-project without a path.');
@@ -558,16 +565,57 @@ async function forkSession(v) {
   Panels.renderSessions();
   toast('Forked: a new session with this conversation');
 }
+async function showText(title, text) {
+  if (await confirmBox(title, text, 'Copy')) { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { toast('Could not copy'); } }
+}
+async function showStatus() {
+  const v = currentView(), o = currentOpts(), u = v?.data.usage || {};
+  await showText('Status', [
+    `Project: ${S.project || 'none'}`,
+    `Branch: ${S.git?.branch || 'none'}`,
+    `Chat: ${v ? chatName(v.data.title) : 'none'}`,
+    `Model: ${o.model || S.settings.defaultModel || 'auto'}`,
+    `Mode: ${window.uiText(MODES[o.mode]?.label || o.mode || 'ask')} · Effort: ${o.effort || 'medium'}`,
+    `Cost: ${u.costUnknown && !u.cost ? 'the provider gives no price' : fmtCost(u.cost || 0)}`,
+    `Tokens in: ${fmtTok(u.input || 0)} · out: ${fmtTok(u.output || 0)} · from cache: ${fmtTok(u.cacheRead || 0)}`,
+    `Context now: ${fmtTok(u.context || 0)}`,
+  ].join('\n'));
+}
+async function showPermissions() {
+  const v = currentView();
+  if (!v) { toast('Open a chat first'); return; }
+  const r = await api.sessionPermissions(v.id);
+  if (r.error) { toast(r.error); return; }
+  const list = (items) => items.length ? items.join(', ') : 'none';
+  await showText('Permissions', [`Mode: ${window.uiText(MODES[r.mode]?.label || r.mode)}`, `Always allowed in this chat: ${list(r.always)}`, `Commands that never ask: ${list(r.allow)}`, `Commands that never run: ${list(r.deny)}`].join('\n'));
+}
+async function renameCurrent(name = '') {
+  const v = currentView();
+  if (!v) { toast('Open a chat first'); return; }
+  const title = (name || await promptText('Rename chat', 'New name', chatName(v.data.title), 'Rename') || '').trim().slice(0, 120);
+  if (!title) return;
+  if (!await api.renameSession(v.id, title)) { toast('Could not rename this chat'); return; }
+  v.data.title = title;
+  if (S.current === v.id) $('#sessionTitle').textContent = chatName(title);
+  Panels.renderSessions();
+}
+async function copyLastAnswer() {
+  const v = currentView(), said = (m) => m.role !== 'assistant' ? '' : typeof m.content === 'string' ? m.content : (m.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n\n');
+  // Asked from the main process: the window does not keep the answers of a running chat in its own list.
+  const text = ((v && (await api.loadSession(v.id))?.messages) || []).map(said).filter((t) => t.trim()).pop();
+  if (!text) { toast('No answer to copy yet'); return; }
+  try { await navigator.clipboard.writeText(text.trim()); toast('Last answer copied'); } catch { toast('Could not copy'); }
+}
 async function forkCurrentSession() {
   const v = currentView();
   if (!v || v.busy) { toast(v ? 'Wait for the agent to finish' : 'No session'); return; }
   return forkSession(v);
 }
-async function compactNow() {
+async function compactNow(keep = '') {
   const v = currentView();
   if (!v || v.busy) { toast(v ? 'Wait for the agent to finish' : 'No session'); return; }
   setWorking(v, true, 'Compacting context');
-  const r = await api.compact(v.id, currentOpts());
+  const r = await api.compact(v.id, { ...currentOpts(), ...(keep ? { compactFocus: keep } : {}) });
   setWorking(v, false);
   if (r.error) { toast(r.error); return; }
   v.data = r.session;

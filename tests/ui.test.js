@@ -1510,6 +1510,12 @@ test('/doctor, /context, /output-style and /fork each do their work in the windo
   await win.waitForFunction(async () => (await window.drops.listOutputStyles()).current === 'concise', null, { timeout: 10_000 });
   await run('/output-style', 'default');
   await win.waitForFunction(async () => (await window.drops.listOutputStyles()).current === 'default', null, { timeout: 10_000 });
+  assert.match(await dialog('/status'), /commands-project[\s\S]*Model: \S[\s\S]*Mode: \S[\s\S]*Context now:/);
+  assert.match(await dialog('/permissions'), /Mode: \S[\s\S]*Always allowed in this chat: none[\s\S]*never run:/);
+  await run('/rename', 'Tea stall app');
+  await win.waitForFunction(() => document.querySelector('#sessionTitle').textContent === 'Tea stall app', null, { timeout: 10_000 });
+  await run('/copy');
+  await win.getByText('No answer to copy yet').waitFor({ timeout: 10_000 });
   const id = await win.evaluate(() => currentView().id);
   await run('/fork');
   await win.waitForFunction((old) => currentView()?.id && currentView().id !== old, id, { timeout: 10_000 });
@@ -1547,6 +1553,13 @@ test('chapters with a table of contents, the live browser pane, and split view',
     await win.fill('#input', 'check the coupon page');
     await win.keyboard.press('Enter');
     await win.waitForFunction(() => /Checked the coupon page/.test(document.querySelector('#threads').textContent) && !document.querySelector('#composer').classList.contains('is-busy'), null, { timeout: 30000 });
+    // /copy: the last answer goes to the clipboard; the real clipboard of this computer is left alone.
+    assert.match(await win.evaluate(async () => {
+      let copied = ''; const real = navigator.clipboard.writeText;
+      navigator.clipboard.writeText = async (text) => { copied = text; };
+      try { await allSlash().find((c) => c.k === '/copy').run(''); } finally { navigator.clipboard.writeText = real; }
+      return copied;
+    }), /^Checked the coupon page\./);
 
     // Chapters: dividers, no tool cards for them, and a table of contents that jumps.
     const current = win.locator('#threads > :not([hidden])').first();

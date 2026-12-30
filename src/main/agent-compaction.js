@@ -71,6 +71,8 @@ async function compactSession(session, opts, signal, reason, { inTurn = false } 
   session.emit('compact-start', { reason, messages: head.length });
   const stateLines = buildExecutionLedger(data);
   const stateNote = stateLines.length ? `\n\n<session_state>\n${stateLines.join('\n')}\n</session_state>` : '';
+  const focus = String(opts.compactFocus || '').trim().slice(0, 1000);
+  const focusNote = focus ? `\n\n<user_focus>\nThe user asks to keep above all: ${focus}\n</user_focus>` : '';
   // The working model writes the summary: everything older than the last few messages becomes this text, so
   // it must keep what the main model understood, not what the cheapest model in the family made of it.
   const summary = await session.trackModelRequest('Context summary', (onModel) => providers.complete({
@@ -78,7 +80,7 @@ async function compactSession(session, opts, signal, reason, { inTurn = false } 
     sessionId: data.id, turnIndex: data.turns.length - 1, workload: data.bitGuardrails ? 'bit' : 'chat',
     ...(providers.providerOf(opts.model) === 'ollama' ? {} : { effort: 'medium' }),
     deps: session.deps, signal,
-    prompt: `Compress this coding session transcript into the handoff document.${stateNote}${preCompactNote}\n\n<transcript>\n${ctxEngine.transcriptText(head, Math.min(400_000, providers.contextWindow(opts.model, session.settings?.() || {}) * 2))}\n</transcript>`,
+    prompt: `Compress this coding session transcript into the handoff document.${stateNote}${focusNote}${preCompactNote}\n\n<transcript>\n${ctxEngine.transcriptText(head, Math.min(400_000, providers.contextWindow(opts.model, session.settings?.() || {}) * 2))}\n</transcript>`,
     onModel, onUsage: (usage, model) => session.accountSubUsage(usage, model),
   }), signal);
   signal.throwIfAborted();
