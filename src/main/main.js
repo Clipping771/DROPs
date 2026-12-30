@@ -1876,6 +1876,16 @@ handle('session:context', async (id, model) => {
   const a = getAgent(id);
   if (!a) return { error: 'Session not found.' };
   return require('./context-breakdown').contextBreakdown(a, model);
+handle('outputStyle:list', async (id) => {
+  const a = id ? getAgent(id) : null;
+  const projectDir = a?.data?.projectDir || '';
+  const styles = require('./output-styles').listOutputStyles(projectDir, app.getPath('userData'));
+  return { current: store.getSettings().outputStyle || 'default', styles: styles.map(({ name, description, source }) => ({ name, description, source })) };
+});
+handle('outputStyle:set', async (name) => {
+  const next = String(name || 'default').trim().toLowerCase() || 'default';
+  store.setSettings({ outputStyle: next });
+  return { ok: true, current: next };
 });
 
 // ---------- agent & tasks ----------

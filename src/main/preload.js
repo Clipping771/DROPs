@@ -50,6 +50,8 @@ contextBridge.exposeInMainWorld('drops', {
   exportSession: invoke('session:export'),
   doctor: invoke('app:doctor'),
   contextBreakdown: invoke('session:context'),
+  listOutputStyles: invoke('outputStyle:list'),
+  setOutputStyle: invoke('outputStyle:set'),
   send: invoke('agent:send'),
   stop: invoke('agent:stop'),
   permission: invoke('agent:permission'),
