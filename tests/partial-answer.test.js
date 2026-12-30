@@ -8,7 +8,7 @@ const { draftsCode, repeatsItself } = require('../src/main/partial-answer');
 /** A session whose model gives the scripted answers; each gets the request and may stream before it fails. */
 async function run(t, answers, mode = 'ask', effort = 'low') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-partial-')), asked = [], efforts = [], notices = [];
-  const data = { id: 'p', title: 'P', projectDir: dir, messages: [], turns: [], toolMeta: {}, usage: { input: 0, output: 0, cost: 0 } };
+  const data = { id: 'p', title: 'P', projectDir: dir, messages: [], turns: [], toolMeta: {}, changes: {}, usage: { input: 0, output: 0, cost: 0 } };
   const session = new AgentSession(data, { send: (_id, type, p) => { if (type === 'notice') notices.push(p?.message || ''); }, save: () => {}, getSettings: () => ({ autoVerify: false }) });
   t.after(() => { session.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
   session.requestModel = async (_label, request) => {
@@ -111,4 +111,42 @@ test('a tunnel that gave up waiting is not called offline', () => {
   const settings = { customProviders: [{ id: 'cp_own', label: 'My server', baseURL: 'https://example.ngrok-free.app/v1', models: [] }] };
   assert.match(friendly(error(503), 'cp_own:bonsai-2:27b-q2_0', settings).message, /still busy/);
   assert.match(friendly(error(404), 'cp_own:bonsai-2:27b-q2_0', settings).message, /tunnel is offline/);
+});
+
+// 30 December 2026, a real run (algo-08): two tests failed, then the model only thought, 374 s and 414 s long, about what the
+// cause could be. It wrote "let me run a debug script" and never did; the time was over and the task lost.
+test('after a failed test a long thought without an action is stopped and an experiment is asked for', { timeout: 60_000 }, async (t) => {
+  const use = (id, name, input) => () => ({ model: 'claude-haiku-4-5', content: [{ type: 'tool_use', id, name, input }], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 5 } });
+  const guess = Array.from({ length: 260 }, (_, i) => `Guess ${i}: perhaps the bound at depth ${i * 3} is cut too early, or row ${i * 7} is counted twice; the memo looks sound to me.`).join('\n');
+  const thinks = (all) => ({ emit, signal }) => new Promise((ok, fail) => {
+    signal.addEventListener('abort', () => fail(new Error('aborted')), { once: true });
+    for (let at = 0; at < all.length && !signal.aborted; at += 200) emit('thinking-delta', { index: 0, text: all.slice(at, at + 200) });
+    if (!signal.aborted) ok(done());
+  });
+  const code = use('w1', 'write_file', { path: 'a.js', content: 'module.exports = () => 1;\n' });
+  const spec = (want) => use('w2', 'write_file', { path: 'a.test.js', content: `require('node:test')('a', () => require('node:assert').equal(require('./a')(), ${want}));\n` });
+  const check = use('s1', 'shell', { command: 'node --test a.test.js' });
+  const stopped = (r) => r.asked.filter((x, i) => i && /A check failed and you only thought about the cause/.test(x) && x !== r.asked[i - 1]).length;
+  assert.ok(guess.length > 25_000 && !draftsCode(guess) && !repeatsItself(guess), 'neither a draft nor a circle: today nothing ends it');
+
+  const stuck = await run(t, [code, spec(2), check, thinks(guess), done], 'yolo');
+  assert.equal(stuck.asked.length, 5, 'the thought was ended and the model asked again');
+  assert.match(stuck.asked[4], /A check failed and you only thought about the cause[\s\S]*Guess \d+[\s\S]*one small experiment/);
+  assert.match(stuck.notices.join(), /asking it to try something small/);
+
+  // Twice for one answer at most: then it may think to the end.
+  const stubborn = await run(t, [code, spec(2), check, thinks(guess)], 'yolo');
+  assert.equal(stubborn.asked.length, 6);
+  assert.equal(stubborn.data.messages.at(-1).content[0].text, 'Done.');
+
+  for (const [why, answers] of /** @type {[string, any[]][]} */ ([
+    ['the test passed', [code, spec(1), check, thinks(guess)]],
+    ['no check ran', [code, thinks(guess)]],
+    ['a short thought after a failure', [code, spec(2), check, thinks(guess.slice(0, 8000))]],
+    ['the code was changed after the failure', [code, spec(2), check, use('w3', 'write_file', { path: 'b.js', content: '1;\n' }), thinks(guess)]],
+  ])) {
+    const r = await run(t, answers, 'yolo');
+    assert.equal(r.asked.length, answers.length, why);
+    assert.equal(stopped(r), 0, why);
+  }
 });

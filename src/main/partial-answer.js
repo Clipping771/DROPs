@@ -9,6 +9,10 @@ const KEEP_THOUGHTS = 3000;
 const DRAFT_FROM = 15_000, DRAFT_LINES = 100;
 const CODE_LINE = /^\s*(?:(?:const|let|var|function|async|if|for|while|return|import|export|class|def|from|await|try|switch|case|public|private|#include)\b.*[;{(:=)]|[}\])]+[;,)]*|<\/?[a-z][\w-]*[^>]*>.*|[.#@]?[\w-][\w .#:>-]*\{.*|[\w-]+\s*:\s*[^;]+;)\s*$/;
 
+// After a failed check a small model looked for the cause in its head for 414 s and never ran anything (30 December 2026).
+// Of 1,082 stored thoughts after a failure 21 were longer than this.
+const STUCK_FROM = 10_000;
+
 /** True when the thinking has become the program itself. Such a line is short; a long one is no line of a draft. */
 function draftsCode(thinking) {
   const text = String(thinking);
@@ -27,11 +31,12 @@ function repeatsItself(thinking) {
 
 /**
  * Follows one answer while it is written. `signal` ends the request when the user stops it or the thinking goes in circles;
- * with `canWrite` also when a program is drafted in the thoughts that could be written into its file right away.
+ * with `canWrite` also when a program is drafted in the thoughts that could be written into its file right away, and with
+ * `failed` (the last check failed, nothing was changed since) when it only thinks about the cause and tries nothing.
  */
-function followAnswer(signal, { canWrite = false } = {}) {
+function followAnswer(signal, { canWrite = false, failed = false } = {}) {
   const circle = new AbortController();
-  let drafting = false;
+  let drafting = false, stuck = false;
   let text = '', thinking = '', called = false, looked = 0, heard = Date.now();
   return {
     signal: signal ? AbortSignal.any([signal, circle.signal]) : circle.signal,
@@ -41,13 +46,14 @@ function followAnswer(signal, { canWrite = false } = {}) {
       else if (type === 'input-delta') called = true;
       else if (type === 'thinking-delta') {
         thinking += p?.text || '';
-        if (!text && !called && thinking.length - looked >= CHECK_EVERY) { looked = thinking.length; if (repeatsItself(thinking)) circle.abort(); else if (canWrite && draftsCode(thinking)) { drafting = true; circle.abort(); } }
+        if (!text && !called && thinking.length - looked >= CHECK_EVERY) { looked = thinking.length; if (repeatsItself(thinking)) circle.abort(); else if (canWrite && draftsCode(thinking)) { drafting = true; circle.abort(); } else if (canWrite && failed && thinking.length >= STUCK_FROM) { stuck = true; circle.abort(); } }
       }
     },
     /** The error of a cut answer, with what was written so far. */
     explain(err) {
       if (circle.signal.aborted && !signal?.aborted) {
         err = drafting ? Object.assign(new Error('The model wrote the program in its thoughts; stream ended by DROPs.'), { code: 'ETHINKDRAFT', partialStream: true })
+          : stuck ? Object.assign(new Error('The model only thought about a failed check; stream ended by DROPs.'), { code: 'ETHINKSTUCK', partialStream: true })
           : Object.assign(new Error('The model repeated the same thought again and again; stream ended by DROPs.'), { code: 'ETHINKLOOP', partialStream: true });
       }
       if (!err || typeof err !== 'object') return err;
@@ -68,6 +74,11 @@ function thoughtsNote(err, { again = false } = {}) {
       + 'Do not start over and do not draft in your thoughts again. ' + (again ? 'This is the second time: write only ONE small file now with write_file, at most 80 lines, the first one the others need. Everything else comes in later answers. '
         : 'Write the first file now with write_file, straight from this, then the next one; a mistake is corrected in the file after a test. ')
       + 'If the user wants code only in the answer, write it in the answer.';
+  }
+  if (err.code === 'ETHINKSTUCK') {
+    return '[DROPs resume] A check failed and you only thought about the cause, so that answer was stopped. Thinking cannot show what the code really does. '
+      + `The end of your thoughts so far:\n"""\n${require('./shell').redact(String(err.partialThinking).trim()).text.slice(-KEEP_THOUGHTS)}\n"""\n`
+      + 'Do not start over. Take your best guess and do one small experiment now: run the smallest failing case alone and print the values in between, or make the fix you believe in and run the check again. Decide the next step from the real output.';
   }
   const circles = err.code === 'ETHINKLOOP';
   const thoughts = require('./shell').redact(String(err.partialThinking).trim()).text.slice(-(circles ? 600 : KEEP_THOUGHTS));
