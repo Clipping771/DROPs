@@ -758,7 +758,7 @@ test('a JavaScript pattern in inline code is not a file outside the project; rea
   ]) assert.strictEqual(out(cmd), true, cmd);
 });
 
-// 30 December 2026: in 18 real runs DROPs refused 47 commands; 24 of them neither wrote nor deleted anything. "2>&1" counted as
+// 30 December 2026: in 20 real runs DROPs refused 47 commands; 24 of them neither wrote nor deleted anything. "2>&1" counted as
 // writing a file, and the address '/carts' as a folder outside the project.
 test('trying out code with node is no write outside the project; joined output, flags and import change nothing about that', () => {
   const out = (cmd) => shell.assessCommand(cmd, 'C:\\proj').dangerous;
