@@ -42,6 +42,12 @@ function parseStep(step) {
   throw new Error(`"${cut(text, 80)}" is not a step. ${HELP}`);
 }
 
+/** Whether these steps do something in the app. Reading, waiting and loading it again prove nothing about how it works. */
+const acts = (steps) => (Array.isArray(steps) ? steps : [steps]).some((s) => { try { return !!s && !['read', 'wait', 'reload'].includes(parseStep(s).kind); } catch { return false; } });
+
+// "#total" or ".row .name" given as a value to read means the text of that element.
+const SELECTOR = /^[#.][A-Za-z][\w-]*(?:[ >.#:]+[\w-]+(?:\([^)]*\))?)*$/;
+
 /** Runs in the page. Indirect eval also sees the top-level let and const of its classic scripts. */
 function readAll(list) {
   // What the user typed into a password field is theirs, as in every other view of the page.
@@ -71,10 +77,9 @@ function summary(name, values) {
  */
 async function play(page, { steps, read, locate, signal }) {
   const todo = (Array.isArray(steps) ? steps : [steps]).filter((s) => s !== undefined && s !== '');
-  if (!todo.length) throw new Error(`play needs steps. ${HELP} Only to look at the page, on a phone too, use action "screenshot" with device "phone" instead.`);
   if (todo.length > MAX_STEPS) throw new Error(`play takes at most ${MAX_STEPS} steps in one call.`);
   const parsed = todo.map(parseStep), list = parsed.filter((s) => s.kind !== 'read');
-  const reads = [...new Set([...(Array.isArray(read) ? read : read ? [read] : []).map(String), ...parsed.filter((s) => s.kind === 'read').map((s) => s.code)])].slice(0, MAX_READS);
+  const reads = [...new Set([...(Array.isArray(read) ? read : read ? [read] : []).map((r) => (SELECTOR.test(r) ? `document.querySelector(${JSON.stringify(String(r))}).textContent` : String(r))), ...parsed.filter((s) => s.kind === 'read').map((s) => s.code)])].slice(0, MAX_READS);
   // It would be set again at every reading, and the numbers would show the reading instead of the app.
   const writes = reads.find((r) => /(?:^|[(;,])\s*[\w$.[\]]+\s*[-+*/]?=(?![=>])/.test(r) || /\.(?:setItem|removeItem|click)\(/.test(r));
   if (writes) throw new Error(`"${cut(writes, 80)}" changes the page, and read is done many times. Put it into steps as "run ${cut(writes, 60)}" and let read only look.`);
@@ -124,7 +129,10 @@ async function play(page, { steps, read, locate, signal }) {
       break;
     }
   }
-  const out = [`Played ${done} of ${list.length} steps in ${((Date.now() - from) / 1000).toFixed(1)} s.`];
+  // Three runs with a finished app ended here (30 December 2026): asked to read values without steps, it answered with an
+  // error, and after the third one the loop guard ended the task. Reading alone is a fair question.
+  const out = [list.length ? `Played ${done} of ${list.length} steps in ${((Date.now() - from) / 1000).toFixed(1)} s.`
+    : `Nothing was played: there was no step, so the page was only read once, as it is now. To use the app, give steps. ${HELP}`];
   if (failed) out.push(failed);
   if (reads.length) {
     out.push('', ['step', 'seconds', ...reads.map((r) => cut(r, 60))].join(' | '), ...rows.map((r) => [r.label, r.at.toFixed(2), ...r.values.map((v) => (v === null ? '(not readable)' : cut(v, 80)))].join(' | ')), '');
@@ -134,4 +142,4 @@ async function play(page, { steps, read, locate, signal }) {
   return { text: out.join('\n'), failed };
 }
 
-module.exports = { play, parseStep };
+module.exports = { acts, play, parseStep };
