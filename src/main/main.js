@@ -2106,6 +2106,7 @@ handle('term:input', async (line, id) => {
     || /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u.test(line)) return false;
   return terminal.inputLine(line);
 });
+handle('term:write', () => false);
 handle('term:resize', (cols, rows, id) => termSessions.get(id || activeTermId)?.mgr.resize(cols, rows));
 handle('term:interrupt', (id) => termSessions.get(id || activeTermId)?.mgr.interrupt());
 handle('term:status', (id) => { const e = termSessions.get(id || activeTermId); return e ? { id: e.id, title: e.title, ...e.mgr.status() } : null; });

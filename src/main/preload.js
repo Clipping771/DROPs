@@ -71,6 +71,7 @@ contextBridge.exposeInMainWorld('drops', {
   termCreate: invoke('term:create'),
   termClose: invoke('term:close'),
   termInput: invoke('term:input'),
+  termWrite: invoke('term:write'),
   termResize: invoke('term:resize'),
   termStop: invoke('term:stop'),
   termInterrupt: invoke('term:interrupt'),
