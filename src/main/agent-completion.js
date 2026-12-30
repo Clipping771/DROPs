@@ -915,6 +915,8 @@ const INPUT_LINES = [
   '- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, letters outside English wherever text is compared, sorted or searched (é/É, ß, বাংলা), extra parts at the end;',
 ];
 
+const THROWAWAY_SCRIPT = /^tmp-check(?:-old)?\.[a-z]{1,4}$/i;
+
 /** Passing tests prove only the inputs the model chose. Once per run, it must feed its work what the real code produces. */
 function lastCheck(session, t) {
   const { run } = t;
@@ -959,7 +961,7 @@ async function removeLastCheck(session, t, passed = false) {
   // Its age alone does not prove that the agent made a file: it must also have named it in a call of this turn.
   const calls = session.data.messages.slice(t.ctx.turn?.msgIndex || 0).filter((m) => m.role === 'assistant' && Array.isArray(m.content))
     .flatMap((m) => m.content).filter((b) => b.type === 'tool_use').map((b) => JSON.stringify(b.input || {})).join('\n');
-  for (const name of new Set(names.filter((n) => /^tmp-check(?:-old)?\.[a-z]{1,4}$/i.test(path.basename(n)) && calls.includes(path.basename(n))))) {
+  for (const name of new Set(names.filter((n) => THROWAWAY_SCRIPT.test(path.basename(n)) && calls.includes(path.basename(n))))) {
     try {
       const prep = await tools.prepare(t.ctx, 'delete_file', { path: name });
       if (!prep.madeHere) continue;
@@ -967,6 +969,16 @@ async function removeLastCheck(session, t, passed = false) {
       require('./agent-tool-exec').trackEdit(session, { u: { name: 'delete_file', input: { path: name } }, run: t.run }, prep, [name], false, '');
     } catch { /* the file stays: that is no reason to stop the answer */ }
   }
+  if (passed) settleCheckSteps(session);
+}
+
+/** Plan steps about the script alone ("run tmp-check.js", "clean it up") are done once it passed and is gone; one that names another file is not. */
+function settleCheckSteps(session) {
+  const files = (text) => String(text || '').match(/[\w./\\-]+\.[a-z]\w{0,4}\b/gi) || [];
+  const open = (session.data.todos || []).filter((x) => x.status !== 'completed' && files(x.content).length && files(x.content).every((f) => THROWAWAY_SCRIPT.test(path.basename(f))));
+  if (!open.length) return;
+  for (const x of open) x.status = 'completed';
+  session.emit('todos', { todos: session.data.todos });
 }
 
 /** The last check, given as soon as the plan is ticked off: after the final answer it costs that answer a second time. */

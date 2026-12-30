@@ -87,6 +87,24 @@ test('the last check leaves no script behind and costs no request for that; a fi
   assert.ok(late.files.includes('tmp-check.js'));
 });
 
+// 30 December 2026, in the first real run of the benchmark: the check had passed and DROPs had removed the script, then it
+// sent the agent back because the plan still said "clean up tmp-check.js". Three requests and 20 seconds for nothing.
+test('plan steps about the throwaway script are settled when it passed; a step about the work itself is not', async () => {
+  const SRC = use('write_file', { path: 'src/a.js', content: 'exports.up = (s) => String(s).toUpperCase();\n' });
+  const TST = use('write_file', { path: 'a.test.js', content: "require('node:test')('up', () => require('node:assert').equal(require('./src/a').up('x'), 'X'));\n" });
+  const ask = 'Write a.js with up(name) that works for every name, and a test.';
+  const go = (step, body = "console.log('ok', require('./src/a').up('b'));\n") => run([SRC, TST, use('shell', { command: 'node --test a.test.js' }), text('Every name works.'),
+    use('todo_write', { todos: [{ content: 'Write a.js and its test', status: 'completed' }, { content: 'Break-attempt tmp-check.js on 8 inputs', status: 'in_progress' }, { content: step, status: 'pending' }] }),
+    use('write_file', { path: 'tmp-check.js', content: body }), use('shell', { command: 'node tmp-check.js' }), ...Array.from({ length: 12 }, () => text('a.js works for every name; the test passes.'))], { ask });
+  const unfinished = (r) => r.sent.some((x) => /plan still has unfinished items/.test(x));
+  const good = await go('Clean up tmp-check.js and report');
+  assert.ok(!unfinished(good), 'nothing is left to do');
+  assert.ok(good.data.todos.every((x) => x.status === 'completed'));
+  assert.ok(unfinished(await go('Add the README')), 'real work that is open');
+  assert.ok(unfinished(await go('Put the inputs of tmp-check.js into a.test.js')), 'a step that also names a file of the project');
+  assert.ok(unfinished(await go('Clean up tmp-check.js and report', "console.log('FAIL'); process.exit(1);\n")), 'the script failed');
+});
+
 test('a tool call the server could not read is asked for again, also when part of the answer was shown', async () => {
   for (const [message, extra] of [['500 parse Glimmer call to write_file: missing ATEM function_calls wrapper', { status: 500, partialStream: true }], ['error parsing tool call: raw=..., err=invalid character', { status: 500 }], ['parse Glimmer call to write_file: x', {}]]) {
     const r = await run([Object.assign(new Error(message), extra), WRITE]);
