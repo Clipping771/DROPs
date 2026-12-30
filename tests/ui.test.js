@@ -1489,6 +1489,32 @@ test('typing / lists the GitHub commands /pr, /ci, and /ship', async () => {
   await win.fill('#input', '');
 });
 
+test('/doctor, /context, /output-style and /fork each do their work in the window', async () => {
+  await win.keyboard.press('Escape');
+  const dir = path.join(tmp, 'commands-project');
+  fs.mkdirSync(dir, { recursive: true });
+  /* global setProject, newSession, currentView, allSlash */
+  await win.evaluate(async (d) => { await window.drops.setSettings({ recentProjects: [d] }); await setProject(d); await newSession(); }, dir);
+  const run = (k, args = '') => win.evaluate(([name, a]) => { allSlash().find((c) => c.k === name).run(a); }, [k, args]);
+  const dialog = async (k) => {
+    await run(k);
+    const box = win.locator('.overlay .modal').last();
+    await box.waitFor({ timeout: 15_000 });
+    const text = await box.innerText();
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    return text;
+  };
+  assert.match(await dialog('/doctor'), /Git CLI[\s\S]*Disk space: [\d.]+ GB free[\s\S]*Hooks: 0 active hooks/);
+  assert.match(await dialog('/context'), /System prompt:\s+[1-9][\d,]* tok[\s\S]*Tool definitions:\s+[1-9]/);
+  await run('/output-style', 'concise');
+  await win.waitForFunction(async () => (await window.drops.listOutputStyles()).current === 'concise', null, { timeout: 10_000 });
+  await run('/output-style', 'default');
+  await win.waitForFunction(async () => (await window.drops.listOutputStyles()).current === 'default', null, { timeout: 10_000 });
+  const id = await win.evaluate(() => currentView().id);
+  await run('/fork');
+  await win.waitForFunction((old) => currentView()?.id && currentView().id !== old, id, { timeout: 10_000 });
+});
+
 test('chapters with a table of contents, the live browser pane, and split view', async () => {
   const http = require('node:http');
   const site = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<title>Shop</title><h1>Coupon page</h1>'); });

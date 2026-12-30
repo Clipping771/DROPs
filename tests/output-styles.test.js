@@ -21,3 +21,18 @@ test('output-styles: lists built-ins and loads project custom styles', () => {
   assert.match(resolveOutputStylePrompt('terse-qa', proj), /# Output style \(terse-qa\)\nAlways report PASS or FAIL first\./);
   assert.match(resolveOutputStylePrompt('concise', proj), /# Output style \(concise\)/);
 });
+
+test('output-styles: the chosen style is saved, reaches the prompt, and a personal one is found', () => {
+  const user = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-styles-user-')), store = require('../src/main/store');
+  fs.mkdirSync(path.join(user, 'output-styles'));
+  fs.writeFileSync(path.join(user, 'output-styles', 'mine.md'), 'Say it in one line.');
+  const before = store.getSettings().outputStyle;
+  try {
+    store.setSettings({ outputStyle: 'mine' });
+    assert.equal(store.getSettings().outputStyle, 'mine');
+    const { AgentSession } = require('../src/main/agent');
+    const s = new AgentSession({ id: 'st', title: 'S', projectDir: user, messages: [], turns: [], toolMeta: {}, usage: {} }, { send() {}, save() {}, getSettings: store.getSettings, userDataDir: user });
+    assert.match(s.stableSystemPrompt('claude-haiku-4-5'), /# Output style \(mine\)\nSay it in one line\./);
+    s.dispose();
+  } finally { store.setSettings({ outputStyle: before }); }
+});

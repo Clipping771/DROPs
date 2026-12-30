@@ -34,3 +34,9 @@ test('contextBreakdown: categorizes system, tools, user, assistant, toolCalls, t
   assert.match(r.summaryText, /Tool results:\s+200 tok/);
   assert.match(r.summaryText, /Compacted summaries:\s*100 tok/);
 });
+
+test('context: a picture inside a tool result is not counted as text', () => {
+  const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(800_000) } };
+  const r = require('../src/main/context-breakdown').contextBreakdown({ data: { messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: [{ type: 'text', text: 'four' }, picture] }] }] } });
+  assert.ok(r.categories.toolResults < 2000, String(r.categories.toolResults));
+});

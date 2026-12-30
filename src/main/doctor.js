@@ -1,22 +1,21 @@
 // /doctor — deterministic environment, git, provider, MCP, hooks, and disk health checks.
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFile } = require('child_process');
 
+/** The first line a program says, or null. Asked in the background: the window must not stand still meanwhile. */
 function runCmd(cmd, args, cwd) {
-  try {
-    return execFileSync(cmd, args, { cwd, encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'pipe'] }).trim().split(/\r?\n/)[0];
-  } catch {
-    return null;
-  }
+  return new Promise((resolve) => {
+    execFile(cmd, args, { cwd, encoding: 'utf8', timeout: 3000, windowsHide: true }, (err, out) => resolve(err ? null : String(out).trim().split(/\r?\n/)[0]));
+  });
 }
 
 /**
  * Runs environment and setup diagnostics without exposing secrets or key values.
  * @param {Record<string, any>} [opts]
- * @returns {{ ok: boolean, checks: Array<{ name: string, status: 'ok'|'warn'|'error', detail: string }>, summaryText: string }}
+ * @returns {Promise<{ ok: boolean, checks: Array<{ name: string, status: 'ok'|'warn'|'error', detail: string }>, summaryText: string }>}
  */
-function runDoctor({
+async function runDoctor({
   projectDir = '',
   settings = {},
   keys = {},
@@ -31,10 +30,10 @@ function runDoctor({
 
   push('Node.js', 'ok', process.version);
 
-  const gitVer = execCmd('git', ['--version'], projectDir || process.cwd());
+  const at = projectDir && fs.existsSync(projectDir) ? projectDir : process.cwd();
+  const [gitVer, ghVer] = await Promise.all([execCmd('git', ['--version'], at), execCmd('gh', ['--version'], at)]);
   push('Git CLI', gitVer ? 'ok' : 'error', gitVer || 'git not found on PATH');
 
-  const ghVer = execCmd('gh', ['--version'], projectDir || process.cwd());
   push('GitHub CLI (gh)', ghVer ? 'ok' : 'warn', ghVer || 'gh not found (optional for /pr and /ci)');
 
   if (projectDir && fs.existsSync(projectDir)) {
@@ -45,8 +44,7 @@ function runDoctor({
   }
 
   try {
-    const target = projectDir && fs.existsSync(projectDir) ? projectDir : process.cwd();
-    const st = fs.statfsSync(target);
+    const st = fs.statfsSync(at);
     const freeGb = (Number(st.bavail) * Number(st.bsize)) / (1024 ** 3);
     push('Disk space', freeGb >= 5 ? 'ok' : freeGb >= 1 ? 'warn' : 'error', `${freeGb.toFixed(1)} GB free`);
   } catch {
@@ -55,11 +53,12 @@ function runDoctor({
 
   const configured = [];
   if (keys.anthropic) configured.push('Claude');
-  if (keys.openai) configured.push('OpenAI');
   if (keys.gemini) configured.push('Gemini');
-  if (settings.customBaseUrl) configured.push('OpenAI-compatible');
-  if (settings.ollamaUrl) configured.push('Ollama');
-  push('Providers', configured.length ? 'ok' : 'warn', configured.length ? configured.join(', ') : 'No API keys or local URL configured');
+  // The same list the model menu uses; a server the user added has its own name there.
+  const { PROVIDERS } = require('./model-ids');
+  for (const [id, p] of Object.entries(settings.providers || {})) if (p?.enabled) configured.push(p.label || PROVIDERS[id]?.label || id);
+  // Ollama's address is always set, so it says nothing about whether Ollama runs.
+  push('Providers', configured.length ? 'ok' : 'warn', configured.length ? configured.join(', ') : 'No key and no server added; only local Ollama models, if Ollama runs');
 
   if (Array.isArray(mcpStatus) && mcpStatus.length) {
     const failed = mcpStatus.filter((m) => m.status === 'error' || m.error);
@@ -72,7 +71,7 @@ function runDoctor({
   if (hooksInfo?.error) {
     push('Hooks', 'error', hooksInfo.error);
   } else {
-    const n = Array.isArray(hooksInfo?.list) ? hooksInfo.list.length : 0;
+    const n = Array.isArray(hooksInfo?.hooks) ? hooksInfo.hooks.length : 0;
     push('Hooks', 'ok', `${n} active hook${n === 1 ? '' : 's'}`);
   }
 

@@ -140,6 +140,7 @@ function flushAgentDeltas(sessionId) {
 }
 
 const deps = {
+  userDataDir: app.getPath('userData'),
   send: (sessionId, type, payload) => {
     if (type === 'status' && typeof payload.busy === 'boolean') {
       try { require('./dream').markAgentBusy(sessionId, payload.busy); }
@@ -1860,22 +1861,19 @@ handle('app:doctor', async (id) => {
   const a = id ? getAgent(id) : null;
   const projectDir = a?.data?.projectDir || '';
   const settings = store.getSettings();
-  const keys = {
-    anthropic: Boolean(store.getApiKey() || store.getProviderKey('anthropic')),
-    openai: Boolean(store.getProviderKey('openai')),
-    gemini: Boolean(store.getGeminiKey() || store.getProviderKey('gemini')),
-  };
+  const keys = { anthropic: !!store.getApiKey(), gemini: !!store.getGeminiKey() };
   const mcpStatus = mcp.status();
   const hooksInfo = require('./hooks').loadHooks(projectDir, settings);
   const { listSkills, listCommands } = require('./commands');
-  const userDir = path.join(app.getPath('userData'), 'commands');
-  const skillsCount = listSkills(projectDir, userDir).length;
-  const commandsCount = listCommands(projectDir, userDir).length;
+  const skillsCount = listSkills(projectDir, path.join(app.getPath('userData'), 'skills'), settings.trustedSkillHashes || {}).length;
+  const commandsCount = listCommands(projectDir, path.join(app.getPath('userData'), 'commands')).length;
   return require('./doctor').runDoctor({ projectDir, settings, keys, mcpStatus, hooksInfo, skillsCount, commandsCount });
+});
 handle('session:context', async (id, model) => {
   const a = getAgent(id);
   if (!a) return { error: 'Session not found.' };
   return require('./context-breakdown').contextBreakdown(a, model);
+});
 handle('outputStyle:list', async (id) => {
   const a = id ? getAgent(id) : null;
   const projectDir = a?.data?.projectDir || '';

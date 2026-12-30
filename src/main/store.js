@@ -98,6 +98,7 @@ const DEFAULTS = {
   extraRootsByProject: {},
   // communication
   responseLanguage: 'auto',
+  outputStyle: 'default', // /output-style
   uiLanguage: 'en',
   explainMode: false,
   // OpenAI-compatible providers

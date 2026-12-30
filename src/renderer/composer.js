@@ -587,6 +587,7 @@ async function showContextBreakdown() {
   } catch (e) {
     toast(`Context check failed: ${e?.message || e}`);
   }
+}
 async function switchOutputStyle(args) {
   const v = currentView();
   const r = await api.listOutputStyles(v?.id);

@@ -7,7 +7,7 @@ function blockChars(b) {
   if (b.type === 'text') return String(b.text || '').length;
   if (b.type === 'thinking') return String(b.thinking || '').length;
   if (b.type === 'tool_use') return String(b.name || '').length + JSON.stringify(b.input || {}).length;
-  if (b.type === 'tool_result') return typeof b.content === 'string' ? b.content.length : JSON.stringify(b.content || '').length;
+  if (b.type === 'tool_result') return typeof b.content === 'string' ? b.content.length : (b.content || []).reduce((n, x) => n + blockChars(x), 0); // a picture in it is no text
   if (b.type === 'image') return 4000; // rough ~1k token budget per image
   return JSON.stringify(b).length;
 }
