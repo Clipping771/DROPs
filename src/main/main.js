@@ -1856,6 +1856,23 @@ handle('session:export', async (id, format = 'md') => {
   if (format === 'html') shell.openExternal(require('url').pathToFileURL(r.filePath).href);
   return r.filePath;
 });
+handle('app:doctor', async (id) => {
+  const a = id ? getAgent(id) : null;
+  const projectDir = a?.data?.projectDir || '';
+  const settings = store.getSettings();
+  const keys = {
+    anthropic: Boolean(store.getApiKey() || store.getProviderKey('anthropic')),
+    openai: Boolean(store.getProviderKey('openai')),
+    gemini: Boolean(store.getGeminiKey() || store.getProviderKey('gemini')),
+  };
+  const mcpStatus = mcp.status();
+  const hooksInfo = require('./hooks').loadHooks(projectDir, settings);
+  const { listSkills, listCommands } = require('./commands');
+  const userDir = path.join(app.getPath('userData'), 'commands');
+  const skillsCount = listSkills(projectDir, userDir).length;
+  const commandsCount = listCommands(projectDir, userDir).length;
+  return require('./doctor').runDoctor({ projectDir, settings, keys, mcpStatus, hooksInfo, skillsCount, commandsCount });
+});
 
 // ---------- agent & tasks ----------
 handle('agent:send', async (id, text, opts, images, extra = {}) => {

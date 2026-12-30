@@ -213,6 +213,7 @@ const SLASH = [
     return trashCurrentProject();
   } },
   { k: '/export', d: 'Export this conversation to Markdown', run: () => exportSession('md') },
+  { k: '/doctor', d: 'Check git, tools, providers, MCP, hooks, and disk health', run: () => runDoctor() },
   { k: '/report', d: 'Export an HTML review report to share', run: () => exportSession('html') },
   { k: '/share', d: 'Export a shareable session file', run: () => exportSession('json') },
   { k: '/worktree', d: 'New parallel session in its own git worktree', run: () => newWorktreeSession() },
@@ -576,6 +577,17 @@ async function exportSession(format = 'md') {
     else toast('Export cancelled');
   } catch (e) {
     toast(`Export failed: ${e?.message || e}`);
+  }
+}
+async function runDoctor() {
+  const v = currentView();
+  try {
+    const r = await api.doctor(v?.id);
+    if (!r || !r.summaryText) { toast('Doctor check returned no data'); return; }
+    const copy = await confirmBox(r.ok ? 'DROPs Doctor · Healthy' : 'DROPs Doctor · Issues found', r.summaryText, 'Copy');
+    if (copy) { try { await navigator.clipboard.writeText(r.summaryText); toast('Diagnostics copied'); } catch {} }
+  } catch (e) {
+    toast(`Doctor failed: ${e?.message || e}`);
   }
 }
 /** A private link (a secret GitHub Gist) with the report of this chat. Only after a clear yes. */
