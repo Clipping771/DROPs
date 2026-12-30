@@ -191,9 +191,18 @@ const ORDER = /^(?:(?:please|now|then|ok(?:ay)?|and|also|can you|could you)[\s,]
 const claimsWithoutWork = (run, asked, reply) => !run.work && !run.edited && !run.editRefused && ORDER.test(String(asked || '').trim())
   && CLAIMS_DONE.test(reply) && !/\?\s*$/.test(reply) && !/```|\balready\b/.test(reply) && !admitsUnfinished(reply) && !CANNOT.test(reply);
 
-/** Guards about the final answer: admitted unfinished work, refusals, repetition, unfixed reported bugs. */
+const CLAIMS_PASS = /\b(?:all\s+)?(?:tests?|checks?|builds?)\s+(?:pass(?:ed|ing)?|succeeded)\b|\beverything\s+pass(?:ed|es)\b/i;
+const MENTIONS_FAIL = /\b(?:fail(?:ed|ing|s|ure)?|error|broken|did not pass|not pass|cannot|unable)\b/i;
+
+/** Guards about the final answer: admitted unfinished work, false pass claims, refusals, repetition, unfixed reported bugs. */
 function answerFindings(session, t, replyText, findings) {
   const { run } = t;
+  // After an edit the failed check itself sends the model back (above); this is for "run the tests" with nothing changed.
+  if (!run.edited && run.lastVerify === 'fail' && (run.falsePassNudges || 0) < 1 && CLAIMS_PASS.test(replyText) && !MENTIONS_FAIL.test(replyText)) {
+    run.falsePassNudges = (run.falsePassNudges || 0) + 1;
+    findings.push('[DROPs truth guard] The last check you ran failed, yet your answer claims tests/checks passed. Report the actual failing output honestly (or fix the failure and re-run).');
+    session.emit('notice', { internal: true, message: 'Truth guard: the last check failed, but the answer claimed tests passed; sending the agent back.' });
+  }
   if (run.edited && (run.incompleteNudges || 0) < 2 && admitsUnfinished(replyText)
     && !(run.incompleteNudges && CANNOT.test(replyText))) {
     // The agent's own final words say part of the task is still undone ("ready for the remaining
@@ -1028,4 +1037,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { playedFindings, askedFindings, integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { answerFindings, playedFindings, askedFindings, integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };

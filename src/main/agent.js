@@ -45,6 +45,9 @@ const { keepNamedScreenshot } = require('./agent-tool-exec');
 
 const NO_REPLY = '[DROPs] The previous turn ended without an answer (the app closed or the request failed).';
 const FULL_AUTO_SKIP = 'Full auto skipped this action because it requires explicit authorization.';
+const denialText = (prefix, feedback) => (feedback === FULL_AUTO_SKIP
+  ? `Refused by Full auto policy: ${FULL_AUTO_SKIP} The user was not asked. Say so in your answer: they can do it themselves or choose another mode. Do not call it again.`
+  : `${prefix}${feedback ? ` Their words: ${feedback}` : ''}`);
 
 
 const { VISUAL_DEF, SHOW_FILES_DEF, TASK_DEF, WEB_SEARCH_DEF, ASK_USER_DEF, IMPACT_DEF, CODE_SEARCH_DEF, FIND_REFS_DEF, TYPE_CHECK_DEF, LSP_QUERY_DEF, AUDIT_DEF, SHIP_CHECK_DEF, OTHER_CHATS_DEF, WATCH_WORK_DEF, USER_TERMINAL_DEF, FIND_BREAK_DEF, CHAPTER_DEF, APP_DEF, COMPUTER_DEF, SKILL_DEF, SKILL_WEB_DEF, SCHEDULE_DEF, DROPS_SETTINGS_DEF, WRAP_UP_DEF, SAVE_PLAN_DEF, SWARM_DEF, WORKFLOW_DEF, IMAGE_GEN_DEF, WIKI_DEF, VERIFY_BUILD_DEF, INSTALL_BIT_DEF } = require('./agent-defs');
@@ -1591,7 +1594,7 @@ class AgentSession {
       const s = api.list().find((x) => x.id === u.input.id);
       if (!s) return done(`No scheduled task with id "${u.input.id}". ${this.scheduleText(api.list())}`, false);
       const r = await this.askPermission(u, { kind: 'schedule', summary: `Delete the scheduled task "${s.name}" (${s.when})` }, false, 'Scheduled tasks');
-      if (r.decision === 'deny') return done(`The user kept it.${r.feedback ? ` Their words: ${r.feedback}` : ''}`, false);
+      if (r.decision === 'deny') return done(denialText('The user kept it.', r.feedback), false);
       api.remove(s.id);
       return done(`Deleted "${s.name}".`, true);
     }
@@ -1605,7 +1608,7 @@ class AgentSession {
       let next; try { next = sch.normalize(patch, old, { allowDue: patch.enabled === false }); } catch (e) { return done(e.message, false); }
       const what = `${sch.describe(next)}${next.enabled ? '' : ', paused'} (${next.mode})${next.prompt !== old.prompt ? `: ${next.prompt.slice(0, 160)}` : ''}`;
       const r = await this.askPermission(u, { kind: 'schedule', summary: `Change the scheduled task "${old.name}" (${old.when}${old.enabled === false ? ', paused' : ''}) to "${next.name}" ${what}` }, false, 'Scheduled tasks run by themselves later');
-      if (r.decision === 'deny') return done(`The user left it as it was.${r.feedback ? ` Their words: ${r.feedback}` : ''}`, false);
+      if (r.decision === 'deny') return done(denialText('The user left it as it was.', r.feedback), false);
       try {
         const saved = api.save(patch);
         return done(`Changed "${saved.name}": ${saved.when}${saved.enabled ? `. Next run: ${new Date(saved.nextRun).toLocaleString()}` : ', paused'}.`, true);
@@ -1619,7 +1622,7 @@ class AgentSession {
     } catch (e) { return done(e.message, false); }
     const when = require('./schedule').describe(s);
     const r = await this.askPermission(u, { kind: 'schedule', summary: `Schedule "${s.name}" ${when} ${s.sessionId ? 'in this chat' : 'in this project'} (${s.mode === 'yolo' ? 'full auto' : s.mode}): ${s.prompt.slice(0, 160)}` }, s.mode === 'yolo', 'Scheduled tasks run by themselves later');
-    if (r.decision === 'deny') return done(`The user did not schedule it.${r.feedback ? ` Their words: ${r.feedback}` : ''}`, false);
+    if (r.decision === 'deny') return done(denialText('The user did not schedule it.', r.feedback), false);
     try {
       const saved = api.save({ ...u.input, id: undefined, sessionId: u.input.chat === 'this' ? this.data.id : undefined, allowBroadDir: false, projectDir: this.data.projectDir, model: opts.model, effort: opts.effort });
       return done(`Scheduled "${saved.name}" (${saved.when}), id ${saved.id}. Next run: ${new Date(saved.nextRun).toLocaleString()}. The user can see and change it in the Tasks panel.`, true);

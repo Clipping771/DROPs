@@ -101,6 +101,8 @@ test('schedule tool: creating requires approval and Full auto skips it without p
   const fullAuto = await runWith('allow', 'yolo');
   assert.equal(fullAuto.perms.length, 0);
   assert.match(fullAuto.r[0], /Full auto skipped this action/);
+  assert.match(fullAuto.r[0], /Refused by Full auto policy:.*The user was not asked\..*Do not call it again/);
+  assert.doesNotMatch(fullAuto.r[0], /Their words:/);
   assert.equal(store.length, 0);
   const yes = await runWith('allow');
   assert.match(yes.r[0], /Scheduled "Morning tests" \(weekdays at 09:00\)/);
