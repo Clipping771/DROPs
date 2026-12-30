@@ -224,3 +224,18 @@ test('a check whose exit code nobody saw is neither passed nor failed', () => {
   assert.equal(v('npm run build | tail -3', 'x', { pipesHide: true }), 'unknown');
   assert.equal(v('npm test; npm run lint', 'x', { steps: [{ text: 'npm test', code: 1 }] }), 'failed');
 });
+
+test('in bash the parts of a plain line print their codes too; pipes, loops and "&" stay untouched', () => {
+  const w = withStepCodes('node a.js; npm run test; echo done', 'bash');
+  assert.deepEqual(w.steps, ['node a.js', 'npm run test']);
+  assert.match(w.command, /^node a\.js; printf .*npm run test; printf .*; echo done$/);
+  for (const same of ['npm test', 'node a.js; echo $?', 'node a.js | tail -1; ls', 'node s.js & sleep 1; ls', 'for i in 1 2; do node a.js; done', 'if true; then node a.js; fi', 'find . -exec node {} \\; ; ls', 'set -e; node a.js; ls'])
+    assert.equal(withStepCodes(same, 'bash').command, same, same);
+});
+
+test('bash prints the real codes and keeps the exit code of the line', { skip: process.platform === 'win32' }, () => {
+  const w = withStepCodes('node -e "process.exit(0)"; node -e "process.exit(3)"; node -e "process.exit(4)"', 'bash');
+  const r = require('node:child_process').spawnSync('/bin/sh', ['-c', w.command], { encoding: 'utf8' });
+  assert.deepEqual(stepCodes(w.steps, r.stdout).map((x) => x.code), [0, 3]);
+  assert.equal(r.status, 4);
+});

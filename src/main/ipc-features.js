@@ -1,28 +1,8 @@
 function registerFeatureIpc({ handle, store, getCurrentProject, pickFolder }) {
-  handle('debug:start', (opts = {}) => {
-    const projectDir = getCurrentProject();
-    if (!projectDir) throw new Error('Open a project first before starting a debug session.');
-    return require('./debugger').startDebugSession({ ...(opts || {}), projectDir });
-  });
-  handle('debug:breakpoint', (id, bp) => require('./debugger').setBreakpoint(id, bp));
-  handle('debug:step', (id, action) => require('./debugger').stepDebug(id, action));
-  handle('debug:stop', (id) => require('./debugger').stopDebugSession(id));
-  handle('debug:list', () => require('./debugger').listDebugSessions());
-  handle('ssh:test', (target) => require('./ssh-remote').testConnection(target));
-  handle('ssh:exec', (target, command, opts) => require('./ssh-remote').execRemote(target, command, opts));
-  handle('ssh:read', (target, relPath) => require('./ssh-remote').readRemoteFile(target, relPath));
-  handle('ssh:write', (target, relPath, content) => require('./ssh-remote').writeRemoteFile(target, relPath, content));
-  handle('ssh:list', (target, relPath) => require('./ssh-remote').listRemoteDir(target, relPath));
-  handle('ssh:gitStatus', (target) => require('./ssh-remote').gitStatusRemote(target));
-  handle('share:publish', (opts = {}) => require('./share').publishShare({ ...(opts || {}), dataDir: store.getDataDir() }));
+  // The debugger, SSH and the Chrome bridge have no channel here: no button used them, and a page that got into the window
+  // could have run a command on another computer without a question. They get one together with a button and an approval.
   handle('share:withdraw', (id) => require('./share').withdrawShare(id, { dataDir: store.getDataDir() }));
   handle('share:list', () => require('./share').listShares(store.getDataDir()));
-  handle('chrome:start', () => require('./chrome-bridge').defaultBridge.start());
-  handle('chrome:stop', () => require('./chrome-bridge').defaultBridge.stop());
-  handle('chrome:status', () => require('./chrome-bridge').defaultBridge.status());
-  handle('chrome:allowSite', (origin) => require('./chrome-bridge').defaultBridge.allowSite(origin));
-  handle('chrome:revokeSite', (origin) => require('./chrome-bridge').defaultBridge.revokeSite(origin));
-  handle('chrome:action', (cmd) => require('./chrome-bridge').defaultBridge.sendAction(cmd));
   // Arguments arrive without the event: main.js checks the sender and leaves it out.
   handle('plugins:pick', async () => {
     const dir = await pickFolder('Choose the folder of the plugin');

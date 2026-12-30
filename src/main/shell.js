@@ -498,6 +498,13 @@ const NO_WAY_BACK = [
   String.raw`(?:npm|pnpm|yarn)\s+unpublish\b`, String.raw`(?:npm|pnpm|yarn)\s+config\s+set\s+registry\b`, String.raw`gh\s+repo\s+delete\b`,
   String.raw`crontab\s+-r\b`, String.raw`setx${REST}\bPATH\b`, String.raw`icacls\s+["']?[A-Za-z]:\\?["']?\s[^\r\n;|&]*/(?:grant|deny|reset|remove)`,
   String.raw`rsync${REST}\s--del(?:ete[\w-]*)?\b`, String.raw`robocopy${REST}\s/(?:MIR|PURGE)\b`,
+  // cloud, database, account and money: gone, or done in the owner's name, once it has run
+  String.raw`(?:aws|az|gcloud|doctl|flyctl|fly|railway|wrangler|vercel|netlify|firebase|hcloud|linode-cli)${REST}[\s:](?:delete|destroy|rm|rb|remove|terminate|purge)(?:-[\w-]+)?(?=\s|$)`,
+  String.raw`(?:pulumi|cdk|sst|eksctl)${REST}\s(?:destroy|delete|remove)\b`, String.raw`dropdb\b`, String.raw`kubectl${REST}\sdrain\b`,
+  String.raw`gh\s+(?:release|secret|variable|run|issue|label|workflow|cache|gist)\s+delete\b`, String.raw`gh\s+pr\s+merge\b`,
+  String.raw`(?:(?:npx|pnpm|yarn|bunx)\s+(?:exec\s+|dlx\s+)?)?prisma\s+db\s+push${REST}\s--accept-data-loss\b`,
+  String.raw`stripe\s+(?:refunds|payouts|transfers|charges|payment_intents)\s+(?:create|confirm|cancel)\b`,
+  String.raw`net1?\s+(?:user|localgroup)${REST}\s/(?:add|delete)\b`, String.raw`(?:ba|z|da)?sh\s+<\(\s*(?:curl|wget)\b`,
   String.raw`heroku\s+(?:pg:reset|apps:destroy)\b`, String.raw`supabase\s+db\s+reset\b`, String.raw`gcloud\s+projects\s+delete\b`,
 ].map((source) => new RegExp(RUN + source, 'i')).concat([
   /(?:^|;|&&|\|\|)\s*(?::\s*)?>(?!>)\s*(?![^\r\n;|&]*\.(?:log|tmp)\b)(?!\/dev\/null|\$null)[\w."'/\\]/i, // "> notes.md" and ": > notes.md"
