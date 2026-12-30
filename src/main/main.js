@@ -1872,6 +1872,10 @@ handle('app:doctor', async (id) => {
   const skillsCount = listSkills(projectDir, userDir).length;
   const commandsCount = listCommands(projectDir, userDir).length;
   return require('./doctor').runDoctor({ projectDir, settings, keys, mcpStatus, hooksInfo, skillsCount, commandsCount });
+handle('session:context', async (id, model) => {
+  const a = getAgent(id);
+  if (!a) return { error: 'Session not found.' };
+  return require('./context-breakdown').contextBreakdown(a, model);
 });
 
 // ---------- agent & tasks ----------
