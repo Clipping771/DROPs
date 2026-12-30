@@ -46,7 +46,7 @@ test('play: a step in words is one action, and a wrong one says how steps are wr
 
 test('play: reading and waiting do not count as having used the app', () => {
   const { acts } = require('../src/main/browser-play');
-  for (const steps of [undefined, [], ['read #total'], ['wait 1', 'player.x'], ['reload'], ['nonsense here']]) assert.equal(acts(steps), false, String(steps));
+  for (const steps of [undefined, [], ['read #total'], ['wait 1', 'player.x'], ['reload'], ['open /two'], ['nonsense here']]) assert.equal(acts(steps), false, String(steps));
   for (const steps of [['read #total', 'click Save'], 'press Enter', ['fill #name = Ana'], ['reload', 'press a']]) assert.equal(acts(steps), true, String(steps));
 });
 
@@ -75,6 +75,11 @@ test('play: does a whole path and shows in numbers what moved, what stopped and 
     assert.match(again.text, /"click Nowhere at all" could not be done/);
     assert.match(again.issue, /could not be done/);
     assert.equal(x(again.text, 'reload'), 10, 'the same list starts from a clean page');
+    const base = `http://127.0.0.1:${web.address().port}`;
+    const other = await browser.act(k, { action: 'play', steps: ['open /two', `open http://localhost:${web.address().port}/three`], read: ['location.pathname'] });
+    assert.match(other.text, /Played 2 of 2 steps[\s\S]*\/two[\s\S]*\/three/);
+    for (const url of ['https://example.com/', 'http://127.0.0.1:1/']) assert.match((await browser.act(k, { action: 'play', steps: [`open ${url}`] })).text, /opens only pages of the same app/, url);
+    await browser.act(k, { action: 'open', url: `${base}/` });
     // No steps: the values are read once and nothing is called played. Three such calls used to end the whole task.
     const only = await browser.act(k, { action: 'play', read: ['player.stuck', '#score'] });
     assert.match(only.text, /Nothing was played: there was no step/);

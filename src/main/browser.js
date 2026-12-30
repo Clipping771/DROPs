@@ -721,7 +721,7 @@ function sessionFor(key) {
  * `button testid=save "Save"`. Small models copy the line, and each copy used to cost 20 seconds of waiting.
  */
 async function fromList(scope, t, purpose) {
-  const m = t.match(/^(?:frame\s+\d+\s*:\s*|\[frame\s+\d+(?:\s+\([^)]+\))?\]\s*)?(a|button|input|select|textarea|div|span|li)(?:\[([a-z-]+)\])?(?:\s+testid=(\S+))?(?:\s+(?:label=)?"([^"]+)")?(?:\s+(?:value="|→|\(disabled\)|options=).*)?$/i);
+  const m = t.match(/^(?:frame\s+\d+\s*:\s*|\[frame\s+\d+(?:\s+\([^)]+\))?\]\s*)?(a|button|input|select|textarea|div|span|li)(?:\[([a-z-]+)\])?(?:\s+testid=(\S+))?(?:\s*(?:label=)?"([^"]+)")?(?:\s+(?:value="|→|\(disabled\)|options=).*)?$/i);
   if (!m || !(m[2] || m[3] || m[4])) return null;
   const [, tag, type, testid, name] = m;
   if (testid) {
@@ -758,10 +758,11 @@ async function locateInScope(scope, t, purpose, allowFallback = true) {
   }
   // Selector syntax only when the text has selector characters; plain words ("Log in") are visible text.
   const plainWords = /^[\p{L}\p{N}\s'’&,!?()-]+$/u.test(t);
-  if (/^(css=|text=|role=|xpath=|id=|#|\.|\[|\/\/)/.test(t) || (!plainWords && /[[\]#.>:=]/.test(t))) {
-    const loc = scope.locator(t);
-    if (allowFallback || await loc.count().catch(() => 0)) return loc.first();
-    return null;
+  const selector = /^(css=|text=|role=|xpath=|id=|#|\.|\[|\/\/)/.test(t);
+  if (selector || (!plainWords && /[[\]#.>:=]/.test(t))) {
+    const loc = scope.locator(t), there = await loc.count().catch(() => 0);
+    if (there || (selector && allowFallback)) return loc.first();
+    if (selector) return null; // "10:30", "Total: 5.00" only look like a selector: they are searched as text below
   }
   const candidates = purpose === 'fill'
     ? [scope.getByLabel(t, { exact: true }), scope.getByPlaceholder(t, { exact: true }), scope.getByLabel(t), scope.getByPlaceholder(t)]

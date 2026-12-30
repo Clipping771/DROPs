@@ -5,7 +5,7 @@
 const wait = require('node:timers/promises').setTimeout;
 
 const MAX_STEPS = 40, MAX_READS = 8, SAMPLES = 5, MAX_MS = 90_000;
-const HELP = 'Steps: "click <target>" or "click 120,80" (a point on the page), "press <key>", "hold <key> <seconds>", "fill <target> = <text>", "select <target> = <choice>", "check <target>", "wait <seconds>", "run <JavaScript>" (once, in the page: set a state, fill localStorage), "reload".';
+const HELP = 'Steps: "click <target>" or "click 120,80" (a point on the page), "press <key>", "hold <key> <seconds>", "fill <target> = <text>", "select <target> = <choice>", "check <target>", "wait <seconds>", "run <JavaScript>" (once, in the page: set a state, fill localStorage), "reload", "open /page" (of this app).';
 const cut = (v, n) => { const s = String(v).replace(/\s+/g, ' '); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
 // A statement written without "run": `game.lives = 1`, `localStorage.setItem(...)`.
@@ -32,6 +32,7 @@ function parseStep(step) {
     // Nobody waits 500 seconds for a page: a number that high was meant in milliseconds.
     case 'wait': if ((m = rest.match(/^(\d*\.?\d+)\s*(ms|s)?$/))) return { text, kind: 'wait', ms: seconds(m[2] === 'ms' || (!m[2] && Number(m[1]) >= 50) ? Number(m[1]) / 1000 : m[1], 15) }; break;
     case 'reload': if (!rest) return { text, kind: 'reload' }; break;
+    case 'open': case 'goto': if (/^(?:https?:\/\/|\/)\S*$/i.test(rest)) return { text, kind: 'open', url: rest }; break;
     case 'run': case 'eval': if (rest) return { text, kind: 'run', code: rest }; break;
     // Asked for as a step, it is read like the others: after every step. "read #count" means the text of that element.
     case 'read': case 'return': if (!rest && verb.toLowerCase() === 'read') return { text, kind: 'read', code: 'document.body.innerText' };
@@ -43,7 +44,7 @@ function parseStep(step) {
 }
 
 /** Whether these steps do something in the app. Reading, waiting and loading it again prove nothing about how it works. */
-const acts = (steps) => (Array.isArray(steps) ? steps : [steps]).some((s) => { try { return !!s && !['read', 'wait', 'reload'].includes(parseStep(s).kind); } catch { return false; } });
+const acts = (steps) => (Array.isArray(steps) ? steps : [steps]).some((s) => { try { return !!s && !['read', 'wait', 'reload', 'open'].includes(parseStep(s).kind); } catch { return false; } });
 
 // "#total" or ".row .name" given as a value to read means the text of that element.
 const SELECTOR = /^[#.][A-Za-z][\w-]*(?:[ >.#:]+[\w-]+(?:\([^)]*\))?)*$/;
@@ -113,6 +114,12 @@ async function play(page, { steps, read, locate, signal }) {
       else if (s.kind === 'check') await (await locate(page, s.target, 'fill')).check({ timeout: 5000 });
       else if (s.kind === 'press') await page.keyboard.press(s.key, { delay: 40 }); // a game that reads keys once per frame misses a shorter one
       else if (s.kind === 'reload') await page.reload({ waitUntil: 'domcontentloaded', timeout: 15_000 });
+      else if (s.kind === 'open') {
+        // Only another page of the same app: everything else goes through the browser action open and its checks.
+        const to = new URL(s.url, page.url()), local = (h) => /^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(h), here = new URL(page.url());
+        if (to.origin !== here.origin && !(local(to.hostname) && local(here.hostname) && to.port === here.port && to.protocol === here.protocol)) throw new Error('a step opens only pages of the same app. Use action "open" for another address');
+        await page.goto(to.href, { waitUntil: 'domcontentloaded', timeout: 15_000 });
+      }
       else if (s.kind === 'run') {
         await page.evaluate((code) => { (0, eval)(code); }, s.code).catch((e) => { if (!/context was destroyed|navigation/i.test(e.message)) throw e; });
         await page.waitForLoadState('domcontentloaded', { timeout: 15_000 }); // the script may have opened the page again
