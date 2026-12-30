@@ -1876,7 +1876,7 @@ async function prepare(ctx, name, input) {
           const defaultTimeout = ctx.toolTimeoutSeconds || (ctx.procs?.sandbox ? 300 : 120);
           const timeoutMs = Math.min(Math.max(input.timeout_seconds || defaultTimeout, 1), 600) * 1000;
           const { withStepCodes, stepCodes } = require('./check-verdict');
-          const plan = !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? withStepCodes(input.command) : { command: input.command, steps: [] };
+          const plan = withStepCodes(input.command, ctx.procs?.sandbox ? 'bash' : shell.detectHostShell().kind);
           const done = ctx.procs?.span?.();
           const settle = ctx.procs?.sandbox ? () => {} : await require('./undo-copies').keepBefore(ctx, input.command);
           const servers = require('./server-watch'), watch = servers.watchForServer(input.command, { root: ctx.root, ...(ctx.serverQuietMs ? { quietMs: ctx.serverQuietMs } : {}) });

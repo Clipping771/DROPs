@@ -25,3 +25,16 @@ test('window requests reach the plugin functions with their arguments in the rig
   const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
   assert.match(main, /return fn\(\.\.\.args\);/);
 });
+
+test('the window can only ask for what it uses: no channel without a caller, none that runs a command elsewhere unasked', () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const folder = path.join(__dirname, '../src/renderer');
+  const used = fs.readdirSync(folder).filter((f) => /\.(js|html)$/.test(f) && !/bundle/.test(f)).map((f) => read(`src/renderer/${f}`)).join('\n');
+  const offered = [...read('src/main/preload.js').matchAll(/^\s+(\w+): (?:invoke|on|\()/gm)].map((m) => m[1]);
+  assert.ok(offered.length > 150, 'the list was read');
+  // pluginsInspect: the window reads a plugin through pluginsPick. termWrite always answers no, and ui.test.js checks that it does.
+  assert.deepEqual(offered.filter((n) => !['pluginsInspect', 'termWrite'].includes(n) && !new RegExp(`\\b${n}\\b`).test(used)), []);
+  const channels = [];
+  registerFeatureIpc({ handle: (ch) => channels.push(ch), store: {}, getCurrentProject: () => null, pickFolder: async () => null });
+  assert.deepEqual(channels.filter((ch) => /^(?:ssh|chrome|debug):/.test(ch)), []);
+});

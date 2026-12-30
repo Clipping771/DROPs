@@ -83,11 +83,13 @@ const STEP_CODE = /^\[step (\d+): exit code (-?\d+)\]\s*$/gm;
 /**
  * "node check.js; npm test" in PowerShell: only the last exit code comes back, so nobody knows whether the first part passed.
  * Each program in the middle of a plain line prints its own code. Lines with anything unusual stay as they are.
+ * The same in bash, where a pipe or "&" inside a part would show the code of something else.
  * @returns {{ command: string, steps: string[] }}
  */
-function withStepCodes(command) {
+function withStepCodes(command, kind = 'powershell') {
+  const bash = kind === 'bash';
   const same = { command, steps: [] }, s = String(command || '');
-  if (/[\n\r`#]|\$\?|@['"({]|<<|--%/.test(s)) return same;
+  if (/[\n\r`#]|\$\?|@['"({]|<<|--%/.test(s) || (bash && /\\;|;;|(?:^|;)\s*(?:for|while|until|if|case|do|then|else|elif|done|fi|function|set|trap|exec)\b/.test(s))) return same;
   const parts = []; let quote = '', depth = 0, from = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
@@ -101,8 +103,9 @@ function withStepCodes(command) {
   parts.push(s.slice(from));
   const steps = [];
   const out = parts.map((p, i) => {
-    if (i === parts.length - 1 || !PROGRAM.test(p.trim()) || /&&|\|\|/.test(p) || SHOWS_CODE.test(parts[i + 1].trim())) return p;
+    if (i === parts.length - 1 || !PROGRAM.test(p.trim()) || (bash ? /[&|]/ : /&&|\|\|/).test(p) || (!bash && SHOWS_CODE.test(parts[i + 1].trim()))) return p;
     steps.push(p.trim());
+    if (bash) return `${p}; printf '\\n[step ${steps.length}: exit code %s]\\n' "$?"`;
     // Set back first: a program that is not there leaves the old code behind.
     return ` $global:LASTEXITCODE=$null;${p}; Write-Host ('[step ${steps.length}: exit code ' + $LASTEXITCODE + ']')`;
   });

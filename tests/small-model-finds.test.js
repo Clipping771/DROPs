@@ -326,3 +326,24 @@ test('a password hash made weak is named, and the last check asks for fewer inpu
     "const { test } = require('node:test');\ncrypto.scryptSync(p, s, 32, { N: 16 });"]) assert.equal(weak(code), 0, code);
   assert.match(fs.readFileSync(path.join(__dirname, '../src/main/agent-completion.js'), 'utf8'), /take fewer inputs; never make the work itself weaker/);
 });
+
+// Seen with GLM 5.3 Flash on 30 December 2026: a right notes app was called "not tested". Every file had been checked in one
+// line, but the exit codes of its parts were lost on the way from the shell to the plan.
+test('a step is proved by its check in the middle of a longer line', async () => {
+  const run = (line) => {
+    const list = (status) => ({ todos: [{ id: 's1', content: 'Write a.js', status, acceptance: 'node --check a.js passes' }, { id: 's2', content: 'Write b.js', status, acceptance: 'node --check b.js passes' }] });
+    return [use('p1', 'todo_write', list('in_progress')), use('w1', 'write_file', { path: 'a.js', content: 'exports.a = 1;\n' }), use('w2', 'write_file', { path: 'b.js', content: 'exports.b = 2;\n' }),
+      use('p2', 'todo_write', list('completed')), use('c1', 'shell', { command: line, description: 'Check every file' }), say('Both files are written.')];
+  };
+  const text = 'Write a.js that exports a = 1 and b.js that exports b = 2.';
+  await job({ 'package.json': PKG }, text, run('node --check a.js; node --check b.js; ls'), ({ card }) => {
+    assert.deepEqual(card.open.filter((x) => /never ran|failed/.test(x)), []);
+  });
+  // One that was left out stays open, and one that failed in the middle is not hidden by the last one.
+  await job({ 'package.json': PKG }, text, run('node --check a.js; node --version; ls'), ({ card }) => {
+    assert.deepEqual(card.open.filter((x) => /never ran/.test(x)).map((x) => /\((.*?)\)/.exec(x)[1]), ['node --check b.js']);
+  });
+  await job({ 'package.json': PKG }, text, run('node --check missing.js; node --check a.js; node --check b.js; ls').map((a) => JSON.parse(JSON.stringify(a).replace('node --check b.js passes', 'node --check missing.js passes'))), ({ card }) => {
+    assert.ok(card.open.some((x) => /its check failed \(node --check missing\.js\)/.test(x)), JSON.stringify(card.open));
+  });
+});
