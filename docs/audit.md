@@ -189,6 +189,7 @@ How to read the marks:
 | 170 | A Unity game was written with the old Input class for a project that only has the new Input System: it throws in every frame, no key works, and DROPs did not notice | the ball game of the glm run; the exception was read from the open Unity | Fixed: project facts before the first script, a note with the call that writes such code, and DROPs plays the scene. `craft-unity.test.js` |
 | 171 | Unity got the Blender modelling notes (rings, bevels, UVs) and not a word about playing | `notesFor('Unity')` | Fixed: notes for games and a question about the game before it is built. `craft-unity.test.js` |
 | 172 | DROPs never looked at a Unity result itself: every tool of that server is marked destructive or needs an argument | `pickMcpLook` | Fixed: it runs 90 frames, holds nine keys, says what moved, fell, threw or is out of the picture. Tried in Unity 6000.7 with a broken and a good scene. Touching, winning, mouse and buttons are not tried |
+| 173 | Right work was called "not tested": in "node --check a.js; node --check b.js; ..." the exit codes of the parts were read twice on the way from the shell to the plan, and the command names were lost. So no check in the middle of a line ever proved a step. The old test passed the codes in by hand and could not see it | `app-notes` ap-new1: 16 of 16 outside checks right, card "untested" | Fixed. `small-model-finds.test.js` goes through the whole agent. Windows only: other shells do not print these codes |
 
 ## Part 3: subsystem by subsystem
 
