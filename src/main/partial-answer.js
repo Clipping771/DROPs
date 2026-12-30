@@ -60,12 +60,13 @@ function followAnswer(signal, { canWrite = false } = {}) {
 }
 
 /** What the model reads after a cut that left only thoughts. */
-function thoughtsNote(err) {
+function thoughtsNote(err, { again = false } = {}) {
   if (err.code === 'ETHINKDRAFT') {
     const all = require('./shell').redact(String(err.partialThinking).trim()).text;
     return '[DROPs resume] You were writing the program in your thoughts. Thoughts are lost and everything has to be written a second time, so that answer was stopped. '
       + `What you decided and drafted so far:\n"""\n${all.slice(0, 5000)}\n[...]\n${all.slice(-9000)}\n"""\n`
-      + 'Do not start over and do not draft in your thoughts again. Write the first file now with write_file, straight from this, then the next one; a mistake is corrected in the file after a test. '
+      + 'Do not start over and do not draft in your thoughts again. ' + (again ? 'This is the second time: write only ONE small file now with write_file, at most 80 lines, the first one the others need. Everything else comes in later answers. '
+        : 'Write the first file now with write_file, straight from this, then the next one; a mistake is corrected in the file after a test. ')
       + 'If the user wants code only in the answer, write it in the answer.';
   }
   const circles = err.code === 'ETHINKLOOP';

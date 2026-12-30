@@ -6,17 +6,17 @@ const { AgentSession } = require('../src/main/agent');
 const { draftsCode, repeatsItself } = require('../src/main/partial-answer');
 
 /** A session whose model gives the scripted answers; each gets the request and may stream before it fails. */
-async function run(t, answers, mode = 'ask') {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-partial-')), asked = [], notices = [];
-  const data = { id: 'p', title: 'P', projectDir: dir, messages: [], turns: [], usage: { input: 0, output: 0, cost: 0 } };
+async function run(t, answers, mode = 'ask', effort = 'low') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-partial-')), asked = [], efforts = [], notices = [];
+  const data = { id: 'p', title: 'P', projectDir: dir, messages: [], turns: [], toolMeta: {}, usage: { input: 0, output: 0, cost: 0 } };
   const session = new AgentSession(data, { send: (_id, type, p) => { if (type === 'notice') notices.push(p?.message || ''); }, save: () => {}, getSettings: () => ({ autoVerify: false }) });
   t.after(() => { session.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
   session.requestModel = async (_label, request) => {
-    asked.push(JSON.stringify(request.messages));
+    asked.push(JSON.stringify(request.messages)); efforts.push(request.effort);
     return answers[Math.min(asked.length, answers.length) - 1](request);
   };
-  await session.send('Write the glob matcher', { model: 'claude-haiku-4-5', effort: 'low', mode });
-  return { asked, notices, data };
+  await session.send('Write the glob matcher', { model: 'claude-haiku-4-5', effort, mode });
+  return { asked, efforts, notices, data };
 }
 const cut = () => Object.assign(new Error('Provider timed out (maximum-duration after 900s).'), { status: 408, partialStream: true });
 const done = () => ({ model: 'claude-haiku-4-5', content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } });
@@ -80,6 +80,12 @@ test('a program written in the thoughts is stopped and goes into its file; plain
   const stubborn = await run(t, [drafts(long)]);
   assert.equal(stubborn.asked.length, 3);
   assert.equal(stubborn.data.messages.at(-1).content[0].text, 'Done.');
+  assert.match(stubborn.asked[2], /write only ONE small file now/);
+  assert.doesNotMatch(stubborn.asked[1], /ONE small file/);
+  // The answer after a stopped draft is asked for with low effort, the ones after it as the user chose.
+  const list = () => ({ ...done(), content: [{ type: 'tool_use', id: 'l1', name: 'list_dir', input: { path: '.' } }], stop_reason: 'tool_use' });
+  const chosen = await run(t, [drafts(long), list, done], 'ask', 'high');
+  assert.deepEqual(chosen.efforts, ['high', 'low', 'high']);
   const planning = await run(t, [drafts(long)], 'plan');
   assert.equal(planning.asked.filter((x) => /in your thoughts/.test(x)).length, 0, 'a plan writes no files');
 });

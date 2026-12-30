@@ -9,7 +9,8 @@ const PAGE = `<!doctype html><title>Notes</title><p id="log">-</p>
 <label><input type="checkbox" id="theme" onchange="log.textContent='dark '+this.checked"> Dark mode</label>
 <main><textarea id="note" oninput="log.textContent='note '+this.value"></textarea></main>
 <input name="email" oninput="log.textContent='mail '+this.value"><input type="password" aria-label="Pass" value="hunter2-secret">
-<canvas id="game" width="50" height="50" onclick="log.textContent='canvas'"></canvas>`;
+<canvas id="game" width="50" height="50" onclick="log.textContent='canvas'"></canvas>
+<button onclick="log.textContent='at ten'">10:30</button><button onclick="log.textContent='paid'">Pay: 5.00 &gt;</button>`;
 
 test('browser: elements are found by the names a small model uses for them', { timeout: 90_000 }, async (t) => {
   if (!browser.available()) return t.skip('no browser on this machine');
@@ -24,6 +25,11 @@ test('browser: elements are found by the names a small model uses for them', { t
     [{ action: 'click', target: 'label="Dark mode"' }, /dark true/],
     [{ action: 'fill', target: 'name=email', value: 'a@b.c' }, /mail a@b\.c/],
     [{ action: 'click', target: 'canvas' }, /canvas/],
+    // A time or a price has the signs of a selector and is still the words on the button.
+    [{ action: 'click', target: '10:30' }, /at ten/],
+    [{ action: 'click', target: 'Pay: 5.00 >' }, /paid/],
+    [{ action: 'click', target: 'button"10:30"' }, /at ten/],
+    [{ action: 'click', target: 'main > textarea' }, /at ten/],
   ])) assert.match((await browser.act(key, step)).text, shows, step.target);
 
   const missing = await browser.act(key, { action: 'click', target: 'Checkout' }).then((r) => r.text, (e) => e.message);
