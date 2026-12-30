@@ -915,6 +915,8 @@ const INPUT_LINES = [
   '- includes the odd ones: quotes and symbols in a name, an empty value, two that look the same, letters outside English wherever text is compared, sorted or searched (é/É, ß, বাংলা), extra parts at the end;',
 ];
 
+const THROWAWAY_SCRIPT = /^tmp-check(?:-old)?\.[a-z]{1,4}$/i;
+
 /** Passing tests prove only the inputs the model chose. Once per run, it must feed its work what the real code produces. */
 function lastCheck(session, t) {
   const { run } = t;
@@ -933,14 +935,15 @@ function lastCheck(session, t) {
   const scopeNote = `Focus only on the changed code (${changedCode.slice(0, 5).join(', ')}${changedCode.length > 5 ? `, +${changedCode.length - 5} more` : ''}).`;
   const retestNote = changedTests.length ? `only ${changedTests[0]}` : 'only the single affected test file';
   run.lastChecked = true;
+  run.shortAnswer = true;
   session.emit('notice', { internal: true, message: 'Last check: DROPs asked the agent to try to break its own work once before calling it done.' });
   return `[DROPs last check] (From DROPs, not from the user: do not answer or thank this note.) ${tested ? 'The tests pass, but a test' : 'Your check passed, but it'} proves only the inputs it uses, and you chose those. Try to break the work once before calling it done.
 
-${scopeNote} ${situations[0] === POINT_LINE ? 'Take the whole request, not only the rule you find most interesting, and write' : covering ? 'Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write' : 'Take the situation the request describes and write'} ONE short throwaway script, tmp-check.js in the project folder (or the project's own language), that:
+${scopeNote} ${situations[0] === POINT_LINE ? 'Take the whole request, not only the rule you find most interesting, and write' : covering ? 'Take the rule in the request that covers the most (words like "every", "whatever", "any", "all", "always") and write' : 'Take the situation the request describes and write'} ONE short throwaway script of at most 40 lines, without long thinking first, tmp-check.js in the project folder (or the project's own language), that:
 ${[...situations, ...(covering ? INPUT_LINES : [])].join('\n')}
 - prints each input with OK or FAIL and what really happened, with at most 1.5 seconds per case and a 15-second total cap. When a case is slow because the work is slow on purpose (hashing a password, a waiting time), take fewer inputs; never make the work itself weaker for this script.
 
-Run that script now (not the whole test suite) and read the output. If everything passes, finish: DROPs removes tmp-check.js itself. Only if something fails, fix it, add the failing inputs to the test, then re-run tmp-check.js and ${retestNote}.`;
+Run that script now (not the whole test suite) and read the output. If everything passes, finish: DROPs removes tmp-check.js itself. Repair only what breaks something the request asks for; name anything else in your answer and leave the code as it is. Only if such a thing fails, fix it, add the failing inputs to the test, then re-run tmp-check.js and ${retestNote}.`;
 }
 
 /**
@@ -959,7 +962,7 @@ async function removeLastCheck(session, t, passed = false) {
   // Its age alone does not prove that the agent made a file: it must also have named it in a call of this turn.
   const calls = session.data.messages.slice(t.ctx.turn?.msgIndex || 0).filter((m) => m.role === 'assistant' && Array.isArray(m.content))
     .flatMap((m) => m.content).filter((b) => b.type === 'tool_use').map((b) => JSON.stringify(b.input || {})).join('\n');
-  for (const name of new Set(names.filter((n) => /^tmp-check(?:-old)?\.[a-z]{1,4}$/i.test(path.basename(n)) && calls.includes(path.basename(n))))) {
+  for (const name of new Set(names.filter((n) => THROWAWAY_SCRIPT.test(path.basename(n)) && calls.includes(path.basename(n))))) {
     try {
       const prep = await tools.prepare(t.ctx, 'delete_file', { path: name });
       if (!prep.madeHere) continue;
@@ -967,6 +970,16 @@ async function removeLastCheck(session, t, passed = false) {
       require('./agent-tool-exec').trackEdit(session, { u: { name: 'delete_file', input: { path: name } }, run: t.run }, prep, [name], false, '');
     } catch { /* the file stays: that is no reason to stop the answer */ }
   }
+  if (passed) settleCheckSteps(session);
+}
+
+/** Plan steps about the script alone ("run tmp-check.js", "clean it up") are done once it passed and is gone; one that names another file is not. */
+function settleCheckSteps(session) {
+  const files = (text) => String(text || '').match(/[\w./\\-]+\.[a-z]\w{0,4}\b/gi) || [];
+  const open = (session.data.todos || []).filter((x) => x.status !== 'completed' && files(x.content).length && files(x.content).every((f) => THROWAWAY_SCRIPT.test(path.basename(f))));
+  if (!open.length) return;
+  for (const x of open) x.status = 'completed';
+  session.emit('todos', { todos: session.data.todos });
 }
 
 /** The last check, given as soon as the plan is ticked off: after the final answer it costs that answer a second time. */

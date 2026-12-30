@@ -15,21 +15,21 @@ const EMPTY = { content: [], stop_reason: 'end_turn' }, THINKS = { content: [{ t
 const WRITE = use('write_file', { path: 'hello.txt', content: 'hello\n' });
 
 /** Runs one request against a scripted model. */
-async function run(script, { ask = 'Create hello.txt with the text hello.', messages = [], before = undefined } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-silent-')), sent = [], events = [], real = providers.callModel;
+async function run(script, { ask = 'Create hello.txt with the text hello.', messages = [], before = undefined, effort = 'low' } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-silent-')), sent = [], efforts = [], events = [], real = providers.callModel;
   let i = 0;
   before?.(dir);
-  providers.callModel = async ({ tools, messages: m }) => {
+  providers.callModel = async ({ tools, messages: m, effort: e }) => {
     if (!tools.length) return { ...text('[]'), model: 'fake', usage: {} };
-    sent.push(JSON.stringify(m));
+    sent.push(JSON.stringify(m)); efforts.push(e);
     if (script[i] instanceof Error) throw script[i++];
     return { ...structuredClone((typeof script[i] === 'function' ? script[i++](dir) : script[i++]) || text('It is there.')), model: 'fake', usage: {} };
   };
   const data = { id: 's', title: 'New session', projectDir: dir, messages, archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
   const agent = new AgentSession(data, { send: (_id, type, p) => events.push({ type, ...p }), save() {}, getSettings: () => ({ evidenceCheck: false, lessons: false }), getApiKey: () => 'x', getGeminiKey: () => null });
   try {
-    await agent.send(ask, { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
-    return { data, sent, events, files: fs.readdirSync(dir, { recursive: true }).map((f) => String(f).replace(/\\/g, '/')).filter((f) => !f.startsWith('.')).sort(), made: fs.existsSync(path.join(dir, 'hello.txt')), last: JSON.stringify(data.messages.at(-1).content), done: events.find((e) => e.type === 'done') };
+    await agent.send(ask, { model: 'claude-opus-5-5', effort, mode: 'yolo' });
+    return { data, sent, efforts, events, files: fs.readdirSync(dir, { recursive: true }).map((f) => String(f).replace(/\\/g, '/')).filter((f) => !f.startsWith('.')).sort(), made: fs.existsSync(path.join(dir, 'hello.txt')), last: JSON.stringify(data.messages.at(-1).content), done: events.find((e) => e.type === 'done') };
   } finally { providers.callModel = real; agent.dispose(); fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -85,6 +85,40 @@ test('the last check leaves no script behind and costs no request for that; a fi
   // The time a file was made is not enough: one that appears while the agent works, and that it never named, is not its own.
   const late = await run([SRC, TST, use('shell', { command: 'node --test a.test.js' }), (dir) => { fs.writeFileSync(path.join(dir, 'tmp-check.js'), '1;'); return text('Every name works.'); }, text('Every name works.')], { ask });
   assert.ok(late.files.includes('tmp-check.js'));
+});
+
+// 30 December 2026, in the first real run of the benchmark: the check had passed and DROPs had removed the script, then it
+// sent the agent back because the plan still said "clean up tmp-check.js". Three requests and 20 seconds for nothing.
+test('plan steps about the throwaway script are settled when it passed; a step about the work itself is not', async () => {
+  const SRC = use('write_file', { path: 'src/a.js', content: 'exports.up = (s) => String(s).toUpperCase();\n' });
+  const TST = use('write_file', { path: 'a.test.js', content: "require('node:test')('up', () => require('node:assert').equal(require('./src/a').up('x'), 'X'));\n" });
+  const ask = 'Write a.js with up(name) that works for every name, and a test.';
+  const go = (step, body = "console.log('ok', require('./src/a').up('b'));\n") => run([SRC, TST, use('shell', { command: 'node --test a.test.js' }), text('Every name works.'),
+    use('todo_write', { todos: [{ content: 'Write a.js and its test', status: 'completed' }, { content: 'Break-attempt tmp-check.js on 8 inputs', status: 'in_progress' }, { content: step, status: 'pending' }] }),
+    use('write_file', { path: 'tmp-check.js', content: body }), use('shell', { command: 'node tmp-check.js' }), ...Array.from({ length: 12 }, () => text('a.js works for every name; the test passes.'))], { ask });
+  const unfinished = (r) => r.sent.some((x) => /plan still has unfinished items/.test(x));
+  const good = await go('Clean up tmp-check.js and report');
+  assert.ok(!unfinished(good), 'nothing is left to do');
+  assert.ok(good.data.todos.every((x) => x.status === 'completed'));
+  assert.ok(unfinished(await go('Add the README')), 'real work that is open');
+  assert.ok(unfinished(await go('Put the inputs of tmp-check.js into a.test.js')), 'a step that also names a file of the project');
+  assert.ok(unfinished(await go('Clean up tmp-check.js and report', "console.log('FAIL'); process.exit(1);\n")), 'the script failed');
+});
+
+// 30 December 2026, 11 real runs: the last check took 28% of all the time and never raised the score. Its first answer alone took
+// up to 157 s: up to 29,000 characters of thinking and a script of up to 176 lines. In one run it led to 1,127 s of extras nobody asked for.
+test('the last check is short: one answer with low effort, a small script, and no work beyond the request', async () => {
+  const SRC = use('write_file', { path: 'src/a.js', content: 'exports.up = (s) => String(s).toUpperCase();\n' });
+  const TST = use('write_file', { path: 'a.test.js', content: "require('node:test')('up', () => require('node:assert').equal(require('./src/a').up('x'), 'X'));\n" });
+  const r = await run([SRC, TST, use('shell', { command: 'node --test a.test.js' }), text('Every name works.'),
+    use('write_file', { path: 'tmp-check.js', content: "console.log('ok', require('./src/a').up('b'));\n" }), use('shell', { command: 'node tmp-check.js' }), text('a.js works for every name; the test passes.')],
+  { ask: 'Write a.js with up(name) that works for every name, and a test.', effort: 'medium' });
+  const at = r.sent.findIndex((x) => /\[DROPs last check\]/.test(x));
+  assert.equal(at, 4);
+  assert.deepEqual(r.efforts.map((x) => x === 'low'), [false, false, false, false, true, false, false], 'only the answer that writes the script');
+  assert.match(r.sent[at], /at most 40 lines/);
+  assert.match(r.sent[at], /only what breaks something the request asks for/i);
+  assert.equal(r.done.result?.state, 'verified');
 });
 
 test('a tool call the server could not read is asked for again, also when part of the answer was shown', async () => {

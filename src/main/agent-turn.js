@@ -718,7 +718,8 @@ async function requestStep(session, t) {
       },
       // The draft is in the note already. Asked with the same effort, glm-5.3-flash thought it all out once more (27,000 characters
       // in 100 s and no file); with low effort the first file came after 18 s. For this one answer only.
-      effort: run.draftCutsHere ? 'low' : t.opts.effort, signal: answer.signal, emit: (type, p) => { answer.note(type, p); session.emit(type, p); }, deps: session.deps, state: session.state,
+      // The last check asks for one small script: with medium effort that answer took up to 157 s (30 December 2026).
+      effort: run.draftCutsHere || run.shortAnswer ? 'low' : t.opts.effort, signal: answer.signal, emit: (type, p) => { answer.note(type, p); session.emit(type, p); }, deps: session.deps, state: session.state,
       maxOutputTokens: s.maxTokensPerTask > 0 ? Math.max(1, Math.floor(s.maxTokensPerTask - t.tokensUsed())) : undefined,
     });
     if (session.steeringInRequest.length && message.content.some((block) =>
@@ -731,6 +732,7 @@ async function requestStep(session, t) {
     run.contextRetries = 0;
     refusedPictures.worked(session, t);
     run.draftCutsHere = 0;
+    run.shortAnswer = false;
     run.serverCutoffRetries = 0; // the limit is for a server that stays away, not for four short faults in a long task
     return message;
   } catch (cause) {
