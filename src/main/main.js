@@ -1836,6 +1836,10 @@ handle('diff:applyHunk', async (root, payload = {}) => {
     return { error: e.message, code: e.code || 'EDIFFHUNK' };
   }
 });
+handle('session:permissions', (id) => {
+  const a = getAgent(id);
+  return a ? { mode: a.data.mode || 'ask', always: [...a.alwaysAllow], ...a.commandRules() } : { error: 'Session not found.' };
+});
 handle('session:compact', async (id, opts) => {
   const a = getAgent(id);
   if (!a) return { error: 'Session not found.' };

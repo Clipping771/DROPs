@@ -2011,7 +2011,7 @@ const Panels = (() => {
         </div>
       </section>
     </div>`;
-    const b = h('button', 'btn sm block'); b.style.marginTop = '12px'; b.innerHTML = icon('layers', 'xs') + 'Compact context now'; b.onclick = compactNow;
+    const b = h('button', 'btn sm block'); b.style.marginTop = '12px'; b.innerHTML = icon('layers', 'xs') + 'Compact context now'; b.onclick = () => compactNow();
     box.appendChild(b);
   }
 

@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('drops', {
   revertFile: invoke('session:revert'),
   diffApplyHunk: invoke('diff:applyHunk'),
   compact: invoke('session:compact'),
+  sessionPermissions: invoke('session:permissions'),
   exportSession: invoke('session:export'),
   doctor: invoke('app:doctor'),
   contextBreakdown: invoke('session:context'),
