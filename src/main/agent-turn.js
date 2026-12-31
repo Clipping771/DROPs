@@ -37,7 +37,7 @@ const { noteLater, goalText, fullRequest, wantsNoChange, wantsPlanOnly, planAgre
 const longWork = require('./long-work');
 const { readSpec } = require('./spec-file');
 const { followAnswer, thoughtsNote, LONG_SILENCE_MS, SMALL_PARTS } = require('./partial-answer');
-const { STOPPED_BY_ERROR, modelSeesImages, dropOldToolImages, planHash } = require('./agent-shared');
+const { STOPPED_BY_ERROR, dropOldToolImages, planHash } = require('./agent-shared');
 const refusedPictures = require('./refused-pictures');
 
 const CONTINUE = 'continue';
@@ -107,11 +107,11 @@ async function pageStudy(session, t, userBlocks) {
   const model = t.opts.model || session.data.model;
   // Written requirements say what is needed already.
   if (!model || typeof session.requestModel !== 'function' || specPlanNote(session.data.projectDir, t.text)) return;
-  const mayLook = (t.opts.mode === 'yolo' || session.alwaysAllow?.has('search')) && require('./harness-discipline').canSeeImages(model);
+  const mayLook = (t.opts.mode === 'yolo' || session.alwaysAllow?.has('search')) && require('./harness-discipline').canUseImages(session, model);
   const study = await require('./design-study').forPage(session, t.text, { model, signal: t.signal, mayLook, say: (words) => session.emit('doing', { text: words }) });
   if (!study) return;
   userBlocks.push({ type: 'text', text: study.text });
-  if (study.image) userBlocks.push({ type: 'image', source: study.image.source, _toolImage: true });
+  if (study.image) userBlocks.push(...await session.asSeen([{ type: 'image', source: study.image.source, _toolImage: true }], model, t.signal));
 }
 
 async function buildUserBlocks(session, t, images) {
@@ -971,11 +971,7 @@ async function toolBatchStep(session, t, uses) {
   // Images a tool produced (read_file on a picture) follow the tool results in the same message.
   let toolImages = results.flatMap((r) => r?._images || []);
   for (const r of results) if (r) delete r._images;
-  // A model that cannot see images gets a description of them instead.
-  if (toolImages.length && !modelSeesImages(t.opts.model)) {
-    const desc = await session.describeImages(toolImages, signal);
-    toolImages = [{ type: 'text', text: desc, _toolImage: true }];
-  }
+  toolImages = await session.asSeen(toolImages, t.opts.model, signal);
   if (toolImages.length) dropOldToolImages(session.data.messages, 3 - toolImages.length);
   // A message the user typed meanwhile rides in the same user turn as the tool results (tool
   // results first): two user turns in a row are refused by some model APIs.

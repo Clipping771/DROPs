@@ -52,7 +52,8 @@ function messagesFor(session, t) {
 function tryWithout(session, t, err) {
   const { run } = t, { model } = t.opts, status = err?.status;
   if (err?.partialStream || run.pictureTrial) return false;
-  const named = [400, 404, 415, 422, 500, 501].includes(status) && /\b(?:images?|image_url|vision|multi-?modal)\b/i.test(String(err.message || ''));
+  // An error inside a stream that has begun has no status: its words count.
+  const named = (!status || [200, 400, 404, 415, 422, 500, 501].includes(status)) && /\b(?:images?|image_url|vision|multi-?modal)\b/i.test(String(err.message || ''));
   const failing = status === 500 || ([502, 503, 504].includes(status) && run.serverCutoffRetries >= 1); // one more try with it first
   const blind = !modelSeesImages(model);
   const pictures = (named ? allPictures(session.data.messages) : failing ? unanswered(session.data.messages) : [])

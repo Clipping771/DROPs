@@ -316,7 +316,7 @@ async function selfCheckFindings(session, t, findings, images) {
   run.pageLook = look.images[0] || null;
   // A problem DROPs saw stays open: finishing again without fixing it gets the UI check's reminder.
   if (look.issue) { run.uiIssue = look.issue; run.ownIssue = { text: look.issue, gen: run.cross?.gen }; }
-  const withImage = look.images.length > 0 && discipline.canSeeImages(t.opts?.model);
+  const withImage = look.images.length > 0 && discipline.canUseImages(session, t.opts?.model);
   findings.push(discipline.selfCheckMessage(look, goalText(session.data, 300), withImage) + (session.data.designStudy?.page ? require('./design-study').checkNote(session.data) : '') + require('./old-page').olderNote(look) + (look.issue || look.errors?.length ? '' : require('./design-idea').checkNote(session.data, run)));
   if (withImage) images.push(...look.images);
   session.emit('notice', { internal: true, message: `DROPs opened the page itself to check the result${look.issue ? ` and found a problem (${look.issue.slice(0, 80)})` : ''}.` });
@@ -424,7 +424,7 @@ async function savedPictureFindings(session, t, findings, images) {
   const fresh = discipline.savedPictures(session.data.projectDir, run.startedAt).filter((p) => seen.get(p.abs) !== p.mtime);
   for (const p of fresh) seen.set(p.abs, p.mtime);
   const bad = fresh.filter((p) => p.trouble);
-  const shown = discipline.canSeeImages(t.opts?.model) ? (bad.length ? bad : fresh).filter((p) => p.size < 3e6).slice(0, 1) : [];
+  const shown = discipline.canUseImages(session, t.opts?.model) ? (bad.length ? bad : fresh).filter((p) => p.size < 3e6).slice(0, 1) : [];
   if (!bad.length && !shown.length) return;
   run.pictureChecks = (run.pictureChecks || 0) + 1;
   for (const p of shown) images.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: fs.readFileSync(p.abs).toString('base64') } });
@@ -456,7 +456,7 @@ async function playedFindings(session, t, findings, images) {
   const played = await unity.tryOut(mcp, server, t.signal, t.unityWait);
   if (!played) return false;
   run.mcpDirty?.delete(server);
-  const goal = goalText(session.data, 400), sees = discipline.canSeeImages(t.opts?.model);
+  const goal = goalText(session.data, 400), sees = discipline.canUseImages(session, t.opts?.model);
   findings.push(`${played.text}\n${sees && played.images.length ? 'The picture shows the running game. ' : ''}Compare it with what the user asked${goal ? `: "${goal}"` : ''}. Repair what is wrong, then finish: DROPs plays it again. If all is right, say plainly what was tried and what was not.${require('./design-study').checkNote(session.data)}`);
   if (sees) images.push(...played.images);
   session.emit('notice', { internal: true, message: `DROPs played the scene in ${server} itself.` });
@@ -476,7 +476,7 @@ async function mcpLookFindings(session, t, findings, images) {
   if (!run.mcpDirty?.size || run.mcpLooked >= 3 || s.uiCheck === false) return;
   const mcp = session.deps?.mcp;
   if (!mcp?.find || !mcp.call) return;
-  const canSee = discipline.canSeeImages(t.opts?.model);
+  const canSee = discipline.canUseImages(session, t.opts?.model);
   for (const server of [...run.mcpDirty]) {
     const full = discipline.pickMcpLook(mcp, server, canSee);
     const hit = full && mcp.find(full);
@@ -1097,8 +1097,8 @@ async function verifyCompletion(session, t, message) {
   session.emit('answer-superseded', {});
   run.lastNudgeReply = replyText.trim().toLowerCase();
   if (run.nudges >= 3) run.escalate('verification guard still failing');
-  const selfCheckShown = images.length && /\[DROPs (?:checked the page itself\]|looked at the result in |played the scene itself\])/.test(msg);
-  session.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }, ...(selfCheckShown ? images : [])] });
+  const selfCheckShown = images.length && /\[DROPs (?:checked the page itself\]|looked at the result in |played the scene itself\]|opened the pictures you saved\])/.test(msg);
+  session.data.messages.push({ role: 'user', content: [{ type: 'text', text: msg }, ...(selfCheckShown ? await session.asSeen(images, t.opts.model, t.signal) : [])] });
   return 'continue';
 }
 
