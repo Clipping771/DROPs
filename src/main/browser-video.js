@@ -85,12 +85,15 @@ async function record({ browser, page, clip, seconds, signal }) {
     await cdp.detach().catch(() => {});
   }
   if (!frames.length) throw new Error('The page gave no picture to film.');
-  const desk = await browser.newContext(); // apart from the page: it sees neither its cookies nor its scripts
-  try {
-    const made = await (await desk.newPage()).evaluate(film, { frames, times, length, clip, width: size.width });
-    signal?.throwIfAborted();
-    return { ...made, data: Buffer.from(made.data, 'base64'), pictures: frames.length, seconds: length / 1000 };
-  } finally { await desk.close().catch(() => {}); }
+  // On a very busy computer the recorder can give a film that nobody can open: once more, in a fresh page.
+  for (let round = 1; ; round++) {
+    const desk = await browser.newContext(); // apart from the page: it sees neither its cookies nor its scripts
+    try {
+      const made = await (await desk.newPage()).evaluate(film, { frames, times, length, clip, width: size.width });
+      signal?.throwIfAborted();
+      return { ...made, data: Buffer.from(made.data, 'base64'), pictures: frames.length, seconds: length / 1000 };
+    } catch (e) { signal?.throwIfAborted(); if (round === 2) throw e; } finally { await desk.close().catch(() => {}); }
+  }
 }
 
 module.exports = { record, MAX_SECONDS };

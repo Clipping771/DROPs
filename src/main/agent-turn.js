@@ -32,6 +32,7 @@ const { maybeAutoCompact } = require('./agent-compaction');
 const { verifyCompletion } = require('./agent-completion');
 const { isPlanMode, isReviewMode, requiresSandbox } = require('./agent-modes');
 const discipline = require('./harness-discipline');
+const { wantsTestsKept } = require('./test-guard');
 const { noteLater, goalText, fullRequest, wantsNoChange, wantsPlanOnly, planAgreed } = require('./user-goal');
 const longWork = require('./long-work');
 const { readSpec } = require('./spec-file');
@@ -66,7 +67,7 @@ function noteUserRequest(session, t) {
     const asks = [...new Set([...requestAsks(text), ...points])].slice(0, 40), limits = requestLimits(text), parts = inlineParts(text);
     session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}),
       ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}),
-      ...(wantsPlanOnly(text) ? { planOnly: true } : {}) };
+      ...(wantsPlanOnly(text) ? { planOnly: true } : {}), ...(wantsTestsKept(text) ? { keepTests: true } : {}) };
     t.noChange = wantsNoChange(text);
   } else if (session.data.lastUserGoal?.planOnly) {
     planAgreed(session.data.lastUserGoal);

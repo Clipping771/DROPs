@@ -63,6 +63,7 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   for (const ask of run?.unseenAsks || []) open.push(`asked for, but not found in the changed files: ${ask}`);
   for (const file of run?.diagErrors?.keys?.() || []) open.push(`errors remain in ${file}`);
   for (const [file, how] of run?.testTricks || []) open.push(`${file} ${how}: tests passed that way prove nothing`);
+  for (const { file, how } of run?.weakTests || []) open.push(`${file}: ${how}`);
   for (const how of new Set(run?.changedChecks?.values?.() || [])) open.push(`a check failed first and passed after its expected value was changed: ${how}`);
   const current = requirements.filter((r) => r.evidence?.at >= turn.at);
   const verified = requirements.filter((r) => r.status === 'verified').length;

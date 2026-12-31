@@ -985,6 +985,7 @@ class AgentSession {
         context: this.data.usage.context || 0, costUnknown: !!this.data.usage.costUnknown };
       endTurn.steps = [...(this.data.activeRun?.completedTools || [])];
       if (run) run.unprovenSteps = require('./step-proof').unprovenSteps(this.data.todos, run, this.data.verificationChecks || [], endTurn.at);
+      if (run) try { run.weakTests = require('./test-guard').weakenedNow(this, run); } catch { /* the card is shown without it */ }
       const result = require('./turn-result').turnResult({ turn: endTurn, run, checks: this.data.verificationChecks, findings,
         requirements: this.settings().evidenceCheck !== false ? reqs : [], notes: this.turnNotes, stopped: stoppedByUser, error: this.turnFailed, todos: this.data.todos });
       if (result) endTurn.result = result;

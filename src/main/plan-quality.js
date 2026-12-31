@@ -58,22 +58,35 @@ function requestLimits(text) {
 
 const HAS_PARTS = /\b(?:app|application|site|website|webpage|page|dashboard|game|tool|system|program|shop|store|blog|editor|extension|bot)\b[^,:]{0,40}?(?:\b(?:with|including|includes|featuring|that has|which has)\b|:)\s*(.+)$/i;
 const PART_ENDS = /\s*(?:\b(?:thakbe|lagbe|thakte hobe|dite hobe|kora jabe|korte parbe|kora jay|chai|dio|add koro)\b|থাকবে|লাগবে|করা যাবে|থাকতে হবে|চাই)\s*$/iu;
+// "Write login and logout in src/a.js. Then add changePassword.": what is ordered by name, and only what has the form of a
+// name in code or is one short thing. "Make it faster" and "keep it clean" name nothing that a file could show.
+const ORDERED = /^(?:(?:please|then|and|also|next|now|finally|after that)[\s,]+)*(?:add|create|write|implement|build)\s+(.+)$/i;
+const CODE_NAME = /^(?:[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+|[a-z]\w*_\w+|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+)(?:\([^)]*\))?$/;
+function orderedThings(sentence, split) {
+  const said = ORDERED.exec(sentence)?.[1]?.replace(/\s+(?:in|to|into|inside|for|from|on|using|that|which|so that)\s.*$/i, '');
+  if (!said) return [];
+  const things = split(said).map((p) => p.replace(/[`"']/g, '').replace(/^(?:functions?|methods?|class(?:es)?)\s+/i, ''));
+  if (things.some((p) => p.split(/\s+/).length > 3)) return [];
+  return things.filter((p) => CODE_NAME.test(p) || (things.some((x) => CODE_NAME.test(x)) && /^\w{3,}$/.test(p)) || (/^[a-z]{4,}$/.test(p) && things.length > 1));
+}
+
 /**
  * The parts a sentence names in passing: "a notes app with login, dark mode and export to PDF", "login thakbe, dark mode
  * thakbe ar PDF export kora jabe". Three or more short ones only: fewer, or longer ones, are mostly ordinary prose.
  */
 function inlineParts(text) {
-  const parts = [];
+  const parts = [], ordered = [];
   for (const sentence of withoutCode(text).split('\n').filter((line) => !listItem(line)).flatMap((line) => line.split(/(?<=[.!?।])\s+/))) {
     if (FORBIDS.test(sentence)) continue;
     const said = sentence.replace(/[.!?।\s]+$/u, '');
     const split = (x) => x.split(/\s*(?:[,;]|\s(?:and|plus|ar|ebong|&)\s|\s(?:এবং|আর|ও)\s)\s*/iu).map((p) => p.replace(/^(?:and|plus|ar|ebong|a|an|the|এবং|আর)\s+/iu, '').trim()).filter(Boolean);
     const named = split(HAS_PARTS.exec(said)?.[1] || '');
     const wished = split(said).filter((p) => PART_ENDS.test(p)).map((p) => p.replace(PART_ENDS, ''));
+    ordered.push(...orderedThings(said, split));
     const found = named.length >= 3 ? named.map((p) => p.replace(PART_ENDS, '')) : wished;
     if (found.length >= 3 && found.every((p) => p.length > 1 && p.length <= 60 && p.split(/\s+/).length <= 7)) parts.push(...found);
   }
-  return [...new Set(parts)].slice(0, MAX_ASKS);
+  return [...new Set([...parts, ...(ordered.length > 1 ? ordered : [])])].slice(0, MAX_ASKS);
 }
 
 const COMMON = new Set(('the and for with that this from into your you are was not but all any can should must have has use using make made add added create '

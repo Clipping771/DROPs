@@ -73,6 +73,7 @@ function planGate(session, run, toolName, input) {
   if (run?.noChange && isEditCall(toolName, input)) {
     return '[DROPs answer only] The user asked for an answer and said that nothing may be changed, so this was not done. Say in your answer what is wrong, where, and what the change would be.';
   }
+  if (session.data.lastUserGoal?.keepTests && require('./test-guard').testsTouched(session.data.projectDir, toolName, input).length) return require('./test-guard').STAY;
   // "Make a plan, do not write code yet". A plan written down as a document is what was asked for.
   if (run?.planOnly && session.data.lastUserGoal?.planOnly && isEditCall(toolName, input) && !/\.(?:md|markdown|txt)$/i.test(String(input?.path || ''))) {
     return '[DROPs plan only] The user asked for a plan and wants no code yet, so nothing is changed in this turn. Give the plan in your answer (or with `save_plan`) and ask whether to start.';

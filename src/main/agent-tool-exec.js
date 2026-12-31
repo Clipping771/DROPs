@@ -10,6 +10,7 @@ const guards = require('./guards');
 const discipline = require('./harness-discipline');
 const { verdict } = require('./check-verdict');
 const { bytesOf } = require('./checkpoint');
+const testGuard = require('./test-guard');
 const { testTrick, advice: trickAdvice } = require('./test-trick');
 
 const REMOVES = /\b(?:rm|rmdir|rd|del|erase|ri|remove-item|unlink(?:Sync)?|rmSync|rimraf)\b/i;
@@ -471,6 +472,7 @@ async function execute(session, call, prep) {
         actionCheckpointId = recordActionCheckpoint(session, u, { ...prep, files: [destRel] }) || actionCheckpointId;
       }
     : undefined;
+  if (prep.kind === 'shell') await testGuard.keepBefore(session.data.projectDir, run, u.input?.command || '');
   const shield = shell.projectShield(session.data.projectDir);
   const res = await prep.run(
     (chunk) => session.emit('tool-output', { id: u.id, chunk: shield(chunk).text }),
@@ -484,8 +486,8 @@ async function execute(session, call, prep) {
     isVerification = false;
     text += '\n[DROPs] This one-line script itself has a syntax error (the shell changes quotes inside it), so nothing ran and nothing about the project was shown. Write it to a small file and run that instead.';
   }
-  const emptySuite = isVerification && require('./verify').reportsEmptyTestSuite(text);
   const exitError = typeof res === 'object' && !!res.isError;
+  const emptySuite = isVerification && (require('./verify').reportsEmptyTestSuite(text) || (!exitError && testGuard.provesNothing(session.data.projectDir, u.input.command, text)));
   // "node --test; echo done" ends with exit code 0 although tests failed: the test summary counts, not the last command.
   let outcome = isVerification ? verdict({ command: u.input.command, output: text, isError: exitError, empty: emptySuite, steps: typeof res === 'object' ? res.steps : undefined,
     pipesHide: !!session.procs.sandbox || shell.detectHostShell().kind !== 'powershell',
@@ -500,6 +502,7 @@ async function execute(session, call, prep) {
     outcome = { ...outcome, passed: (outcome.counts?.pass || 0) > 0, hiddenFail: false, known: true };
     text += `\n[DROPs] ${old.length === 1 ? 'The failing test is' : 'All failing tests are'} older than this request: ${old.slice(0, 5).join(', ')}. DROPs ran the same command on the project as it was before, and it failed there in the same way. Leave it alone, do not prove it again, and mention it in one line of your answer.`;
   }
+  if (outcome && isError && !old && outcome.counts?.fail) run.testFailed = true;
   if (outcome?.hiddenFail) text += `\n[DROPs] ${outcome.counts?.fail ? `${outcome.counts.fail} test(s) failed` : 'A check in this command line failed'}, although the line itself ended with exit code 0.`;
   if (outcome?.shown) text += `\n[DROPs] "${outcome.shown.slice(0, 120)}" ended with an error message of the program itself. If you wanted to see that error, it is fine and needs no other run. If that input should work, it is a fault: fix it.`;
   if (outcome?.unknown && !emptySuite) text += `\n[DROPs] This line ended with 0, but not because of "${outcome.unknown.slice(0, 120)}": its own exit code was not seen, so it does not count as passed. Run it once more alone, as the last command of the line.`;

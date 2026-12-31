@@ -563,6 +563,16 @@ function askedFindings(session, t, findings) {
   session.emit('notice', { internal: true, message: `Request check: ${unseen.length} of ${wanted.length} things asked for left no trace in the changed files; sending the agent back.` });
 }
 
+/** Tests from before the request that were taken out or hollowed: asked about once, then the card names them. */
+function weakTestFindings(session, t, findings) {
+  const { run } = t;
+  const weak = require('./test-guard').weakenedNow(session, run);
+  if (!weak.length || run.weakTestNudged) return;
+  run.weakTestNudged = true;
+  findings.push(`[DROPs test check] ${weak.slice(0, 5).map((x) => `${x.file}: ${x.how}`).join('; ')}. A green run after that proves nothing. Put the test back as it was, change the code until it passes, and run it. If the request itself makes that test wrong, say in your answer which test and why.`);
+  session.emit('notice', { internal: true, message: `Test check: ${weak.length} test(s) from before this request were weakened; sending the agent back.` });
+}
+
 /** The answer stands (nothing sent the model back): plan steps it never did are named in the reply itself. */
 function planFollowUpLabel(session, t, message, atCap = false) {
   const { run } = t;
@@ -1001,12 +1011,35 @@ function askForLanguage(session, t, replyText) {
 }
 
 /**
+ * Light mode has no checks of its own, but a claim that DROPs knows to be false is not passed on: "all tests pass" after a
+ * test run that failed, or "done" when nothing was written. Said once; if the answer stays, the user reads it below it.
+ */
+function lightTruth(session, t, message, replyText) {
+  const { run } = t;
+  const falsePass = run.lastVerify === 'fail' && CLAIMS_PASS.test(replyText) && !MENTIONS_FAIL.test(replyText), nothing = claimsWithoutWork(run, t.text, replyText);
+  if (!falsePass && !nothing) return false;
+  if (run.lightNudged) {
+    const label = `\n\n> **DROPs:** ${falsePass ? 'the last test run failed, although the answer says that the tests pass' : 'no file was changed and no command ran in this reply'}. The work described above is not done.`;
+    message.content.push({ type: 'text', text: label });
+    session.emit('notice', { label, message: falsePass ? 'The last test run failed.' : 'No file was changed in this reply.' });
+    return false;
+  }
+  run.lightNudged = true;
+  session.emit('answer-superseded', {});
+  session.data.messages.push({ role: 'user', content: [{ type: 'text', text: `[DROPs truth guard] ${falsePass ? 'The last check you ran failed, yet your answer says that the tests pass. Fix the cause and run it again, or report the failure as it is.' : 'Your answer says it is done, but you changed no file and ran no command, so nothing has changed. Do the work now with your tools. If nothing had to change, say so.'}` }] });
+  return true;
+}
+
+/**
  * Runs every completion guard on a final answer. Returns 'continue' when the agent was sent back
  * with a nudge, 'break' when a gate escalation ended the turn, or null when the answer stands.
  */
 async function verifyCompletion(session, t, message) {
   const { s, run } = t;
-  if (run.light) return askForLanguage(session, t, message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n')) ? 'continue' : null;
+  if (run.light) {
+    const said = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    return lightTruth(session, t, message, said) || askForLanguage(session, t, said) ? 'continue' : null;
+  }
   if (!(s.autoVerify !== false && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode))) return null;
   // Sent back as often as allowed: the reply stands, but what is still wrong is said in it, never silently passed.
   if (run.nudges >= MAX_NUDGES) { capLabels(session, t, message); return null; }
@@ -1024,6 +1057,7 @@ async function verifyCompletion(session, t, message) {
   integrationFindings(session, t, findings);
   planFollowUpFindings(session, t, findings);
   askedFindings(session, t, findings);
+  weakTestFindings(session, t, findings);
   let msg = findings.length ? findings.join('\n\n') : null;
   // Completion audit / Cross-Model Gate: an independent reviewer call judges whether the whole task is done.
   const { eligible, gateOn } = auditEligibility(session, t, msg);

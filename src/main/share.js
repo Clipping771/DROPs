@@ -19,7 +19,7 @@ function readShares(dataDir) {
 
 function writeShares(dataDir, list) {
   fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(sharesFile(dataDir), JSON.stringify(list, null, 2), 'utf8');
+  require('../bit/reliability').atomicWriteFile(sharesFile(dataDir), JSON.stringify(list, null, 2));
 }
 
 function runGh(args, { stdin = undefined, timeoutMs = 20000 } = {}) {
