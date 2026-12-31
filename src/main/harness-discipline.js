@@ -267,10 +267,16 @@ function serveStatic(root, overrides = undefined) {
   });
 }
 
+const isLocal = (model) => providers.providerOf(model) === 'ollama' || String(model).startsWith('lmstudio:');
+
 /** Whether the model can be shown a screenshot (small local models often cannot read images). */
 function canSeeImages(model) {
-  const p = providers.providerOf(model);
-  return !!model && p !== 'ollama' && !String(model).startsWith('lmstudio:');
+  return !!model && !isLocal(model) && require('./agent-shared').modelSeesImages(model);
+}
+
+/** Whether a picture is of use to the model: it sees it, or a vision model describes it (session.asSeen). */
+function canUseImages(session, model) {
+  return canSeeImages(model) || (!!model && !isLocal(model) && !!session.deps?.getGeminiKey?.());
 }
 
 /**
@@ -694,4 +700,4 @@ function endlessReadingNote(data, run, uses, now = Date.now()) {
   return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${steps} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
 }
 
-module.exports = { endlessReadingNote, runningDevUrl, noteMcpWork, mcpLookArgs, pickMcpLook, mcpLookMessage, isLookTool, screenStats, savedPictures, designFindings, needsPlan, goesOn, planGate, planLateNote, tickPassedCheck, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };
+module.exports = { canUseImages, endlessReadingNote, runningDevUrl, noteMcpWork, mcpLookArgs, pickMcpLook, mcpLookMessage, isLookTool, screenStats, savedPictures, designFindings, needsPlan, goesOn, planGate, planLateNote, tickPassedCheck, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };

@@ -491,3 +491,26 @@ test('an address without its end is looked up at /mcp on the same server, and no
     assert.deepEqual(blocked.hits, [], 'this PC stays closed without the user\'s yes');
   } finally { await mcp.closeAll(); srv.closeAllConnections(); await new Promise((r) => srv.close(r)); }
 });
+
+// 2027-01-01: Nemotron 3 Ultra worked in Blender and saved teacup_render.png; DROPs attached it and the server ended the chat.
+for (const key of ['', 'k']) {
+  test(`a text model that saved a picture is never sent it${key ? '; with a Gemini key it gets a description' : ''}`, async () => {
+    const mcp = await connected({ render: text('saved'), look: { content: [{ type: 'image', mimeType: 'image/png', data: PNG }] } }), t = session(mcp), real = mcp.call.bind(mcp), sent = [];
+    const shape = (x, y) => (Math.hypot(x - 60, y - 45) < 30 ? [180, 60, 40 + y] : [90, 100, 110]);
+    mcp.call = async (name, ...rest) => { if (/render/.test(name)) fs.writeFileSync(path.join(t.data.projectDir, 'cup.png'), png(120, 90, shape)); return real(name, ...rest); };
+    t.session.deps.getGeminiKey = () => key || null;
+    let n = 0;
+    t.session.requestModel = async (label, request) => {
+      if (label === 'Screenshot description') return { model: 'g', content: [{ type: 'text', text: 'A red cup without a handle.' }], usage: {} };
+      if (label !== 'Response') return { model: 'g', content: [{ type: 'text', text: 'DELIVER' }], usage: {} };
+      sent.push(JSON.stringify(request.messages));
+      return n++ ? { model: 'm', content: [{ type: 'text', text: `The cup is ready, view ${n}.` }], stop_reason: 'end_turn', usage: {} } : { model: 'm', content: [{ type: 'tool_use', id: 'r', name: 'mcp__paint__render', input: {} }], stop_reason: 'tool_use', usage: {} };
+    };
+    try {
+      await t.session.send('make a cup and save a picture', { model: 'cp_x:nvidia/nemotron-3-ultra-550b-a55b', effort: 'low', mode: 'yolo' });
+      assert.ok(sent.length > 1);
+      assert.deepEqual(sent.map((m) => m.includes('"type":"image"')), sent.map(() => false));
+      assert.equal(/A red cup without a handle/.test(sent.at(-1)), !!key, sent.at(-1).slice(-1200));
+    } finally { await t.end(); }
+  });
+}

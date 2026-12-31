@@ -156,3 +156,10 @@ Read this first in every new session.
 - A film that cannot be made says why. The failure of 2026-12-31 did not come back in 5 tries, 4 of them with the browser slowed 20 to 160 times; its cause is not known.
 - Removed: 32 channels without a door and 8 files nothing used, with their 8 tests. A test now fails when a channel has no door. `ssh-remote`, `debugger`, `chrome-bridge` and `drops-bridge` stay, as decided before.
 - Not measured: the effect with a real model. The Mac was only tested by the checks on GitHub.
+
+## Pictures and models that cannot see (2027-01-01)
+
+Nemotron 3 Ultra saved a render in Blender; DROPs attached it and the server ended the chat ("multimodal processing is not
+enabled"). Two places answered "does this model see?" differently, and the retry without the picture wanted a status number,
+which an error inside a stream does not have. Now there is one answer, a text model gets a description (with a Gemini key) or
+words only, helpers that edit too, and a refusal is known by its words. Such a chat goes on when it is continued.

@@ -26,7 +26,7 @@ function open(t, server) {
     return server(request, asked.length);
   };
   const send = (words, images = [], model = MODEL) => session.send(words, { model, effort: 'low', mode: 'ask' }, images);
-  return { asked, notices, data, send };
+  return { asked, notices, data, send, session };
 }
 const last = (data) => data.messages.at(-1).content.map((b) => b.text || '').join('');
 
@@ -85,4 +85,33 @@ test('the words for a server fault name the provider, the reason and what to do;
   assert.match(said, /^NVIDIA: .*pick another model/);
   assert.equal(modelSeesImages('cp_x:nvidia/nemotron-3.5-super-vl-120b-a12b'), true);
   assert.equal(modelSeesImages('cp_x:nvidia/nemotron-3-ultra-550b-a55b'), false);
+});
+
+test('a refusal without a status number counts too: the words of the user\'s own server on 2027-01-01', async (t) => {
+  const { asked, notices, data, send } = open(t, (request) => {
+    if (hasPicture(request)) throw new Error('Received multimodal data but multimodal processing is not enabled. Use --enable-multimodal flag to enable multimodal processing.');
+    return answer(text('I cannot see the picture.'));
+  });
+  await send('What is this?', [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG } }]);
+  assert.deepEqual(asked.map((a) => a.picture), [true, false]);
+  assert.match(last(data), /I cannot see the picture/);
+  assert.match(notices.join('\n'), /did not take a picture/);
+});
+
+test('one answer to "does this model see?": what a text model is told in words is never attached as a picture', () => {
+  const { canSeeImages } = require('../src/main/harness-discipline');
+  for (const model of ['cp_x:nvidia/nemotron-3-ultra-550b-a55b', 'cp_x:deepseek-v4', 'cp_x:gpt-oss-120b', 'cp_x:zai/glm-5.3-flash', 'cp_x:qwen3-coder', 'ollama:tiny']) assert.equal(canSeeImages(model), false, model);
+  for (const model of ['claude-opus-5-5', 'gemini-3.6-flash', 'cp_x:qwen/qwen4-35b-a3b', 'cp_x:nvidia/nemotron-3.5-super-vl-120b-a12b']) assert.equal(canSeeImages(model), true, model);
+});
+
+test('a helper that edits with a text model gets the words about a picture, not the picture', async (t) => {
+  const blind = 'cp_x:nvidia/nemotron-3-ultra-550b-a55b', { data, session } = open(t, (_request, n) => (n === 1 ? answer({ type: 'tool_use', id: 'h', name: 'task', input: { mode: 'edit', description: 'look', prompt: 'Look at shot.png and write note.txt' } }) : answer(text('Finished.'))));
+  const usual = session.requestModel, helper = [];
+  session.requestModel = async (label, request) => {
+    if (label !== 'Edit subagent') return usual(label, request);
+    helper.push(hasPicture(request));
+    return helper.length === 1 ? answer(look('x')) : answer(text('Looked.'));
+  };
+  await session.send('Let a helper look at shot.png', { model: blind, effort: 'low', mode: 'yolo' });
+  assert.deepEqual(helper, [false, false], JSON.stringify(data.messages).slice(0, 1500));
 });

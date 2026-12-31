@@ -1784,6 +1784,12 @@ class AgentSession {
   }
 
   // ---------- screenshots for models that cannot see images ----------
+  /** Pictures as this model can use them: a model that cannot see gets a description of them instead. */
+  async asSeen(images, model, signal) {
+    if (!images.length || modelSeesImages(model)) return images;
+    return [{ type: 'text', text: await this.describeImages(images, signal), _toolImage: true }];
+  }
+
   async describeImages(images, signal) {
     if (!this.deps.getGeminiKey?.()) return '(The model in use cannot see images, and no Gemini key is set to describe them. Rely on the text the tool returned.)';
     try {
@@ -2198,7 +2204,7 @@ class AgentSession {
         if (run.edited) { leadRun.edited = true; leadRun.verifiedAfterEdit = false; }
         if (run.uiDirty) leadRun.uiDirty = true;
         leadRun.toolCalls = (leadRun.toolCalls || 0) + (run.toolCalls || 0);
-        messages.push({ role: 'user', content: [...results, ...images] });
+        messages.push({ role: 'user', content: [...results, ...await this.asSeen(images, opts.model, signal)] });
       }
       throw new Error('Edit sub-agent hit its 40-step limit without a report.');
     } catch (e) {
@@ -2529,7 +2535,7 @@ class AgentSession {
       const unity = require('./craft-unity');
       await unity.learn(run, this.deps.mcp, hit.server.name, ctx.signal, mode === 'yolo' && !this.data.scheduleId);
       const study = await require('./design-study').before(this, run, hit, { model: opts?.model || this.data.model, signal: ctx.signal, mayLook: (query) => this.mayLookAtDesigns(u, query),
-        say: (words) => this.emit('mcp-call-start', { id: u.id, name: words }), build: !!require('./craft-3d').codeTool([hit.tool], hit.server.name), sees: require('./harness-discipline').canSeeImages(opts?.model || this.data.model), scene: () => require('./craft-3d').sceneList(this.deps.mcp, hit.server.name, ctx.signal, mode === 'yolo') });
+        say: (words) => this.emit('mcp-call-start', { id: u.id, name: words }), build: !!require('./craft-3d').codeTool([hit.tool], hit.server.name), sees: require('./harness-discipline').canUseImages(this, opts?.model || this.data.model), scene: () => require('./craft-3d').sceneList(this.deps.mcp, hit.server.name, ctx.signal, mode === 'yolo') });
       if (study) {
         meta.status = 'done'; meta.summary = study.image ? `Real designs: ${study.query}` : 'What is needed'; meta.output = study.text;
         const images = study.image ? [{ type: 'image', source: study.image.source, _toolImage: true }] : [];
@@ -2580,7 +2586,7 @@ class AgentSession {
     const server = hit.server.name;
     const worked = (!res.isError || !!res.stopped) && !hit.tool.annotations?.readOnlyHint && !discipline.isLookTool(hit.tool.name) && !/^(?:search|list|get|find|browse|describe|read)_/i.test(hit.tool.name);
     if (!craft.blind(run, server, { changed: worked, saw: images.length > 0, ms: Date.now() - (run.mcpCallAt || Date.now()) }) || res.isError || signal?.aborted) return '';
-    if (this.settings?.()?.uiCheck === false || !discipline.canSeeImages(this.data.model || '')) return '';
+    if (this.settings?.()?.uiCheck === false || !discipline.canUseImages(this, this.data.model || '')) return '';
     if (!hit.server.config?.trust && !this.alwaysAllow?.has('mcp:' + server)) return '';
     const name = discipline.pickMcpLook(this.deps.mcp, server, true);
     const look = name && this.deps.mcp.find(name);
