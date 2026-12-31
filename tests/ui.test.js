@@ -5627,7 +5627,14 @@ test('Settings: writing finds the setting in every page and fold, a switch says 
   await win.waitForSelector('.settings-page', { state: 'detached' });
   // Many models open as a list with a field to search it.
   await win.evaluate(async () => { S.settings = await window.drops.setSettings({ customProviders: [{ id: 'cp_many', label: 'Many', baseURL: 'http://127.0.0.1:9/v1', models: Array.from({ length: 16 }, (_, i) => `m${i + 1}`) }] }); await reloadModels(true); Panels.openSettings(); });
-  await win.click('#setModel');
+  // The page glides to show the whole list. A mouse button held a little longer comes up over something else then: the list stays.
+  await win.evaluate(() => { document.querySelector('.set-scroll').scrollTop = 0; });
+  const at = await win.locator('#setModel').boundingBox();
+  await win.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await win.mouse.down();
+  await win.waitForFunction(() => document.querySelector('.set-scroll').scrollTop > 60, null, { timeout: 5000 });
+  await win.mouse.up();
+  assert.ok(await win.isVisible('.set-open .set-find'), 'a slow click leaves the list open');
   await win.fill('.set-open .set-find', 'haiku claude');
   const left = await win.$$eval('.set-open [role="option"]', (l) => l.filter((b) => !b.hidden).map((b) => b.textContent));
   assert.ok(left.length && left.every((t) => /haiku/i.test(t)), `only what was looked for: ${left}`);
@@ -6275,6 +6282,9 @@ test('still water on Home is drawn at most 30 times a second, and a wave at once
     let n = 0;
     pen.clearRect = function (...a) { n++; return clear.apply(this, /** @type {any} */ (a)); };
     document.hasFocus = () => true;
+    // The mouse rests on the surface. What floats there moves under it, so the browser reports the same place again and again.
+    const chat = document.querySelector('.chat'), edge = chat.getBoundingClientRect(), y = edge.top + Number.parseFloat(chat.style.getPropertyValue('--level'));
+    const resting = setInterval(() => chat.dispatchEvent(new PointerEvent('pointermove', { clientX: edge.left + 80, clientY: y, bubbles: true })), 16);
     try {
       window.dispatchEvent(new Event('focus'));
       // The first wave takes 258 pictures to run out: 4 s here, far longer on a slow machine. A slow machine draws the wave itself under 32 a second, so those pictures are counted too. Water that never rests fails below.
@@ -6289,7 +6299,7 @@ test('still water on Home is drawn at most 30 times a second, and a wave at once
       const wave = n * 2;
       input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true }));
       return { still, wave, floats, alone };
-    } finally { delete pen.clearRect; document.hasFocus = focus; }
+    } finally { clearInterval(resting); delete pen.clearRect; document.hasFocus = focus; }
   });
   assert.ok(counted.still > 8 && counted.still <= 32, `still water: ${counted.still} pictures a second`);
   assert.ok(counted.floats && !counted.alone, `the drop still floats, and is not drawn by itself: ${JSON.stringify(counted)}`);
@@ -6305,6 +6315,9 @@ test('the water and the drop in Settings are drawn at most 30 times a second too
     let n = 0;
     pen.clearRect = function (...a) { n++; return clear.apply(this, /** @type {any} */ (a)); };
     document.hasFocus = () => true;
+    const scroller = document.querySelector('.set-scroll'), box = scroller.getBoundingClientRect(), y = box.top + Number.parseFloat(/** @type {HTMLElement} */ (document.querySelector('.set-in')).style.getPropertyValue('--level')) - scroller.scrollTop;
+    // The mouse rests on the surface, and the browser reports the same place again and again.
+    const resting = setInterval(() => scroller.dispatchEvent(new PointerEvent('pointermove', { clientX: box.left + 80, clientY: y, bubbles: true })), 16);
     try {
       window.dispatchEvent(new Event('focus'));
       // The first wave takes 258 pictures to run out: 4 s here, far longer on a slow machine. A slow machine draws the wave itself under 32 a second, so those pictures are counted too. Water that never rests fails below.
@@ -6313,12 +6326,12 @@ test('the water and the drop in Settings are drawn at most 30 times a second too
       n = 0; // looked at all the time: two looks can fall on the same height, one on the way up and one on the way down
       for (let i = 0; i < 20; i++) { heights.push(drop.getBoundingClientRect().top); await wait(100); }
       const still = n * 1000 / (performance.now() - began), floats = Math.max(...heights) - Math.min(...heights) > .2, alone = drop.getAnimations().length;
-      const scroller = document.querySelector('.set-scroll'), box = scroller.getBoundingClientRect(), y = box.top + Number.parseFloat(/** @type {HTMLElement} */ (document.querySelector('.set-in')).style.getPropertyValue('--level')) - scroller.scrollTop;
+      clearInterval(resting);
       n = 0;
-      for (const d of [-20, 20]) scroller.dispatchEvent(new PointerEvent('pointermove', { clientX: box.left + box.width / 2, clientY: y + d, bubbles: true }));
+      scroller.dispatchEvent(new PointerEvent('pointermove', { clientX: box.left + box.width / 2, clientY: y + 20, bubbles: true })); // from the surface down: one push
       await wait(500);
       return { still, wave: n * 2, floats, alone };
-    } finally { delete pen.clearRect; document.hasFocus = focus; }
+    } finally { clearInterval(resting); delete pen.clearRect; document.hasFocus = focus; }
   });
   await win.keyboard.press('Escape');
   assert.ok(counted.still > 8 && counted.still <= 32, `still water: ${counted.still} pictures a second`);

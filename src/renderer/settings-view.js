@@ -129,11 +129,15 @@ window.SettingsView = (() => {
       if (low > 0) scroller.scrollBy({ top: low, behavior: calm() ? 'instant' : 'smooth' });
     }
     const many = (e) => /** @type {HTMLSelectElement | null} */ (/** @type {Element} */ (e.target).closest('select[data-many]'));
-    page.addEventListener('mousedown', (e) => { const sel = many(e); if (sel && !e.button) { e.preventDefault(); unroll(sel); } });
+    // Closed where the button goes down: the page glides to show the list, so the button can come up over something else.
+    page.addEventListener('mousedown', (e) => {
+      const sel = many(e);
+      if (open && !open.box.contains(/** @type {Node} */ (e.target)) && sel !== open.sel) shut();
+      if (sel && !e.button) { e.preventDefault(); unroll(sel); }
+    });
 
     page.addEventListener('click', (e) => {
       const target = /** @type {Element} */ (e.target), stop = /** @type {HTMLElement | null} */ (target.closest('[data-for] [role="radio"]')), gone = /** @type {HTMLElement | null} */ (target.closest('[data-drop]')), to = /** @type {HTMLElement | null} */ (target.closest('[data-goto]'));
-      if (open && !open.box.contains(target) && target !== open.sel) shut();
       if (stop) take($(`#${/** @type {HTMLElement} */ (stop.parentElement).dataset.for}`, page), stop.dataset.value);
       else if (gone) {
         const box = /** @type {HTMLElement} */ (gone.closest('[data-chips]')), id = box.dataset.chips;
@@ -281,7 +285,7 @@ window.SettingsView = (() => {
     function wake() { clearTimeout(rest); rest = 0; if (!frame && page.isConnected) frame = requestAnimationFrame(run); }
     const sun = () => { $('#setSun', page).textContent = say(document.documentElement.dataset.theme === 'light' ? 'Dark' : 'Light'); };
     let py = 0;
-    scroller.addEventListener('pointermove', (e) => { const y = e.clientY - scroller.getBoundingClientRect().top; if (Math.abs(y - level + scroller.scrollTop) < 24) poke(e.clientX, Math.max(-1, Math.min(1, (y - py) * .09))); py = y; });
+    scroller.addEventListener('pointermove', (e) => { const y = e.clientY - scroller.getBoundingClientRect().top; if (y !== py && Math.abs(y - level + scroller.scrollTop) < 24) poke(e.clientX, Math.max(-1, Math.min(1, (y - py) * .09))); py = y; });
     window.addEventListener('focus', wake, on);
     const resized = new ResizeObserver(size), themed = new MutationObserver(() => { sun(); paintSea(); }), filled = new MutationObserver(paint);
     resized.observe(scroller);

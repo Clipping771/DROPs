@@ -187,6 +187,7 @@ window.Water = (() => {
     chat.addEventListener('pointermove', (e) => {
       if (!home) return;
       const box = chat.getBoundingClientRect(), x = e.clientX - box.x, y = e.clientY - box.y;
+      if (x === px && y === py) return; // the mouse rests, and a tool floated under it
       if (Math.abs(y - level) < 26) poke(x, Math.max(-1, Math.min(1, (y - py) * .09 + Math.abs(x - px) * .012)));
       px = x; py = y;
     });

@@ -173,4 +173,5 @@ real one: one page at a time, and every setting has its name, what it means, and
 - Allowed and forbidden commands are signs that can be added and taken away. Expert settings are folded; a wrong entry in a fold opens it. The search goes through all pages and folds.
 - No setting was dropped, and reading and saving are as before. All texts have Bangla; a test draws the pages and names every text without it.
 - Found on the way: a Python that needed more than 4 seconds to start gave the debugger every answer one question late. It is waited for now (30 s), and its end is reported. The test for still water took a slow computer's wave for still water; repaired too.
+- Found by the Windows checks: a slow click on a long list closed it at once, because the page glides away under the button. And a mouse resting on the water of Home or Settings kept it drawing at full speed, because what floats under it makes the browser report the same place again. Both have tests that failed before.
 - Not checked: with a real new user, and on a Mac by hand.
