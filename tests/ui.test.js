@@ -356,10 +356,9 @@ test('stage tabs and details drawer open and switch cleanly, plus Light/Dark the
   await fromMenu('#menuSettingsBtn');
   await win.waitForSelector('.settings-page', { state: 'visible' });
   await win.click('.settings-page [data-nav="appearance"]');
-  await win.click('.set-word[data-for="setTheme"]');
-  await win.click('.set-open button[data-value="light"]');
+  await win.click('[data-for="setTheme"] [data-value="light"]');
   assert.equal(await win.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), '#f5f5f7');
-  await win.click('.set-open button[data-value="dark"]');
+  await win.click('[data-for="setTheme"] [data-value="dark"]');
   assert.equal(await win.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), '#000');
   await win.click('#closeSettingsTop');
 });
@@ -406,7 +405,9 @@ test('Ctrl+, opens Settings, each section can be shown, and the Independent QA a
     await win.waitForFunction((k) => { const at = document.querySelector(`.settings-page [data-sp="${k}"]`), box = document.querySelector('.set-scroll').getBoundingClientRect(), r = at.querySelector('h2').getBoundingClientRect(); return at.classList.contains('now') && r.top >= box.top && r.bottom <= box.bottom && getComputedStyle(at).opacity === '1'; }, sec, { timeout: 5000 });
   }
   assert.match(await win.textContent('.settings-page .ver'), /DROPs/);
+  assert.equal(await win.locator('.settings-page .set-sec:visible').count(), 1, 'one page at a time');
   await win.click('.settings-page [data-nav="agent"]');
+  await win.click('#agentMore summary');
   assert.ok(await win.$eval('#setQaAgent', (el) => el.classList.contains('on')), 'Independent QA agent is on by default');
   await win.click('#setQaAgent');
   assert.equal(await win.textContent('#setDirty'), '1 change');
@@ -5112,7 +5113,7 @@ test('small controls take a click in an area of at least 24 pixels', async () =>
       for (let y = Math.floor(r.top) - 12; y < r.bottom + 12; y++) if (el.contains(document.elementFromPoint(x, y))) n++;
       return n;
     };
-    const out = ['.set-flip', '.set-word[data-for]', '.set-nav .nav', '#closeSettingsTop'].map((q) => tall([...document.querySelectorAll(`.settings-page ${q}`)].find((t) => t.checkVisibility())));
+    const out = ['.set-flip', '.set-line button', 'select.set-box', '.set-nav .nav', '#closeSettingsTop'].map((q) => tall([...document.querySelectorAll(`.settings-page ${q}`)].find((t) => t.checkVisibility())));
     document.querySelector('.settings-page [data-close]').click();
     await new Promise((r) => setTimeout(r, 300));
     out.push(tall(document.querySelector('#brandHomeBtn')));
@@ -5154,8 +5155,8 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
     window.Shell.leavePage?.();
     // Reopen Settings and restore English
     Panels.openSettings();
-    const english = [...document.querySelectorAll('.settings-page :is(.set-label, .set-more, h3, .set-desc)')].map((el) => el.textContent.trim()).filter((t) => /[a-z]{4}/i.test(t) && !bangla.test(t) && !/^DROPs [\d.]+ on /.test(t));
-    const sentence = document.querySelector('.settings-page #setMaxCost').closest('.set-label').textContent;
+    const english = [...document.querySelectorAll('.settings-page :is(.set-label, .set-more, .set-note, .set-desc, .set-btn, .set-seg button, .set-steps li, summary span, h3)')].filter((el) => !el.closest('.prov-row, .set-server')).map((el) => el.textContent.trim()).filter((t) => /[a-z]{4}/i.test(t) && !bangla.test(t) && !/^DROPs [\d.]+ on |^Docker$|Enter$/.test(t)); // names, and keys of the keyboard
+    const sentence = document.querySelector('.settings-page #setMaxCost').closest('.set-item').textContent;
     const sel2 = document.querySelector('#setUiLang');
     sel2.value = 'en';
     sel2.dispatchEvent(new Event('change', { bubbles: true }));
@@ -5167,7 +5168,7 @@ test('Bangla interface: switching uiLanguage to bn translates menus and Settings
   assert.equal(res.bnLang, 'bn');
   assert.deepEqual(res.english, [], 'no sentence of Settings stays English');
   assert.deepEqual(res.pages, [], 'the pages speak Bangla too');
-  assert.match(res.sentence, /^একটি কাজে খরচ হতে পারে/);
+  assert.match(res.sentence, /^সর্বোচ্চ খরচ.*ডলার$/);
   assert.equal(res.bnMenu, 'সেটিংস');
   assert.equal(res.bnMenuLater, 'সেটিংস', 'it stays when the home screen is drawn again');
   assert.equal(res.bnMode, 'প্ল্যান');
@@ -5425,27 +5426,25 @@ test('screens keep their parts apart: provider rows, About, list boxes, and Home
   await open('Providers');
   const rows = await win.$$eval('#provActiveList .prov-row', (list) => list.map((row) => {
     const box = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), top: r.top, bottom: r.bottom, mid: r.y + r.height / 2 }; };
-    return { name: box(row.querySelector('.set-label')), key: box(row.querySelector('input')), acts: [...row.querySelectorAll('.set-acts > *')].filter((el) => el.checkVisibility()).map((el) => ({ text: el.textContent, ...box(el) })), all: box(row) };
+    return { name: box(row.querySelector('.set-label')), acts: [...row.querySelectorAll('.set-acts > *')].filter((el) => el.checkVisibility()).map((el) => ({ text: el.textContent, ...box(el) })), all: box(row) };
   }));
   assert.ok(rows.length >= 2);
   rows.forEach((row, i) => {
     assert.deepEqual(row.acts.map((c) => [c.text, c.x]), rows[0].acts.map((c) => [c.text, c.x]), 'every provider has the same actions in the same places');
     assert.deepEqual(row.acts.map((c) => c.text), ['Test', 'Change', 'Remove']);
-    assert.equal(row.name.x, rows[0].name.x, 'every sentence starts at the same edge');
-    assert.ok(row.key.top >= row.name.top - 2 && row.key.bottom <= row.name.bottom + 2, 'the key is part of the sentence');
+    assert.equal(row.name.x, rows[0].name.x, 'every name starts at the same edge');
     assert.ok(Math.max(...row.acts.map((c) => c.mid)) - Math.min(...row.acts.map((c) => c.mid)) < 2, 'Test, Change and Remove are on one line');
-    assert.ok(row.acts[0].top >= row.name.bottom - 1 && (!i || row.all.top >= rows[i - 1].all.bottom - 1), 'nothing lies on something else');
+    assert.ok(row.acts[0].x > row.name.x && (!i || row.all.top >= rows[i - 1].all.bottom - 1), 'nothing lies on something else');
   });
   await win.evaluate(async () => { S.settings = await window.drops.setSettings({ customProviders: [] }); });
   await open('Appearance');
-  assert.deepEqual(await win.$$eval('#setChatWidth, #setDensity', (l) => l.map((e) => e.selectedOptions[0]?.textContent)), ['standard', 'comfortable']);
-  assert.deepEqual(await win.$$eval('[data-for="setChatWidth"], [data-for="setDensity"]', (l) => l.map((e) => e.textContent)), ['standard', 'comfortable'], 'the sentence says what is chosen');
+  assert.deepEqual(await win.$$eval('#setChatWidth, #setDensity', (l) => l.map((e) => e.selectedOptions[0]?.textContent)), ['Standard', 'Comfortable']);
+  assert.deepEqual(await win.$$eval('[data-for="setChatWidth"] [aria-checked="true"], [data-for="setDensity"] [aria-checked="true"]', (l) => l.map((e) => e.textContent)), ['Standard', 'Comfortable'], 'what is chosen is marked');
   await open('About');
-  assert.ok(await win.evaluate(() => document.querySelector('#aboutLessonsBtn').closest('.set-item').querySelector('.set-label').getBoundingClientRect().width) > 300, 'the text is not squeezed by its buttons');
+  assert.ok(await win.evaluate(() => document.querySelector('#aboutLessonsBtn').closest('.set-item').querySelector('.set-text').getBoundingClientRect().width) > 300, 'the text is not squeezed by its buttons');
   await resizeWindow(800, 600);
   await open('Privacy');
-  await win.waitForTimeout(900); // the row of names follows the dive
-  const nav = await win.evaluate(() => { const n = document.querySelector('.settings-page .set-nav').getBoundingClientRect(), b = document.querySelector('.settings-page .set-nav button.on').getBoundingClientRect(); return { h: n.height, w: n.width, seen: b.left >= n.left && b.right <= n.right + 1 }; });
+    const nav = await win.evaluate(() => { const n = document.querySelector('.settings-page .set-nav').getBoundingClientRect(), b = document.querySelector('.settings-page .set-nav button.on').getBoundingClientRect(); return { h: n.height, w: n.width, seen: b.left >= n.left && b.right <= n.right + 1 }; });
   assert.ok(nav.h < 90 && nav.w > 600 && nav.seen, `sections are one row and the open one is in view: ${JSON.stringify(nav)}`);
   await win.click('#closeSettingsTop');
   await win.evaluate(() => document.querySelector('#brandHomeBtn').click());
@@ -5458,31 +5457,39 @@ test('screens keep their parts apart: provider rows, About, list boxes, and Home
   await resizeWindow(1440, 900);
 });
 
-test('Settings: words that can be changed are marked in both themes, every page fits, and Esc asks before unsaved changes are lost', async () => {
+test('Settings: every control says what it is in both themes, every page fits, and Esc asks before unsaved changes are lost', async () => {
   await resizeWindow(1280, 720);
   const theme = await win.evaluate(() => document.documentElement.dataset.theme);
   await win.evaluate(() => Panels.openSettings());
   for (const t of ['dark', 'light']) {
+    // Contrast of the words on the page against the page, and a name for everything that can be changed.
     const bad = await win.evaluate((name) => {
       document.documentElement.dataset.theme = name;
-      return [...document.querySelectorAll('.settings-page .set-word')].filter((el) => el.checkVisibility() && (getComputedStyle(el).backgroundImage === 'none' || !(el.textContent || el.dataset.on || el.value || el.placeholder))).map((el) => el.id || el.dataset.for || el.dataset.sc);
+      const light = (color) => { const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map((x) => { const c = Number(x) / 255; return c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+      const page = light(getComputedStyle(document.querySelector('.settings-page')).backgroundColor), dim = [], mute = [];
+      for (const el of document.querySelectorAll('.settings-page :is(.set-label, .set-more, .set-note, .set-desc, h3, .nav, .set-line button, .set-seg button, .set-btn:not(.main), summary small)')) {
+        el.style.transition = 'none';
+        const ink = light(getComputedStyle(el).color), ratio = (Math.max(ink, page) + .05) / (Math.min(ink, page) + .05);
+        el.style.transition = '';
+        if (ratio < 4.5) dim.push(`${el.textContent.trim().slice(0, 30)} ${ratio.toFixed(1)}`);
+      }
+      for (const el of document.querySelectorAll('.settings-page :is(.set-flip, .set-box, [role="radio"], [role="radiogroup"])')) if (!(el.getAttribute('aria-label') || el.textContent).trim()) mute.push(el.id || el.outerHTML.slice(0, 80));
+      return { dim, mute };
     }, t);
-    assert.deepEqual(bad, [], `${t}: a word that can be changed has its line under it, and says something`);
+    assert.deepEqual(bad, { dim: [], mute: [] }, `${t}: everything can be read, and every control has a name`);
   }
   await win.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
   const pages = await win.$$eval('.settings-page [data-nav]', (l) => l.map((b) => b.dataset.nav));
   for (const page of pages) {
     await win.click(`.settings-page [data-nav="${page}"]`);
-    const wide = await win.evaluate(() => { const s = document.querySelector('.set-scroll'); return s.scrollWidth - s.clientWidth; });
+    const wide = await win.evaluate(() => { for (const d of document.querySelectorAll('.set-sec.now details')) d.open = true; const s = document.querySelector('.set-scroll'); return s.scrollWidth - s.clientWidth; });
     assert.ok(wide <= 1, `${page} does not scroll sideways (${wide}px)`);
   }
   for (const page of [pages.at(-1), pages[6], pages[4], pages[0]]) {
     if (page === pages[6]) await resizeWindow(1280, 720); // the window gets narrow while the page is open
     await win.evaluate((p) => document.querySelector(`.settings-page [data-nav="${p}"]`).click(), page);
-    // The row stays for someone who walks it with the keyboard. A key pressed on this PC during the test must not count as that.
-    await win.evaluate(() => /** @type {HTMLElement} */ (document.activeElement)?.blur());
-    await resizeWindow(800, 600); // on the surface (General) the search is there, and the row of names is not
-    const seen = await win.waitForFunction(() => { const b = document.querySelector('.settings-page [data-nav].on'), r = b.getBoundingClientRect(), box = document.querySelector('.settings-page').getBoundingClientRect(); return r.left >= box.left && r.right <= box.right && getComputedStyle(b.closest('.set-nav')).opacity === (b.dataset.nav === 'general' ? '0' : '1'); }, null, { timeout: 4000 }).then(() => true, () => false);
+    await resizeWindow(800, 600);
+    const seen = await win.waitForFunction(() => { const b = document.querySelector('.settings-page [data-nav].on'), r = b.getBoundingClientRect(), box = document.querySelector('.settings-page').getBoundingClientRect(); return r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom; }, null, { timeout: 4000 }).then(() => true, () => false);
     assert.ok(seen, `narrow window: the name of the open page (${page}) is in sight`);
   }
   await resizeWindow(1280, 720);
@@ -5504,40 +5511,74 @@ test('Settings: words that can be changed are marked in both themes, every page 
   await win.waitForSelector('.settings-page', { state: 'detached' });
 });
 
-test('Settings: a word opens its choices, dragging chooses only when let go, and the header counts what is not saved', async () => {
+test('Settings: a choice shows all it offers, is seen at once, walks with the arrow keys, and the bar counts what is not saved', async () => {
   await resizeWindow(1440, 900);
   const before = await win.evaluate(() => { document.body.classList.add('menu-open'); Panels.openSettings(); return { size: S.settings.chatSize || 'default', density: S.settings.density || 'default' }; });
   const count = () => win.textContent('#setDirty');
   await win.click('.settings-page [data-nav="appearance"]'); // an open side menu does not lie over it
   await win.evaluate(() => document.body.classList.remove('menu-open'));
-  const word = win.locator('.set-word[data-for="setChatSize"]'), sentence = win.locator('.set-item', { has: word });
-  await word.click();
-  const stops = win.locator('.set-open.on [role="radio"]');
-  assert.deepEqual(await stops.allTextContents(), ['small', 'normal', 'large']);
-  await win.waitForTimeout(900); // the dive and the opening are over
-  const [a, b] = [await stops.first().boundingBox(), await stops.last().boundingBox()];
-  await win.mouse.move(a.x + a.width / 2, a.y + 20);
-  await win.mouse.down();
-  await win.mouse.move(b.x + b.width / 2, b.y + 20, { steps: 6 });
-  assert.equal(await win.inputValue('#setChatSize'), before.size, 'passing over a stop chooses nothing');
-  await win.mouse.up();
+  const sizes = win.locator('[data-for="setChatSize"] [role="radio"]'), checked = () => sizes.evaluateAll((l) => l.filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.textContent));
+  assert.deepEqual(await sizes.allTextContents(), ['Small', 'Normal', 'Large']);
+  await sizes.last().click();
   assert.equal(await win.inputValue('#setChatSize'), 'large');
-  assert.equal(await sentence.locator('.set-label').innerText(), 'Messages are large.');
+  assert.deepEqual(await checked(), ['Large']);
   assert.equal(await win.evaluate(() => document.documentElement.dataset.chatSize), 'large', 'it is seen at once');
+  assert.equal(await win.$eval('#setShow', (el) => el.style.getPropertyValue('--t')), '17.5px', 'in the example too');
   assert.equal(await count(), '1 change');
   assert.notEqual(await win.evaluate(async () => (await window.drops.getSettings()).chatSize), 'large', 'nothing is saved yet');
-  await win.keyboard.press('Escape');
-  await win.waitForSelector('.set-open', { state: 'detached' });
-  assert.ok(await win.isVisible('.settings-page'), 'the first Escape closes only the choices');
-  await win.locator('.set-word[data-for="setDensity"]').click();
-  await win.click('.set-open.on [data-value="compact"]');
+  await win.keyboard.press('ArrowLeft');
+  assert.deepEqual([await checked(), await win.evaluate(() => document.activeElement.textContent)], [['Normal'], 'Normal']);
+  await win.keyboard.press('ArrowRight');
+  await win.click('[data-for="setDensity"] [data-value="compact"]');
   assert.equal(await count(), '2 changes');
-  await win.click('.set-open.on [data-value="default"]');
+  await win.click('[data-for="setDensity"] [data-value="default"]');
   assert.equal(await count(), '1 change', 'put back by hand, it is no change any more');
   await win.click('#undoSettings');
   assert.equal(await win.inputValue('#setChatSize'), before.size);
   assert.equal(await win.evaluate(() => document.documentElement.dataset.chatSize), before.size);
+  assert.ok(await win.isVisible('.settings-page [data-sp="appearance"]'), 'Undo stays on the page');
   assert.equal(await win.isVisible('#saveSettings'), false, 'with nothing to save there is no Save button');
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.settings-page', { state: 'detached' });
+});
+
+test('Settings: commands are signs that can be added and taken away, and what is saved is one line for each', async () => {
+  await win.evaluate(async () => { S.settings = await window.drops.setSettings({ allowCommands: 'npm test*\ngit diff*', denyCommands: '' }); Panels.openSettings('safety'); });
+  const signs = () => win.$$eval('[data-chips="setAllowCmds"] .set-chip', (l) => l.map((x) => x.firstChild.textContent));
+  assert.deepEqual(await signs(), ['npm test*', 'git diff*']);
+  const field = win.locator('[data-add="setAllowCmds"] input');
+  await field.fill('npm run lint*'); await field.press('Enter');
+  await field.fill('npm test*'); await field.press('Enter');
+  assert.deepEqual(await signs(), ['npm test*', 'git diff*', 'npm run lint*'], 'the same command is not there twice');
+  assert.equal(await win.textContent('#setDirty'), '1 change');
+  await win.getByRole('button', { name: 'Remove git diff*' }).click();
+  await win.click('#saveSettings');
+  await win.waitForFunction(() => S.settings.allowCommands === 'npm test*\nnpm run lint*' && !document.querySelector('#setDirty').textContent, null, { timeout: 5000 });
+  assert.equal(await win.locator('[data-chips="setDenyCmds"]').innerText(), 'None yet.');
+  await win.evaluate(async () => { S.settings = await window.drops.setSettings({ allowCommands: '' }); });
+  await win.keyboard.press('Escape');
+  await win.waitForSelector('.settings-page', { state: 'detached' });
+});
+
+test('Settings: a wrong entry in a folded part is shown, and what belongs to a switched-off service is not', async () => {
+  await win.evaluate(() => Panels.openSettings('advanced'));
+  await win.evaluate(() => { const el = /** @type {HTMLTextAreaElement} */ (document.querySelector('#setHooks')); el.value = '{oops'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await win.click('.settings-page [data-nav="general"]');
+  await win.click('#saveSettings');
+  await win.locator('#hooksErr').filter({ hasText: 'Invalid Hooks JSON' }).waitFor({ state: 'visible' });
+  assert.equal(await win.evaluate(() => document.activeElement.id), 'setHooks');
+  await win.fill('#setHooks', '');
+  await win.click('.settings-page [data-nav="providers"]');
+  assert.equal(await win.isVisible('#setLmUrl'), false);
+  await win.click('#setLmStudio');
+  assert.equal(await win.isVisible('#setLmUrl'), true);
+  await win.click('#setLmStudio');
+  await win.click('.settings-page [data-nav="privacy"]');
+  const leaves = () => win.locator('.set-sides > div').last().innerText(), was = /Names of your other projects/.test(await leaves());
+  await win.click('#setShareOtherProjects');
+  assert.equal(/Names of your other projects/.test(await leaves()), !was, 'the picture of what leaves follows the switch');
+  await win.click('#setShareOtherProjects');
+  assert.equal(await win.textContent('#setDirty'), '');
   await win.keyboard.press('Escape');
   await win.waitForSelector('.settings-page', { state: 'detached' });
 });
@@ -5558,55 +5599,54 @@ test('Settings: the phone address is saved, a wrong one is refused in words, and
   await win.locator('.settings-page').waitFor({ state: 'detached' });
 });
 
-test('Settings: writing finds the sentence, a switch flips its word, and the meaning shows beside the line', async () => {
+test('Settings: writing finds the setting in every page and fold, a switch says On or Off, and a long list can be searched', async () => {
   await win.evaluate(() => Panels.openSettings());
-  const shown = () => win.$$eval('.settings-page .set-item, .settings-page .set-key', (l) => l.filter((x) => x.checkVisibility()).map((x) => x.querySelector('select[id], .set-word[id], textarea[id]')?.id || x.textContent.trim()));
+  const shown = () => win.$$eval('.settings-page .set-item, .settings-page .set-key', (l) => l.filter((x) => x.checkVisibility()).map((x) => x.querySelector('select[id], .set-flip[id], .set-box[id]')?.id || x.textContent.trim()));
   await win.fill('#setSearch', 'docker');
-  assert.deepEqual(await shown(), ['setOsSandbox', 'setSandbox', 'setSandboxNet']);
+  assert.deepEqual(await shown(), ['setMode', 'setSandbox', 'setSandboxImg', 'setSandboxNet']);
+  assert.deepEqual(await win.$$eval('.set-goto', (l) => l.filter((x) => x.checkVisibility()).map((x) => x.textContent)), ['General ›', 'Safety ›'], 'under the name of their page');
   await win.fill('#setSearch', 'zzz');
   assert.deepEqual(await shown(), []);
-  assert.equal(await win.textContent('#setEmpty'), 'Nothing here is called “zzz”.');
+  assert.match(await win.textContent('#setEmpty'), /^Nothing here is called “zzz”\./);
   await win.keyboard.press('Escape');
-  assert.ok((await shown()).length > 40, 'Escape brings everything back');
+  assert.deepEqual((await shown()).slice(0, 2), ['setMode', 'setModel'], 'Escape brings the page back');
   assert.ok(await win.isVisible('.settings-page'));
-  const flip = win.locator('#setKeepAwake'), item = win.locator('.set-item', { has: flip }), said = () => flip.evaluate((el) => getComputedStyle(el, '::before').content);
+  await win.fill('#setSearch', 'docker');
+  await win.locator('.set-goto', { hasText: 'Safety' }).click();
+  assert.deepEqual([await win.inputValue('#setSearch'), await win.isVisible('.settings-page [data-sp="safety"] h2'), await win.isVisible('#setSandbox')], ['', true, false], 'the page opens, its fold closed as before');
+  await win.click('.settings-page [data-nav="general"]');
+  const flip = win.locator('#setKeepAwake'), said = () => flip.locator('span').evaluate((el) => getComputedStyle(el, '::before').content);
   const on = await flip.getAttribute('aria-checked');
-  assert.equal(await said(), on === 'true' ? '"stays awake"' : '"may go to sleep"');
+  assert.equal(await said(), on === 'true' ? '"On"' : '"Off"');
   await flip.click();
   assert.equal(await flip.getAttribute('aria-checked'), on === 'true' ? 'false' : 'true');
-  assert.equal(await said(), on === 'true' ? '"may go to sleep"' : '"stays awake"');
-  assert.equal(await item.locator('.set-pour').evaluate((el) => el.classList.contains('full')), on !== 'true', 'the drop beside the line fills and empties with it');
-  const more = item.locator('.set-more');
-  await win.waitForTimeout(400);
-  assert.equal(await more.evaluate((el) => getComputedStyle(el).opacity), '1');
-  const [line, note] = [await item.locator('.set-label').boundingBox(), await more.boundingBox()];
-  assert.ok(note.x >= line.x + line.width && note.x + note.width <= 1440, 'the meaning is beside the sentence, inside the window');
-  assert.equal(await win.locator('.set-item', { has: win.locator('#setUiLang') }).evaluate((el) => el.querySelector('.set-more')), null);
+  assert.equal(await said(), on === 'true' ? '"Off"' : '"On"');
   await flip.click();
   assert.equal(await win.textContent('#setDirty'), '');
   await win.keyboard.press('Escape');
   await win.waitForSelector('.settings-page', { state: 'detached' });
-  // A few models stand on the line, without a search field; many are a wheel with one.
-  const openModels = async (settings) => {
-    await win.evaluate(async (patch) => { S.settings = await window.drops.setSettings(patch); await reloadModels(true); Panels.openSettings(); }, settings);
-    await win.click('.set-word[data-for="setModel"]');
-    await win.waitForSelector('.set-open.on [role="radio"]');
-    return win.evaluate(() => ({ count: document.querySelectorAll('.set-open.on [role="radio"]').length, line: !!document.querySelector('.set-open.on .sheet-line'), find: !!document.querySelector('.set-open.on .set-find') }));
-  };
-  const ollama = await win.evaluate(() => S.settings.ollamaEnabled !== false);
-  const few = await openModels({ ollamaEnabled: false });
-  assert.equal(few.find, !few.line, `a search field only where it can search: ${JSON.stringify(few)}`);
-  await win.keyboard.press('Escape');
-  await win.waitForTimeout(500);
-  await win.keyboard.press('Escape');
-  await win.waitForSelector('.settings-page', { state: 'detached' });
-  const many = await openModels({ ollamaEnabled: ollama, customProviders: [{ id: 'cp_many', label: 'Many', baseURL: 'http://127.0.0.1:9/v1', models: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'] }] });
-  assert.deepEqual([many.line, many.find], [false, true]);
-  await win.fill('.set-open.on .set-find', 'haiku claude');
-  const left = await win.$$eval('.set-open.on [role="radio"]', (l) => l.filter((b) => !b.hidden).map((b) => b.textContent));
+  // Many models open as a list with a field to search it.
+  await win.evaluate(async () => { S.settings = await window.drops.setSettings({ customProviders: [{ id: 'cp_many', label: 'Many', baseURL: 'http://127.0.0.1:9/v1', models: Array.from({ length: 16 }, (_, i) => `m${i + 1}`) }] }); await reloadModels(true); Panels.openSettings(); });
+  await resizeWindow(1440, 677); // as low as the window of a small Mac
+  // The page glides to show the whole list. A mouse button held a little longer comes up over something else then: the list stays.
+  const top = await win.evaluate(() => { document.querySelector('#setModel').scrollIntoView({ behavior: 'instant', block: 'end' }); return document.querySelector('.set-scroll').scrollTop; });
+  const at = await win.locator('#setModel').boundingBox();
+  await win.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await win.mouse.down();
+  await win.waitForFunction((from) => document.querySelector('.set-scroll').scrollTop > from + 60, top, { timeout: 5000 });
+  await win.mouse.up();
+  assert.ok(await win.isVisible('.set-open .set-find'), 'a slow click leaves the list open');
+  await win.fill('.set-open .set-find', 'haiku claude');
+  const left = await win.$$eval('.set-open [role="option"]', (l) => l.filter((b) => !b.hidden).map((b) => b.textContent));
   assert.ok(left.length && left.every((t) => /haiku/i.test(t)), `only what was looked for: ${left}`);
   await win.keyboard.press('Escape');
-  await win.waitForTimeout(500);
+  await win.waitForSelector('.set-open', { state: 'detached' });
+  assert.ok(await win.isVisible('.settings-page'), 'the first Escape closes only the list');
+  await win.keyboard.press('Enter');
+  await win.fill('.set-open .set-find', 'm16');
+  await win.keyboard.press('Enter');
+  assert.deepEqual([await win.inputValue('#setModel'), await win.textContent('#setDirty')], ['cp_many:m16', '1 change']);
+  await win.click('#undoSettings');
   await win.keyboard.press('Escape');
   await win.waitForSelector('.settings-page', { state: 'detached' });
   await win.evaluate(async () => { S.settings = await window.drops.setSettings({ customProviders: [] }); await reloadModels(true); });
@@ -6243,10 +6283,13 @@ test('still water on Home is drawn at most 30 times a second, and a wave at once
     let n = 0;
     pen.clearRect = function (...a) { n++; return clear.apply(this, /** @type {any} */ (a)); };
     document.hasFocus = () => true;
+    // The mouse rests on the surface. What floats there moves under it, so the browser reports the same place again and again.
+    const chat = document.querySelector('.chat'), edge = chat.getBoundingClientRect(), y = edge.top + Number.parseFloat(chat.style.getPropertyValue('--level'));
+    const resting = setInterval(() => chat.dispatchEvent(new PointerEvent('pointermove', { clientX: edge.left + 80, clientY: y, bubbles: true })), 16);
     try {
       window.dispatchEvent(new Event('focus'));
-      // The first wave takes 258 pictures to run out: 4 s here, far longer on a slow machine. Water that never rests fails below.
-      for (let i = 0, pictures = 99; i < 25 && pictures > 32; i++) { n = 0; const from = performance.now(); await wait(1000); pictures = n * 1000 / (performance.now() - from); }
+      // The first wave takes 258 pictures to run out: 4 s here, far longer on a slow machine. A slow machine draws the wave itself under 32 a second, so those pictures are counted too. Water that never rests fails below.
+      for (let i = 0, pictures = 99, all = 0; i < 30 && (pictures > 32 || all < 270); i++) { n = 0; const from = performance.now(); await wait(1000); all += n; pictures = n * 1000 / (performance.now() - from); }
       const drop = /** @type {HTMLElement} */ (document.querySelector('#hero .droplet-svg')), heights = [], began = performance.now();
       n = 0; // looked at all the time: two looks can fall on the same height, one on the way up and one on the way down
       for (let i = 0; i < 20; i++) { heights.push(drop.getBoundingClientRect().top); await wait(100); }
@@ -6257,7 +6300,7 @@ test('still water on Home is drawn at most 30 times a second, and a wave at once
       const wave = n * 2;
       input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true }));
       return { still, wave, floats, alone };
-    } finally { delete pen.clearRect; document.hasFocus = focus; }
+    } finally { clearInterval(resting); delete pen.clearRect; document.hasFocus = focus; }
   });
   assert.ok(counted.still > 8 && counted.still <= 32, `still water: ${counted.still} pictures a second`);
   assert.ok(counted.floats && !counted.alone, `the drop still floats, and is not drawn by itself: ${JSON.stringify(counted)}`);
@@ -6273,20 +6316,23 @@ test('the water and the drop in Settings are drawn at most 30 times a second too
     let n = 0;
     pen.clearRect = function (...a) { n++; return clear.apply(this, /** @type {any} */ (a)); };
     document.hasFocus = () => true;
+    const scroller = document.querySelector('.set-scroll'), box = scroller.getBoundingClientRect(), y = box.top + Number.parseFloat(/** @type {HTMLElement} */ (document.querySelector('.set-in')).style.getPropertyValue('--level')) - scroller.scrollTop;
+    // The mouse rests on the surface, and the browser reports the same place again and again.
+    const resting = setInterval(() => scroller.dispatchEvent(new PointerEvent('pointermove', { clientX: box.left + 80, clientY: y, bubbles: true })), 16);
     try {
       window.dispatchEvent(new Event('focus'));
-      // The first wave takes 258 pictures to run out: 4 s here, far longer on a slow machine. Water that never rests fails below.
-      for (let i = 0, pictures = 99; i < 25 && pictures > 32; i++) { n = 0; const from = performance.now(); await wait(1000); pictures = n * 1000 / (performance.now() - from); }
+      // The first wave takes 258 pictures to run out: 4 s here, far longer on a slow machine. A slow machine draws the wave itself under 32 a second, so those pictures are counted too. Water that never rests fails below.
+      for (let i = 0, pictures = 99, all = 0; i < 30 && (pictures > 32 || all < 270); i++) { n = 0; const from = performance.now(); await wait(1000); all += n; pictures = n * 1000 / (performance.now() - from); }
       const drop = /** @type {HTMLElement} */ (document.querySelector('.set-orb .droplet-svg')), heights = [], began = performance.now();
       n = 0; // looked at all the time: two looks can fall on the same height, one on the way up and one on the way down
       for (let i = 0; i < 20; i++) { heights.push(drop.getBoundingClientRect().top); await wait(100); }
       const still = n * 1000 / (performance.now() - began), floats = Math.max(...heights) - Math.min(...heights) > .2, alone = drop.getAnimations().length;
-      const scroller = document.querySelector('.set-scroll'), box = scroller.getBoundingClientRect(), y = box.top + Number.parseFloat(/** @type {HTMLElement} */ (document.querySelector('.set-in')).style.getPropertyValue('--level')) - scroller.scrollTop;
+      clearInterval(resting);
       n = 0;
-      for (const d of [-20, 20]) scroller.dispatchEvent(new PointerEvent('pointermove', { clientX: box.left + box.width / 2, clientY: y + d, bubbles: true }));
+      scroller.dispatchEvent(new PointerEvent('pointermove', { clientX: box.left + box.width / 2, clientY: y + 20, bubbles: true })); // from the surface down: one push
       await wait(500);
       return { still, wave: n * 2, floats, alone };
-    } finally { delete pen.clearRect; document.hasFocus = focus; }
+    } finally { clearInterval(resting); delete pen.clearRect; document.hasFocus = focus; }
   });
   await win.keyboard.press('Escape');
   assert.ok(counted.still > 8 && counted.still <= 32, `still water: ${counted.still} pictures a second`);

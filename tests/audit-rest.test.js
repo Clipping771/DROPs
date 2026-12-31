@@ -84,19 +84,20 @@ test('every page uses the letters and the black of Home and Settings, without bl
   for (const blue of ['#78abff', '#2a68ea', '#1a58cf', '#1f5fe0', '#1e2c45', '#e2ecfe']) assert.ok(!tokens.includes(blue), blue);
 });
 
-test('every sentence of Settings has Bangla words', () => {
-  const ui = read('src/renderer/settings-ui.js'), window = {};
-  new Function('window', read('src/renderer/words-bn.js'))(window);
-  const missing = [];
-  for (const m of ui.matchAll(/say\(([`'])([\s\S]*?)\1(?:, '((?:[^'\\]|\\.)*)')?[,)]/g)) {
-    let n = 0;
-    const key = m[2].replace(/\$\{(?:pick|flip|field)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\}/g, () => `{${n++}}`);
-    if (key.includes('${') || key.startsWith('<b>') || !/ /.test(key)) continue;
-    if (!Object.hasOwn(window.WORDS_BN, key)) missing.push(key);
-    if (m[3] && !m[3].startsWith('<span') && !Object.hasOwn(window.WORDS_BN, m[3])) missing.push(m[3]);
-  }
-  assert.deepEqual(missing, []);
-  for (const [en, bn] of Object.entries(window.WORDS_BN)) assert.deepEqual((bn.match(/\{\d\}/g) || []).sort(), (en.match(/\{\d\}/g) || []).sort(), en);
+test('everything Settings says has Bangla words', () => {
+  // The pages are drawn as in the window, and every text they ask for is written down.
+  const asked = new Set(), window = /** @type {any} */ ({ uiText: (text) => { asked.add(text); return text; } }), app = read('src/renderer/app.js'), from = app.indexOf('const MODES = {');
+  const MODES = new Function(`${app.slice(from, app.indexOf('};', from) + 2)} return MODES;`)();
+  const run = (file) => new Function('window', 'esc', 'S', 'MODES', read(file))(window, String, { info: { efforts: ['low', 'medium', 'high', 'xhigh', 'max'], version: '1', platform: 'win32' } }, MODES);
+  for (const file of ['words-bn.js', 'settings-view.js', 'settings-ui.js']) run(`src/renderer/${file}`);
+  const pages = window.SettingsUI.pages();
+  assert.equal(Object.keys(pages).length, 12);
+  for (const [about] of Object.values(pages)) asked.add(about);
+  for (const file of ['settings-ui.js', 'settings-view.js']) for (const m of read(`src/renderer/${file}`).matchAll(/(?:uiText|\bsay|\bt)\((?:n === 1 \? )?'((?:[^'\\]|\\.)*)'(?: : '((?:[^'\\]|\\.)*)')?/g)) for (const text of m.slice(1)) if (text) asked.add(text);
+  const same = /^(?:\s*\{|https:|<span class="ver">)|\(\p{L}+\)$|^(?:English|Español|Français|Deutsch|Português|Bahasa Indonesia|Enter|Ctrl \+ Enter|Claude|Gemini|Docker|Plugins)$/u; // names, keys and examples
+  assert.ok(asked.size > 200);
+  assert.deepEqual([...asked].filter((text) => /[a-z]/i.test(text) && !same.test(text) && !Object.hasOwn(window.WORDS_BN, text)), []);
+  for (const [en, bn] of Object.entries(window.WORDS_BN)) assert.deepEqual((bn.match(/\{[nx\d]\}/g) || []).sort(), (en.match(/\{[nx\d]\}/g) || []).sort(), en);
 });
 
 test('functions without a door have one now', () => {

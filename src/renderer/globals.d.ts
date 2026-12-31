@@ -19,11 +19,21 @@ interface Dictation {
   stop(): void;
 }
 
+/** What a setting may have besides its name, its meaning and its control. */
+interface SettingMore { wide?: boolean; find?: string; when?: string; status?: string; cls?: string }
 interface Window {
   drops: Record<string, (...args: any[]) => any>;
   DROPsUI: Record<string, (...args: any[]) => any>;
   SettingsUI: { openSettings(...args: any[]): void };
-  SettingsView: { pick(id: string, name: string, opts?: any[]): string; flip(id: string, name: string, on: string, off: string): string; field(id: string, name: string, attrs?: string): string; say(text: string, more?: string, extra?: { acts?: string; below?: string; find?: string }): string; mount(page: any, onSection: (section: string) => void): { paint(): void; go(section: string, smooth?: boolean): void; shut(focus?: boolean): boolean; back(): boolean; stop(): void } };
+  SettingsView: {
+    row(title: string, text: string, control: string, more?: SettingMore): string; flip(id: string, title: string, text?: string, more?: SettingMore): string;
+    pick(id: string, title: string, text: string, opts: string[][], more?: SettingMore): string; seg(id: string, title: string, text: string, opts: string[][], more?: SettingMore): string; dots(id: string, title: string, text: string, opts: string[][], more?: SettingMore): string;
+    line(id: string, title: string, opts: string[][]): string; list(id: string, title: string, opts?: string[][]): string; input(id: string, title: string, attrs?: string): string;
+    field(id: string, title: string, text: string, attrs?: string, more?: SettingMore & { end?: string }): string; num(id: string, title: string, text: string, attrs: string, unit: string, more?: SettingMore): string;
+    area(id: string, title: string, text: string, placeholder: string, more?: SettingMore & { mono?: boolean; rows?: number; after?: string }): string; chips(id: string, title: string, text: string, placeholder: string, more?: SettingMore): string;
+    btn(id: string, text: string, cls?: string): string; does(title: string, text: string, buttons: string, more?: SettingMore): string; fold(id: string, title: string, note: string, inside: string): string; part(title: string): string;
+    mount(page: any, onSection: (section: string) => void): { paint(): void; go(section: string, move?: boolean): void; reveal(el: any): void; shut(focus?: boolean): boolean; back(): boolean; stop(): void };
+  };
   Shell: Record<string, (...args: any[]) => any>;
   Flow: Record<string, any>;
   Water: Record<string, any>;
