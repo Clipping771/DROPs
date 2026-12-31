@@ -34,6 +34,7 @@ const DEFAULTS = {
   apiKeyEnc: null,
   theme: 'dark',
   autoVerify: true,
+  lightMode: false, // plain code tasks with a short instruction and no reminders (light-mode.js)
   qaAgent: true,
   computerUse: true,
   updateCheck: true,

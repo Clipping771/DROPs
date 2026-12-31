@@ -36,6 +36,7 @@ const SETTINGS = {
   compactAt: { about: 'Tokens after which the chat is summarised', min: 20_000, max: 2_000_000 },
   toolTimeoutSeconds: { about: 'Time limit of one tool call, 0 = automatic', min: 0, max: 600 },
   autoVerify: { about: 'Run the project checks after a change', ...guard },
+  lightMode: { about: 'Plain code tasks with a short instruction and no reminders', ...onOff },
   qaAgent: { about: 'A second look at finished work', ...guard },
   evidenceCheck: { about: 'Compare the result with every point of the request', ...guard },
   shellCheckpoints: { about: 'A safety copy before commands, so that they can be undone', ...guard },
