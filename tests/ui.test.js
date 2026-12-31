@@ -6245,10 +6245,12 @@ test('still water on Home is drawn at most 30 times a second, and a wave at once
     document.hasFocus = () => true;
     try {
       window.dispatchEvent(new Event('focus'));
-      await wait(9000); // the splash at the start has run out
-      const drop = /** @type {HTMLElement} */ (document.querySelector('#hero .droplet-svg')), from = drop.getBoundingClientRect().top;
-      n = 0; await wait(2000);
-      const still = n / 2, floats = Math.abs(drop.getBoundingClientRect().top - from) > .2, alone = drop.getAnimations().length;
+      // The first wave takes 258 pictures to run out: 4 s here, far longer on a slow machine. Water that never rests fails below.
+      for (let i = 0, pictures = 99; i < 25 && pictures > 32; i++) { n = 0; const from = performance.now(); await wait(1000); pictures = n * 1000 / (performance.now() - from); }
+      const drop = /** @type {HTMLElement} */ (document.querySelector('#hero .droplet-svg')), heights = [], began = performance.now();
+      n = 0; // looked at all the time: two looks can fall on the same height, one on the way up and one on the way down
+      for (let i = 0; i < 20; i++) { heights.push(drop.getBoundingClientRect().top); await wait(100); }
+      const still = n * 1000 / (performance.now() - began), floats = Math.max(...heights) - Math.min(...heights) > .2, alone = drop.getAnimations().length;
       const input = /** @type {HTMLTextAreaElement} */ (document.querySelector('#input'));
       n = 0; input.value = 'w'; input.dispatchEvent(new Event('input', { bubbles: true }));
       await wait(500);
@@ -6273,10 +6275,12 @@ test('the water and the drop in Settings are drawn at most 30 times a second too
     document.hasFocus = () => true;
     try {
       window.dispatchEvent(new Event('focus'));
-      await wait(6000);
-      const drop = /** @type {HTMLElement} */ (document.querySelector('.set-orb .droplet-svg')), from = drop.getBoundingClientRect().top;
-      n = 0; await wait(2000);
-      const still = n / 2, floats = Math.abs(drop.getBoundingClientRect().top - from) > .2, alone = drop.getAnimations().length;
+      // The first wave takes 258 pictures to run out: 4 s here, far longer on a slow machine. Water that never rests fails below.
+      for (let i = 0, pictures = 99; i < 25 && pictures > 32; i++) { n = 0; const from = performance.now(); await wait(1000); pictures = n * 1000 / (performance.now() - from); }
+      const drop = /** @type {HTMLElement} */ (document.querySelector('.set-orb .droplet-svg')), heights = [], began = performance.now();
+      n = 0; // looked at all the time: two looks can fall on the same height, one on the way up and one on the way down
+      for (let i = 0; i < 20; i++) { heights.push(drop.getBoundingClientRect().top); await wait(100); }
+      const still = n * 1000 / (performance.now() - began), floats = Math.max(...heights) - Math.min(...heights) > .2, alone = drop.getAnimations().length;
       const scroller = document.querySelector('.set-scroll'), box = scroller.getBoundingClientRect(), y = box.top + Number.parseFloat(/** @type {HTMLElement} */ (document.querySelector('.set-in')).style.getPropertyValue('--level')) - scroller.scrollTop;
       n = 0;
       for (const d of [-20, 20]) scroller.dispatchEvent(new PointerEvent('pointermove', { clientX: box.left + box.width / 2, clientY: y + d, bubbles: true }));
