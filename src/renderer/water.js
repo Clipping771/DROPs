@@ -6,7 +6,7 @@ window.Water = (() => {
   const FLOAT_FROM = 1180;               // narrower than this the tools stand in a row at the bottom
   const PLACES = [.08, .19, .81, .92];   // where each tool floats
   const calm = () => reducedChatMotion.matches;
-  let chat, sea, pen, W = 0, H = 0, level = 0, low = false, u = [], v = [], spray = [], flash = 0, clock = 0, frame = 0, home = false, energy = 0, awake = 0, skip = false;
+  let chat, sea, pen, W = 0, H = 0, level = 0, low = false, u = [], v = [], spray = [], flash = 0, clock = 0, frame = 0, home = false, energy = 0, awake = 0, rest = 0;
   /** While a message falls in, the water stays for a moment over the chat that opens under it. */
   let cast = null;
   const css = (name, value) => chat.style.setProperty(name, value);
@@ -91,7 +91,12 @@ window.Water = (() => {
     pen.strokeStyle = g; pen.lineWidth = 1.3; pen.stroke(top);
     pen.fillStyle = `rgba(${dark ? '170,205,255' : '50,100,210'},.9)`;
     for (const p of spray) { pen.beginPath(); pen.arc(p.x, p.y, p.r, 0, 7); pen.fill(); }
-    if (home) float();
+    if (home) { float(); hover(); }
+  }
+  /** The drop hangs over the water and rises 5 px and sinks again in 6 seconds, drawn with the water and not by itself. */
+  function hover() {
+    const drop = /** @type {HTMLElement | null} */ (chat.querySelector('#hero .droplet-svg'));
+    if (drop) drop.style.transform = calm() ? '' : `translateY(${(-2.5 * (1 - Math.cos(clock / 6000 * 2 * Math.PI))).toFixed(2)}px)`;
   }
   function float() {
     const tools = [...$('#homeDock').children];
@@ -110,12 +115,14 @@ window.Water = (() => {
     clock = t;
     const looked = document.hasFocus();
     if (looked) awake = t;
-    skip = !energy && !skip; // a quiet sea needs half the pictures
     step(dt);
-    if (!skip || energy) paint();
-    if (energy || looked || t - awake < 1500) frame = requestAnimationFrame(run);
+    paint();
+    if (!energy && !looked && t - awake >= 1500) return;
+    // Still water moves two pixels in a second or so. Drawn as often as a fast screen can, it kept a processor core busy.
+    if (energy) frame = requestAnimationFrame(run);
+    else rest = window.setTimeout(() => { rest = 0; wake(); }, 1000 / 30);
   }
-  function wake() { if (!frame && (home || cast) && !calm()) frame = requestAnimationFrame(run); }
+  function wake() { clearTimeout(rest); rest = 0; if (!frame && (home || cast) && !calm()) frame = requestAnimationFrame(run); }
   function splash(x, drops) {
     if (calm()) return;
     poke(x, 7); flash = 1;
