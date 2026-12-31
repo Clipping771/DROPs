@@ -486,12 +486,14 @@ function onEvent(ev) {
       if (u && (ev.type === 'task-started' || ev.type === 'task-cancelled')) u.querySelector('.send-now')?.remove();
       if (u && ev.type === 'task-started') {
         u.querySelector('.tag')?.remove();
+        delete u.dataset.sent; v.sentStates?.delete(ev.task_id); showFollowUpState(v, u);
         u.classList.add('pending'); // its turn-start adds the Rewind button
         v.group = null;
         place(v, u);
       } else if (u && ev.type === 'task-cancelled') {
         const t = u.querySelector('.tag');
         if (t) t.innerHTML = icon('x', 'xs') + 'Cancelled — not sent';
+        delete u.dataset.sent; v.sentStates?.delete(ev.task_id); showFollowUpState(v, u);
       } else if (u && ev.type === 'task-ended' && ev.status === 'failed') {
         const tag = u.querySelector('.tag');
         if (tag && !tag.classList.contains('done')) {
@@ -959,7 +961,7 @@ function onEvent(ev) {
       if (ev.taskId && ev.followUpId && ev.quiet) {
         (v.followUpOf ||= new Map()).set(ev.taskId, ev.followUpId);
         showFollowUpStates(v);
-      }
+      } else if (ev.quiet) noteSentState(v, ev.taskId, 'waiting');
       if (!ev.taskId || ev.quiet) break;
       const existing = v.el.querySelector(`.msg-user[data-task="${CSS.escape(ev.taskId)}"]`);
       const tag = existing?.querySelector('.tag') || $('.msg-user:not([data-task]) .tag.steer:not(.done)', v.el);
@@ -986,6 +988,7 @@ function onEvent(ev) {
     case 'steer-resend': {
       for (const id of ev.taskIds || []) {
         if (!id) continue;
+        if (v.sentStates?.has(id)) noteSentState(v, id, { 'steer-delivered': 'read', 'steer-resend': 'later' }[ev.type] || 'back');
         const tag = v.el.querySelector(`.msg-user[data-task="${CSS.escape(id)}"] .tag.steer`);
         if (tag) applySteerStatus(tag, ev.type);
         else {
@@ -1051,10 +1054,20 @@ function onEvent(ev) {
         const message = entry.wrap.previousElementSibling;
         entry.tag?.remove();
         entry.wrap.remove();
-        if (message?.classList.contains('msg-user')) { message.dataset.task = ev.taskId; showFollowUpState(v, message); }
+        if (message?.classList.contains('msg-user')) {
+          message.dataset.task = ev.taskId;
+          // Neither a plan step nor on its way to the running task: it waits for its own turn.
+          if (message.dataset.sent && !v.followUpOf?.has(ev.taskId) && !v.sentStates?.has(ev.taskId)) noteSentState(v, ev.taskId, 'later');
+          showFollowUpState(v, message);
+        }
         break;
       }
       if (cur) announceChat(ev.error ? 'Quick reply failed.' : 'Quick reply ready.');
+      const asked = entry.wrap.previousElementSibling;
+      if (asked?.matches('.msg-user[data-sent]')) {
+        if (ev.error) delete asked.dataset.sent; else asked.dataset.sent = 'answered';
+        showFollowUpState(v, asked);
+      }
       if (ev.error) {
         showInlineReplyError(v, entry, ev.error, ev.partial || entry.text);
       } else {

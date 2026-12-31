@@ -10,14 +10,23 @@ window.Flow = (() => {
   const AT_ONCE = 5, MARK = 20, MARK_MIN = 6; // px a request takes beside the chat, and the least it may shrink to
   const WORDS = {
     look: ['Read', 'পড়ল'], list: ['Looked', 'দেখল'], search: ['Searched', 'খুঁজল'], edit: ['Edited', 'বদলাল'], create: ['Created', 'বানাল'],
-    again: ['Edited again', 'আবার বদলাল'], test: ['Tested', 'টেস্ট'], testbad: ['Test failed', 'টেস্ট ব্যর্থ'], run: ['Ran', 'চালাল'], web: ['Web', 'ওয়েব'],
-    browser: ['Opened it', 'খুলে দেখল'], agent: ['Helper', 'সহকারী'], ask: ['Asked you', 'জিজ্ঞেস করল'], verify: ['Checked', 'যাচাই'], other: ['Tool', 'টুল'],
+    again: ['Edited again', 'আবার বদলাল'], test: ['Tested', 'টেস্ট'], testbad: ['Test failed', 'টেস্ট ব্যর্থ'], run: ['Ran a command', 'কমান্ড চালাল'], ran: ['Ran {0}', '{0} চালাল'], install: ['Installed packages', 'প্যাকেজ বসাল'], web: ['Web', 'ওয়েব'],
+    browser: ['Opened it', 'খুলে দেখল'], agent: ['Helper', 'সহকারী'], ask: ['Asked you', 'জিজ্ঞেস করল'], verify: ['Checked', 'যাচাই'], other: ['Used a tool', 'টুল চালাল'],
     file: ['file', 'ফাইল'], files: ['files', 'ফাইল'], result: ['Result', 'ফল'], now: ['Now', 'এখন'], stopped: ['Stopped', 'থেমেছে'],
     passed: ['passed', 'পাস'], failed: ['failed', 'ব্যর্থ'], output: ['Show output', 'আউটপুট দেখুন'], hide: ['Hide output', 'আউটপুট লুকান'],
     before: ['Before', 'আগে'], after: ['Now', 'এখন'], steps: ['Steps of this request', 'এই কাজের ধাপ'], all: ['All requests in this chat', 'এই চ্যাটের সব কাজ'],
     older: ['older', 'আগের'],
     drag: ['Compare before and now', 'আগের ও এখনকার তুলনা'], request: ['Request', 'অনুরোধ'], plan: ['Show the checklist', 'তালিকা দেখুন'],
   };
+  // Steps that are no reading, editing or running, by what was done.
+  const DONE = /** @type {[RegExp, string[]][]} */ ([
+    [/^(?:todo_write|save_plan)$/, ['Updated the plan', 'পরিকল্পনা বদলাল']], [/^delete_file$/, ['Deleted a file', 'ফাইল মুছল']],
+    [/^move_file$/, ['Moved a file', 'ফাইল সরাল']], [/^rename_symbol$/, ['Renamed', 'নাম বদলাল']], [/^notebook_edit$/, ['Edited', 'বদলাল']],
+    [/^git_(?:status|diff)$/, ['Looked at changes', 'বদল দেখল']], [/^(?:find_references|code_search|lsp_query)$/, ['Searched', 'খুঁজল']],
+    [/^(?:type_check|ship_check)$/, ['Checked', 'যাচাই']], [/^(?:remember|learn_lesson|record_decision)$/, ['Saved a note', 'মনে রাখল']],
+    [/^skill$/, ['Used a skill', 'স্কিল চালাল']], [/^schedule$/, ['Set a schedule', 'সময় ঠিক করল']], [/^generate_image$/, ['Made a picture', 'ছবি বানাল']],
+    [/^(?:swarm|run_workflow)$/, ['Helpers', 'সহকারী']],
+  ]);
   const bn = () => S.settings?.uiLanguage === 'bn';
   const word = (key) => WORDS[key][bn() ? 1 : 0];
   const calm = () => reducedChatMotion.matches;
@@ -65,6 +74,15 @@ window.Flow = (() => {
     return { read: 'look', list: 'list', search: 'search', run: 'run', proc: 'run', fetch: 'web', web: 'web', browser: 'browser', app: 'browser', computer: 'browser',
       agent: 'agent', ask: 'ask', verify: 'verify', audit: 'verify' }[STEP_KIND(name)] || 'other';
   }
+  const INSTALL = /^(?:npm|pnpm|yarn|bun)\s+(?:i|install|ci|add)\b|^(?:pip3?|uv pip|python -m pip)\s+install\b/i;
+  /** What a command ran: "Ran node" for `cd src && node build.js`. '' when it starts with no plain program name. */
+  function runWord(tool) {
+    const command = (tool.querySelector('.cmd')?.textContent || '').trim().replace(/^(?:(?:cd|Set-Location)\s+(?:"[^"]*"|'[^']*'|[^\s;&]+)\s*(?:&&|;)\s*)+/i, '');
+    if (INSTALL.test(command)) return word('install');
+    const program = /^[a-z][\w.-]{0,19}(?=\s|$)/i.exec(command)?.[0].replace(/\.(?:exe|cmd)$/i, '');
+    return program ? word('ran').replace('{0}', () => program) : '';
+  }
+  const otherWord = (tool) => DONE.find(([name]) => name.test(nameOf(tool)))?.[1][bn() ? 1 : 0] || '';
   const isBad = (tool) => tool.classList.contains('error') && !tool.classList.contains('recovered');
   /** Steps one after another of the same kind are one stop; the agent's remark before a step belongs to that step. */
   function stopsOf(turn) {
@@ -93,6 +111,11 @@ window.Flow = (() => {
       // A program over MCP has a name: "Blender", not "Tool".
       const programs = new Set(stop.tools.map((t) => (nameOf(t).startsWith('mcp__') ? mcpWords(nameOf(t))[0] : '')));
       if (stop.kind === 'other' && programs.size === 1 && !programs.has('')) label = [...programs][0];
+      else if (stop.kind === 'other' || stop.kind === 'run') {
+        // Several different ones in a row keep the plain word.
+        const said = new Set(stop.tools.map(stop.kind === 'run' ? runWord : otherWord));
+        if (said.size === 1) label = [...said][0] || label;
+      }
       if (stop.kind === 'edit' && edited && failed) label = word('again');
       if (stop.kind === 'test' && stop.bad) { label = word('testbad'); failed = true; }
       if (['edit', 'create'].includes(stop.kind)) edited = true;

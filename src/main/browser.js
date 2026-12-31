@@ -1259,18 +1259,23 @@ function pathInWords(path) {
   return ` (${way}, ${size})`;
 }
 
+/** The visible part of an element, scrolled into view; undefined without a target. */
+async function clipOf(page, target) {
+  if (!target) return undefined;
+  const el = await locate(page, target, 'click');
+  // Not scrollIntoViewIfNeeded: that waits until the element stands still, and what is watched here moves.
+  await el.evaluate((node) => node.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }));
+  const b = await el.boundingBox(), vp = page.viewportSize() || { width: 1280, height: 840 };
+  const x = Math.max(0, b?.x ?? 0), y = Math.max(0, b?.y ?? 0);
+  const clip = b && { x, y, width: Math.min(b.x + b.width, vp.width) - x, height: Math.min(b.y + b.height, vp.height) - y };
+  if (!clip || clip.width < 1 || clip.height < 1) throw new Error(`"${target}" is not visible on the page, so there is nothing to watch.`);
+  return clip;
+}
+
 /** Pictures of a page (or one element) taken one after another, on one sheet, so a model can see how something moves. */
 async function watch(s, page, { target, seconds, signal }) {
   const wait = require('node:timers/promises').setTimeout;
-  let clip;
-  if (target) {
-    const el = await locate(page, target, 'click');
-    await el.scrollIntoViewIfNeeded();
-    const b = await el.boundingBox(), vp = page.viewportSize() || { width: 1280, height: 840 };
-    const x = Math.max(0, b?.x ?? 0), y = Math.max(0, b?.y ?? 0);
-    if (b) clip = { x, y, width: Math.min(b.x + b.width, vp.width) - x, height: Math.min(b.y + b.height, vp.height) - y };
-    if (!clip || clip.width < 1 || clip.height < 1) throw new Error(`"${target}" is not visible on the page, so there is nothing to watch.`);
-  }
+  const clip = await clipOf(page, target);
   const length = Math.max(0.5, Math.min(Number(seconds) || 1.6, 10)) * 1000, frames = [], times = [], from = Date.now();
   for (let i = 0; i < WATCH_FRAMES; i++) {
     const due = from + (length * i) / (WATCH_FRAMES - 1);
@@ -1649,6 +1654,12 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         const way = (seen.paths || []).map((p, i) => `${'ABCDEF'[i]}: ${p.map((b) => `${b.x},${b.y} size ${b.size}`).join(' > ')}${pathInWords(p)}`);
         const followed = way.length ? `\nDROPs followed each shape (x,y inside the pictures, then its width in pixels; the same letter is the same shape):\n${way.join('\n')}` : '';
         return { ...view, text: `${view.text}\n\n[${note}${followed}]`, images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: seen.data } }] };
+      }
+      case 'video': {
+        if (s.app) throw new Error('video works on web pages only. Use screenshot for an app.');
+        emitCursor(true, 'Filming the page', 0.5, 0.5);
+        const film = await require('./browser-video').record({ browser: s.browser, page, clip: await clipOf(page, input.target), seconds: input.seconds, signal });
+        return { ...(await snapshot(page, s)), film };
       }
       case 'play': {
         if (s.app) throw new Error('play works on web pages only.');

@@ -524,6 +524,7 @@ async function execute(session, call, prep) {
   if (prep.kind === 'edit' && !isError && editedPaths.some((f) => /\.(?:[cm]?js|py)$/i.test(f))) ctx.earlyQa?.();
   if (prep.kind === 'shell') forgetDeletedScratch(session, run);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);
+  if (!isError && typeof res === 'object' && res?.film) text = `${await require('./show-files').showFilm(session, call, res.film)}\n\n${text}`;
   if (isVerification && !outcome?.shown && !outcome?.unknown && !(stillProven && !outcome.passed) && !(outcome?.known && !outcome.passed)) text = await recordShellVerification(session, call, { generation, beforeVerification, isError, outcome, empty: emptySuite }, text);
   // Root-cause debugging: point at this project's own frames, and after a repeated failure of the
   // same check, switch the agent to an engineer's debugging procedure.
