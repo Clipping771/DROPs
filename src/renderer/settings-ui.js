@@ -73,6 +73,7 @@ window.SettingsUI = (() => {
         ${say(`A changed page is ${flip('setDesignReview', 'Design second opinion', 'looked at by a model that can see', 'not looked at by a second model')}.`, 'Claude, Gemini or GPT compares the picture with your request. Costs one extra call each time, at most twice per request.')}
         ${say(`Under the answer you see ${flip('setPagePictures', 'Pictures of page changes', 'the page before and after', 'no pictures of the page')}.`, 'Only when the page really looks different.')}
         <h3>Way of working</h3>
+        ${say(`A plain code task runs ${flip('setLightMode', 'Light mode', 'light: short instructions, no reminders', 'with all plans and checks')}.`, 'For small models. Pages, 3D, plans and reviews always get the full mode.')}
         ${say(`Before editing, DROPs ${flip('setSpecFirst', 'Spec-First workflow', 'waits for you to approve a saved plan', 'starts right away')}.`)}
         ${say(`For long tasks it ${flip('setAutonomous', 'Autonomous mode', 'takes more steps by itself', 'keeps the usual number of steps')}, up to ${field('setSteps', 'Maximum steps per request', 'type="number" min="10" step="10"')} steps for one message.`, 'It keeps to the chosen permission mode.')}
         ${say(`Steps that do not touch the same files run ${flip('setParallelPlanning', 'Parallel plan execution', 'at the same time, up to three', 'one after the other')}.`)}
@@ -376,7 +377,7 @@ window.SettingsUI = (() => {
     const gateDefaultOn = defaultCrossModelGate(s);
     const T = {
       restore: tog('#setRestore', s.restoreLastProject !== false), notify: tog('#setNotify', s.notifyApproval !== false),
-      verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), crossModelGate: tog('#setCrossModelGate', typeof s.crossModelGate === 'boolean' ? s.crossModelGate : gateDefaultOn), designReview: tog('#setDesignReview', s.designReview !== false), pagePictures: tog('#setPagePictures', s.pagePictures !== false), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), awake: tog('#setKeepAwake', s.keepAwake !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
+      light: tog('#setLightMode', s.lightMode === true), verify: tog('#setVerify', s.autoVerify !== false), qa: tog('#setQaAgent', s.qaAgent !== false), crossModelGate: tog('#setCrossModelGate', typeof s.crossModelGate === 'boolean' ? s.crossModelGate : gateDefaultOn), designReview: tog('#setDesignReview', s.designReview !== false), pagePictures: tog('#setPagePictures', s.pagePictures !== false), computer: tog('#setComputer', s.computerUse !== false), upd: tog('#setUpdateCheck', s.updateCheck !== false), bg: tog('#setBackground', s.runInBackground !== false), awake: tog('#setKeepAwake', s.keepAwake !== false), explain: tog('#setExplain', s.explainMode), cheap: tog('#setCheapSub', s.cheapSubagents !== false),
       ollama: tog('#setOllama', s.ollamaEnabled !== false), projMcp: tog('#setProjMcp', s.allowProjectMcp), skillSearch: tog('#setSkillSearch', s.skillSearch !== false), ownSkills: tog('#setOwnSkills', s.ownSkills !== false), sandbox: tog('#setSandbox', s.sandbox), net: tog('#setSandboxNet', s.sandboxNetwork !== false), osNet: tog('#setOsSandboxNet', s.osSandboxNetwork === true),
       specFirst: tog('#setSpecFirst', s.specFirst), parallelPlanning: tog('#setParallelPlanning', s.parallelPlanning !== false), autonomous: tog('#setAutonomous', s.autonomousMode), milestoneCommit: tog('#setMilestoneCommit', s.milestoneCommit), fusionRouting: tog('#setFusionRouting', s.fusionRouting),
     };
@@ -751,7 +752,7 @@ window.SettingsUI = (() => {
         shareOtherProjectNames: shareOtherProjects.classList.contains('on'),
         defaultModel: sel.value, effort: $('#setEffort', m).value, mode: $('#setMode', m).value || s.mode,
         compactAt: num('#setCompact', 180000, 20000), maxSteps: num('#setSteps', 250, 10), customInstructions: $('#setInstr', m).value,
-        autoVerify: T.verify.classList.contains('on'), qaAgent: T.qa.classList.contains('on'),
+        lightMode: T.light.classList.contains('on'), autoVerify: T.verify.classList.contains('on'), qaAgent: T.qa.classList.contains('on'),
         computerUse: T.computer.classList.contains('on'), updateCheck: T.upd.classList.contains('on'), runInBackground: T.bg.classList.contains('on'), keepAwake: T.awake.classList.contains('on'), explainMode: T.explain.classList.contains('on'), uiLanguage: $('#setUiLang', m).value, responseLanguage: $('#setLang', m).value, languageMigrated: true,
         autoProvider: $('#setAutoProv', m).value, cheapSubagents: T.cheap.classList.contains('on'),
         maxCostPerTask: Math.max(0, Number($('#setMaxCost', m).value) || 0), maxTokensPerTask: Math.max(0, Number($('#setMaxTok', m).value) || 0),

@@ -113,6 +113,7 @@ class AgentSession {
     this.liveTools = new Map();
     this.writing = false;
     this.abort = null;
+    this.light = false; // this turn runs in light mode (light-mode.js)
     /** @type {AbortController|null} In-flight automatic compaction (agent-compaction.js). */
     this.autoCompaction = null;
     this.pending = new Map();
@@ -415,7 +416,10 @@ class AgentSession {
     // `search_tools`, which loads them for the next call (see searchTools in agent-tool-dispatch.js).
     const OPT_IN_TOOLS = optInToolNames();
     let defs = this.builtinToolDefs();
-    if (compactMode) {
+    if (this.light) {
+      const { TOOLS } = require('./light-mode');
+      defs = defs.filter((d) => TOOLS.has(d.name) || usedTools.has(d.name) || loadedMcp.has(d.name));
+    } else if (compactMode) {
       // A 32k window gets shortened descriptions, and without its description nobody can draw well.
       if (ctxWin > 32_768) LITE_CORE_TOOLS.add('show_visual');
       LITE_CORE_TOOLS.add('show_files'); // small: always at hand for a small model, a large one loads it with search_tools

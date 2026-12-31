@@ -983,10 +983,21 @@ function settleCheckSteps(session) {
 
 /** The last check, given as soon as the plan is ticked off: after the final answer it costs that answer a second time. */
 function earlyLastCheck(session, t, uses, ticked = false) {
-  if (t.s?.autoVerify === false || isPlanMode(session.data.mode) || isReviewMode(session.data.mode) || (t.run.nudges || 0) >= MAX_NUDGES) return null;
+  if (t.run.light || t.s?.autoVerify === false || isPlanMode(session.data.mode) || isReviewMode(session.data.mode) || (t.run.nudges || 0) >= MAX_NUDGES) return null;
   const plan = ticked ? session.data.todos : uses.filter((u) => u.name === 'todo_write').at(-1)?.input?.todos;
   if (!Array.isArray(plan) || !plan.length || !plan.every((x) => x.status === 'completed')) return null;
   return lastCheck(session, t);
+}
+
+/** The work is fine, only the words are not the user's: said once, and not counted as work that was sent back. */
+function askForLanguage(session, t, replyText) {
+  const { s, run } = t;
+  if (!(!run.languageNudged && (!s.responseLanguage || s.responseLanguage === 'auto') && banglish.wrongLanguage(t.text, replyText))) return false;
+  run.languageNudged = true;
+  session.emit('answer-superseded', {});
+  session.emit('notice', { internal: true, message: 'The answer was not in the language of the user; asking for the same answer in Banglish.' });
+  session.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs] The user wrote Banglish (Bangla in Latin letters) and does not see the reply you just wrote. Write the same answer again in Banglish, short and in plain words, not in English and not in Hindi. Example of the language: "Kaj shesh. Login ekhon thik moto kaj kore, karon bhul naam-ta thik korechi." Keep code, file names and numbers as they are. Call no tool.' + banglish.instead(replyText) }] });
+  return true;
 }
 
 /**
@@ -995,6 +1006,7 @@ function earlyLastCheck(session, t, uses, ticked = false) {
  */
 async function verifyCompletion(session, t, message) {
   const { s, run } = t;
+  if (run.light) return askForLanguage(session, t, message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n')) ? 'continue' : null;
   if (!(s.autoVerify !== false && !isPlanMode(session.data.mode) && !isReviewMode(session.data.mode))) return null;
   // Sent back as often as allowed: the reply stands, but what is still wrong is said in it, never silently passed.
   if (run.nudges >= MAX_NUDGES) { capLabels(session, t, message); return null; }
@@ -1023,14 +1035,7 @@ async function verifyCompletion(session, t, message) {
     if (gate.msg) msg = gate.msg;
   }
   msg ||= lastCheck(session, t);
-  if (!msg && !run.languageNudged && (!s.responseLanguage || s.responseLanguage === 'auto') && banglish.wrongLanguage(t.text, replyText)) {
-    // The work is fine, only the words are not the user's: said once, and not counted as work that was sent back.
-    run.languageNudged = true;
-    session.emit('answer-superseded', {});
-    session.emit('notice', { internal: true, message: 'The answer was not in the language of the user; asking for the same answer in Banglish.' });
-    session.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs] The user wrote Banglish (Bangla in Latin letters) and does not see the reply you just wrote. Write the same answer again in Banglish, short and in plain words, not in English and not in Hindi. Example of the language: "Kaj shesh. Login ekhon thik moto kaj kore, karon bhul naam-ta thik korechi." Keep code, file names and numbers as they are. Call no tool.' + banglish.instead(replyText) }] });
-    return 'continue';
-  }
+  if (!msg && askForLanguage(session, t, replyText)) return 'continue';
   if (!msg) {
     planFollowUpLabel(session, t, message);
     uiIssueLabel(session, t, message);

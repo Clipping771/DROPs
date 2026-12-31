@@ -115,6 +115,7 @@ async function pageStudy(session, t, userBlocks) {
 
 async function buildUserBlocks(session, t, images) {
   const { text, s, signal } = t;
+  t.hasImages = images.length > 0;
   if (t.wake) {
     const goal = goalText(session.data);
     return [{ type: 'text', text }, ...(goal ? [{ type: 'text', text: `[DROPs continuation] The user's request is still: "${goal}"` }] : [])];
@@ -351,7 +352,8 @@ function createRunState(session, t) {
   // Plan mode and review mode have rules of their own.
   run.noChange = !!t.noChange;
   run.planOnly = !isPlanMode(t.opts.mode) && !isReviewMode(t.opts.mode) && session.data.lastUserGoal?.planOnly === true;
-  if (run.planOnly || run.noChange) run.planRequired = false;
+  run.light = session.light = session.data.lightWork = require('./light-mode').lightTurn(session, t);
+  if (run.planOnly || run.noChange || run.light) run.planRequired = false;
   t.run = run;
   t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
   t.compactAtFor = (m) => providers.compactFrom(m, s);
@@ -648,6 +650,78 @@ async function retryTransientServerCutoff(session, t, err) {
   return !signal?.aborted;
 }
 
+/** What the full mode adds to the messages: the instructions, the map, the plan and the state of the work. */
+async function fullContext(session, t, stable, inline) {
+  const { s, run, text } = t, root = session.data.projectDir, sections = executionLedgerSections(session.data);
+  const handoff = [Object.values(sections).join('\n\n').slice(0, 4000), inline].filter(Boolean).join('\n\n');
+  const agentPrompt = require('./agent-prompt');
+  const ctxWin = providers.contextWindow(t.opts.model, s);
+  // Compute workspace context & repo map ONCE per turn (re-fit only if fallback changes context window);
+  // activePlan and progress update dynamically if the plan/todos change mid-turn.
+  if (!run.turnStaticCache || run.turnStaticCache.ctxWin !== ctxWin) {
+    // The map of a big project takes a second to make: a worker does it, and only if that fails it is made here.
+    const map = run.turnStaticCache?.rawRepoMap ?? (agentPrompt.isPureGreeting(text) ? '' : await require('./storage-queue')
+      .code('repoMap', [root, agentPrompt.mapBudget(t.opts.model, s), text], () => undefined).catch(() => undefined));
+    const built = agentPrompt.dynamicPromptSections(session, t.opts.model, text, undefined, {
+      cachedRepoMap: map,
+      handoffChars: handoff.length,
+    });
+    run.turnStaticCache = { ctxWin, ...built };
+  }
+  const dynamicStep = agentPrompt.dynamicPromptSections(session, t.opts.model, text, undefined, {
+    cachedRepoMap: run.turnStaticCache.rawRepoMap,
+    handoffChars: handoff.length,
+  });
+  const { 'saved plan': _savedPlan, 'task plan': fullTaskPlan, ...restSections } = sections;
+  let taskPlanSection = fullTaskPlan;
+  if (ctxWin <= 32768 && Array.isArray(session.data.todos) && session.data.todos.length) {
+    if (run.lastSentTodos) {
+      const changed = session.data.todos.filter((td) => {
+        const prev = run.lastSentTodos.get(td.id || td.content);
+        return !prev || prev.status !== td.status || prev.content !== td.content || prev.blocker !== td.blocker || prev.evidence !== td.evidence;
+      });
+      taskPlanSection = changed.length
+        ? 'Todo status updates:\n' + changed.map((td) => `- [${td.status}] ${td.id ? `${td.id} · ` : ''}${td.content}`).join('\n')
+        : run.lastTaskPlanText || '';
+    }
+    run.lastTaskPlanText = taskPlanSection;
+    run.lastSentTodos = new Map(session.data.todos.map((td) => [td.id || td.content, { status: td.status, content: td.content, blocker: td.blocker, evidence: td.evidence }]));
+  }
+  const ledgerSections = {
+    ...(dynamicStep.planHeader ? { 'active implementation plan': dynamicStep.planHeader } : {}),
+    ...(dynamicStep.activeStep ? { 'active step': dynamicStep.activeStep } : {}),
+    ...(taskPlanSection ? { 'task plan': taskPlanSection } : {}),
+    ...restSections,
+    ...(!dynamicStep.activePlan && _savedPlan ? { 'saved plan': _savedPlan } : {}),
+  };
+  const ledgerBudgetChars = Math.max(400, (run.turnStaticCache.maxChars || 12000) - (run.turnStaticCache.staticWorkspace?.length || 0));
+  const liveContext = [dynamicStep.fullText, handoff ? `# Model handoff\n<session_state>\n${handoff}\n</session_state>` : ''].filter(Boolean).join('\n\n');
+  const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
+  run.systemChars = systemWithState.length;
+  return {
+    system: systemWithState, stableSystem: stable, liveContext: handoff,
+    executionLedger: {
+      sections: ledgerSections,
+      workspaceContext: run.turnStaticCache.staticWorkspace,
+      inline,
+      projection: run.ledgerProjection ||= (session.ledgerProjection = ctxWin > 32768
+        ? require('./provider-context').carryProjection(session.ledgerProjection) : {}),
+      maxChars: ledgerBudgetChars,
+      smallWindowChars: ctxWin <= 32768 ? ledgerBudgetChars : 0,
+    },
+  };
+}
+
+/** What light mode adds: its short instruction, the lessons and the rules of the project. The same in every step of a turn. */
+function lightContext(session, t, stable, inline) {
+  const { s, run, text } = t, root = session.data.projectDir;
+  run.lightMemory ??= [s.lessons !== false && lessons.promptSection({ projectDir: root, query: text }), require('./contracts').promptSection(root)]
+    .filter(Boolean).map(require('./provider-context').escapeContextTags).join('\n\n');
+  const system = [stable, run.lightMemory, inline].filter(Boolean).join('\n\n');
+  run.systemChars = system.length;
+  return { system, stableSystem: system, liveContext: '' };
+}
+
 /** One model request with the system prompt and session-state handoff. Returns the message or CONTINUE. */
 async function requestStep(session, t) {
   const { s, run, signal, text } = t;
@@ -655,67 +729,13 @@ async function requestStep(session, t) {
   const canWrite = !['plan', 'review', 'spec'].includes(t.opts.mode) && !run.planOnly && !run.noChange && (run.draftCutsHere || 0) < 2 && (run.draftCuts || 0) < 8;
   const answer = followAnswer(signal, { canWrite });
   try {
-    const sections = executionLedgerSections(session.data);
     const inline = inlineConversationContext(session.data.inlineExchanges);
     const root = session.data.projectDir;
     const stable = await require('./agent-instructions').withNested(root, () => session.stableSystemPrompt(t.opts.model));
-    const handoff = [Object.values(sections).join('\n\n').slice(0, 4000), inline].filter(Boolean).join('\n\n');
-    const agentPrompt = require('./agent-prompt');
-    const ctxWin = providers.contextWindow(t.opts.model, s);
-    // Compute workspace context & repo map ONCE per turn (re-fit only if fallback changes context window);
-    // activePlan and progress update dynamically if the plan/todos change mid-turn.
-    if (!run.turnStaticCache || run.turnStaticCache.ctxWin !== ctxWin) {
-      // The map of a big project takes a second to make: a worker does it, and only if that fails it is made here.
-      const map = run.turnStaticCache?.rawRepoMap ?? (agentPrompt.isPureGreeting(text) ? '' : await require('./storage-queue')
-        .code('repoMap', [root, agentPrompt.mapBudget(t.opts.model, s), text], () => undefined).catch(() => undefined));
-      const built = agentPrompt.dynamicPromptSections(session, t.opts.model, text, undefined, {
-        cachedRepoMap: map,
-        handoffChars: handoff.length,
-      });
-      run.turnStaticCache = { ctxWin, ...built };
-    }
-    const dynamicStep = agentPrompt.dynamicPromptSections(session, t.opts.model, text, undefined, {
-      cachedRepoMap: run.turnStaticCache.rawRepoMap,
-      handoffChars: handoff.length,
-    });
-    const { 'saved plan': _savedPlan, 'task plan': fullTaskPlan, ...restSections } = sections;
-    let taskPlanSection = fullTaskPlan;
-    if (ctxWin <= 32768 && Array.isArray(session.data.todos) && session.data.todos.length) {
-      if (run.lastSentTodos) {
-        const changed = session.data.todos.filter((td) => {
-          const prev = run.lastSentTodos.get(td.id || td.content);
-          return !prev || prev.status !== td.status || prev.content !== td.content || prev.blocker !== td.blocker || prev.evidence !== td.evidence;
-        });
-        taskPlanSection = changed.length
-          ? 'Todo status updates:\n' + changed.map((td) => `- [${td.status}] ${td.id ? `${td.id} · ` : ''}${td.content}`).join('\n')
-          : run.lastTaskPlanText || '';
-      }
-      run.lastTaskPlanText = taskPlanSection;
-      run.lastSentTodos = new Map(session.data.todos.map((td) => [td.id || td.content, { status: td.status, content: td.content, blocker: td.blocker, evidence: td.evidence }]));
-    }
-    const ledgerSections = {
-      ...(dynamicStep.planHeader ? { 'active implementation plan': dynamicStep.planHeader } : {}),
-      ...(dynamicStep.activeStep ? { 'active step': dynamicStep.activeStep } : {}),
-      ...(taskPlanSection ? { 'task plan': taskPlanSection } : {}),
-      ...restSections,
-      ...(!dynamicStep.activePlan && _savedPlan ? { 'saved plan': _savedPlan } : {}),
-    };
-    const ledgerBudgetChars = Math.max(400, (run.turnStaticCache.maxChars || 12000) - (run.turnStaticCache.staticWorkspace?.length || 0));
-    const liveContext = [dynamicStep.fullText, handoff ? `# Model handoff\n<session_state>\n${handoff}\n</session_state>` : ''].filter(Boolean).join('\n\n');
-    const systemWithState = liveContext ? `${stable}\n\n${liveContext}` : stable;
-    run.systemChars = systemWithState.length;
+    const context = run.light ? lightContext(session, t, stable, inline) : await fullContext(session, t, stable, inline);
     const message = await session.requestModel('Response', {
-      model: t.opts.model, system: systemWithState, stableSystem: stable, liveContext: handoff, messages: refusedPictures.messagesFor(session, t), // "hi" as the first words needs no tools: 25,000 letters less to read before a small model can answer.
-      tools: (session.data.turns || []).length <= 1 && run.steps <= 1 && agentPrompt.isPureGreeting(text) ? [] : session.toolDefs(t.opts.model, run.loadedMcp),
-      executionLedger: {
-        sections: ledgerSections,
-        workspaceContext: run.turnStaticCache.staticWorkspace,
-        inline,
-        projection: run.ledgerProjection ||= (session.ledgerProjection = ctxWin > 32768
-          ? require('./provider-context').carryProjection(session.ledgerProjection) : {}),
-        maxChars: ledgerBudgetChars,
-        smallWindowChars: ctxWin <= 32768 ? ledgerBudgetChars : 0,
-      },
+      model: t.opts.model, ...context, messages: refusedPictures.messagesFor(session, t), // "hi" as the first words needs no tools: 25,000 letters less to read before a small model can answer.
+      tools: (session.data.turns || []).length <= 1 && run.steps <= 1 && require('./agent-prompt').isPureGreeting(text) ? [] : session.toolDefs(t.opts.model, run.loadedMcp),
       // The draft is in the note already. Asked with the same effort, glm-5.3-flash thought it all out once more (27,000 characters
       // in 100 s and no file); with low effort the first file came after 18 s. For this one answer only.
       effort: run.draftCutsHere ? 'low' : t.opts.effort, signal: answer.signal, emit: (type, p) => { answer.note(type, p); session.emit(type, p); }, deps: session.deps, state: session.state,
@@ -958,7 +978,7 @@ async function toolBatchStep(session, t, uses) {
   if (toolImages.length) dropOldToolImages(session.data.messages, 3 - toolImages.length);
   // A message the user typed meanwhile rides in the same user turn as the tool results (tool
   // results first): two user turns in a row are refused by some model APIs.
-  const readingNote = discipline.endlessReadingNote(session.data, run, uses);
+  const readingNote = run.light ? null : discipline.endlessReadingNote(session.data, run, uses);
   if (readingNote) session.emit('notice', { internal: true, message: 'Several steps in a row only read files; reminding the agent to make the change.' });
   const servers = session.deps.mcp?.servers || new Map(), craft = require('./craft-3d');
   const hidden = craft.hiddenCopy(run, uses, servers) || craft.scriptBeside(run, uses, servers, t.text);
