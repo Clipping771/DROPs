@@ -9,7 +9,7 @@ const MAX_VISUAL = 60_000, REPORT_MS = 4000;
 
 const VISUAL_DEF = {
   name: 'show_visual',
-  description: 'Show a live drawing inside the chat: a diagram, chart, comparison, animation or design options to choose from. Use it when a picture explains better than text, or before building a look the user must choose ("show me", "dekhao"): offer 2-3 clearly different options. Not for files of the project, and not instead of the answer: say the conclusion in text.\n'
+  description: 'Show a live drawing inside the chat: a diagram, chart, comparison, animation or design options to choose from. Use it when a picture explains better than text, or before building a look the user must choose ("show me", "dekhao"): offer 2-3 clearly different options, each drawn. Not for files of the project, and not instead of the answer: say the conclusion in text.\n'
     + 'Write only body HTML or one <svg viewBox="0 0 640 H"> with inline <style>/<script>. No links, imports, remote images or fonts: there is no network. The box is about 640px wide, as tall as its content, on the chat background.\n'
     + 'Ready to use, right in dark and light: colours var(--text) --muted --line --panel --accent --ok --warn --err and --c1 to --c5 for data; classes card, row, grid, big, muted, pick; svg text needs no style. Use these instead of fixed colours. No emoji, gradients, glow or thick outlines; small calm motion.\n'
     + 'A choice: <button class="pick" data-choose="Option 2: ripple">...</button> puts that text in the user\'s message box.',
@@ -94,6 +94,22 @@ function visualProblem(html) {
   return null;
 }
 
+// "Show me first" was answered with three names and a sentence each: nothing to look at, so nothing to choose from.
+const DRAWN = /<(?:canvas|svg|img|video)\b|<(div|span|i|b|p|section|figure)\b[^>]*\b(?:class|style)\s*=[^>]*>\s*<\/\1>/gi;
+const MAX_UNDRAWN = 2; // a model that cannot draw does not go round in circles
+/** Why options to choose from are no picture; null when they are drawn, or when there is no choice. */
+function undrawnChoice(html) {
+  const text = String(html || ''), options = text.match(/<[a-z]+\b[^>]*\bdata-choose\s*=[^>]*>/gi) || [];
+  if (options.length < 2 || /<script\b/i.test(text)) return null;
+  // Options that look different themselves (a square and a round button) are the picture.
+  if (new Set(options.map((tag) => /\bstyle\s*=\s*(?:"[^"]*"|'[^']*')/i.exec(tag)?.[0] || '')).size > 1) return null;
+  if ((text.match(DRAWN) || []).length >= options.length) return null;
+  return `the ${options.length} options are only words. The user wants to see them. Give every option its own live picture of that look, clearly different from the others, like this:
+<button class="pick" data-choose="Option 1: ..."><canvas data-look="0" width="600" height="180" style="width:100%"></canvas>1. Name</button> ... one per option, then
+<script>const looks=[(c,t,w,h)=>{/* draw look 1 at time t */},(c,t,w,h)=>{/* look 2 */}];const all=[...document.querySelectorAll('canvas')].map((el)=>[el.getContext('2d'),looks[el.dataset.look],el.width,el.height]);(function run(t){for(const [c,draw,w,h] of all){c.clearRect(0,0,w,h);draw(c,t/1000,w,h)}requestAnimationFrame(run)})(0)</script>
+Is it no question of looks? Then use ask_user instead.`;
+}
+
 const waiting = new Map(); // tool id -> what the chat reports about the drawing
 /** The chat tells how the drawing came out. */
 function reportVisual(id, report) {
@@ -110,6 +126,11 @@ async function showVisual(session, { u, meta, ctx }) {
   };
   const problem = visualProblem(u.input.html);
   if (problem) return end(true, `Not shown: ${problem}`);
+  const undrawn = undrawnChoice(u.input.html), turn = session.data?.turns?.length || 0;
+  if (undrawn) {
+    if (session._undrawn?.turn !== turn) session._undrawn = { turn, times: 0 };
+    if (session._undrawn.times++ < MAX_UNDRAWN) return end(true, `Not shown: ${undrawn}`);
+  }
   let timer;
   const reported = new Promise((resolve) => {
     waiting.set(u.id, resolve);
@@ -121,7 +142,7 @@ async function showVisual(session, { u, meta, ctx }) {
   clearTimeout(timer); waiting.delete(u.id);
   if (report?.error) return end(true, `Not shown: the drawing stopped with "${report.error}". Fix that and send it again.`);
   if (report && !report.seen) return end(true, 'Not shown: nothing in the drawing is visible. Give the content a size and a colour such as var(--text).');
-  return end(false, `Shown in the chat as "${title}".${report?.wide > 4 ? ` It is ${Math.round(report.wide)}px wider than the chat, so its right side is cut off: send a narrower one.` : ''} The user sees it; do not describe it again, give the conclusion or the question in one or two sentences.`);
+  return end(false, `Shown in the chat as "${title}".${report?.wide > 4 ? ` It is ${Math.round(report.wide)}px wider than the chat, so its right side is cut off: send a narrower one.` : ''} ${undrawn ? ' The options are only words, with no picture: tell the user that plainly.' : ''} The user sees it; do not describe it again, give the conclusion or the question in one or two sentences.`);
 }
 
-module.exports = { VISUAL_DEF, SCHEME, BOX_URL, BOX_HEADERS, boxPage, registerScheme, serveBox, frameMayOpen, visualProblem, reportVisual, showVisual };
+module.exports = { VISUAL_DEF, SCHEME, BOX_URL, BOX_HEADERS, boxPage, registerScheme, serveBox, frameMayOpen, visualProblem, undrawnChoice, reportVisual, showVisual };

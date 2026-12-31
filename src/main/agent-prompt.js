@@ -23,7 +23,8 @@ const WEAK_VISUAL = `# Visual results
 - No Before capture? Say so, and label the result with the screen name only. Never label a capture taken after an edit as Before.
 - DROPs shows labelled captures in the chat: no custom screenshot scripts, gallery pages or servers for that. If the user wants saved files and you have them, link their real project paths.
 - A finished picture, document, model or other file the user asked for: show it with \`show_files\`; before and now as two files with compare.
-- "Show me", a comparison, a chart, or a look the user must choose: draw it in the chat with \`show_visual\` (2-3 different options with data-choose), then ask which one. Build it only after the choice.`;
+- "Show me", a comparison, a chart, or a look the user must choose: draw it in the chat with \`show_visual\` (2-3 different options with data-choose, each a live picture), then ask which one. Build it only after the choice.
+- A video: \`browser\` action "video" makes a real one and shows it.`;
 const WEAK_CONNECTORS = `# Other programs
 For other software (Blender, Unity, Office…), first use its connected MCP server; follow its tool limits and let the user approve destructive calls. Without one, use its CLI, Python API, Windows COM or WebSocket, and follow or create a \`SKILL.md\` for that program.`;
 const WEAK_CONVERSATION = `# Conversation

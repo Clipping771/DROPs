@@ -1471,6 +1471,9 @@ handle('fs:readImage', async (root, rel) => {
     return { error: error?.code === 'ENOENT' ? 'Image file not found.' : 'Could not read this project image.' };
   }
 });
+handle('fs:readVideo', async (root, rel) => {
+  try { return await require('./show-files').readFilm(projectRoot(root), rel); } catch (error) { return { error: `The film cannot be shown: ${error?.message || 'unknown error'}.` }; }
+});
 handle('chat:readPdf', async (bytes, filename) => {
   if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) throw new Error('PDF attachments must contain a file up to 5 MB.');
   const name = path.basename(String(filename || 'document.pdf')).replace(/[\r\n]/g, ' ');

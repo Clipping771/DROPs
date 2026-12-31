@@ -2272,6 +2272,7 @@ test('Enter during a run: work joins the plan and says where it stands, a compla
   let release; let held = new Promise((r) => { release = r; });
   const seen = [];
   const complaint = 'eto file ashe keno screen vore fele';
+  const change = 'ami chai bindu bindu thakuk', question = 'ar kotokkhon';
   const srv = http.createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -2282,7 +2283,10 @@ test('Enter during a run: work joins the plan and says where it stands, a compla
       const parsed = JSON.parse(body || '{}');
       const all = JSON.stringify(parsed.messages || []);
       const send = (message) => res.end(JSON.stringify({ message: { role: 'assistant', ...message }, done: true }) + '\n');
-      if (all.includes('answering a mid-run user question')) return send({ content: '[[CHANGE]]' });
+      if (all.includes('answering a mid-run user question')) {
+        const asked = JSON.stringify(parsed.messages.at(-1));
+        return send({ content: asked.includes(change) ? '[[AMEND]]' : asked.includes(question) ? 'Ar olpo baki.' : '[[CHANGE]]' });
+      }
       seen.push(all);
       const answered = (parsed.messages || []).some((m) => m.role === 'tool');
       if (all.includes('Ask me first') && !answered) return send({ tool_calls: [{ function: { name: 'ask_user', arguments: { question: 'Use dark colors?' } } }] });
@@ -2290,7 +2294,7 @@ test('Enter during a run: work joins the plan and says where it stands, a compla
       if (ids.length && !answered) {
         return setTimeout(() => send({ tool_calls: [{ function: { name: 'todo_write', arguments: { todos: ids.map((id) => ({ id, content: `Handle ${id}`, status: 'completed' })) } } }] }), 700);
       }
-      held.then(() => send({ content: 'All handled.' }));
+      held.then(() => setTimeout(() => send({ content: 'All handled.' }), answered && ids.length ? 600 : 0)); // long enough to see what the messages say meanwhile
     });
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -2317,13 +2321,20 @@ test('Enter during a run: work joins the plan and says where it stands, a compla
     await say(complaint);
     await stateOf(complaint).getByText('Next, after the current step').waitFor();
     assert.equal(await win.locator('.thread:not([hidden]) .inline-reply').count(), 0);
+    // A change to the work in hand is no plan step of its own. The user still sees that it is on its way, and then that it was read.
+    await say(change);
+    await stateOf(change).getByText('DROPs reads this at its next step').waitFor();
+    await say(question);
+    await stateOf(question).getByText('Answered below, the work goes on').waitFor();
     assert.doesNotMatch(await win.locator('#threads').innerText(), /CHANGE/);
 
     release();
     await stateOf(complaint).getByText('Working on this now').waitFor();
     if (process.env.DROPS_SHOT) await win.screenshot({ path: process.env.DROPS_SHOT });
+    await stateOf(change).getByText('DROPs read this and works with it').waitFor();
     await idle();
     assert.deepEqual(await Promise.all([stateOf('dark mode chai').textContent(), stateOf(complaint).textContent()]), ['Done', 'Done']);
+    assert.equal(await stateOf(change).textContent(), 'DROPs read this', 'read is known, done is not: no claim');
     assert.ok(seen.some((b) => b.includes('[User steering] dark mode chai') && b.includes(`[User steering] ${complaint}`)));
 
     await win.evaluate(async () => { await newSession(); setMode('ask'); await doSend(currentView(), 'Ask me first', []); });
@@ -4771,6 +4782,62 @@ test('long work shows five steps at a time: it follows the newest, and stands st
     assert.deepEqual(await titles(), [31, 32, 33, 34, 35]);
     await win.evaluate(() => { fiveEv('status', { busy: false }); fiveEv('done', {}); });
   } finally { await win.evaluate(() => { delete window.fiveEv; delete window.fiveStep; }); }
+});
+
+test('a film made of a page plays in the chat, also when the chat is opened again', async () => {
+  const project = path.join(tmp, 'proj-film'); fs.mkdirSync(project, { recursive: true });
+  const { chromium } = require('playwright-core');
+  const { showFilm } = require('../src/main/show-files');
+  const browser = await chromium.launch({ headless: true }).catch(() => chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : 'chrome' }));
+  const meta = {};
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 400 } });
+    await page.setContent('<style>@keyframes go{to{transform:translateX(500px)}}i{display:block;width:90px;height:90px;background:#5b9cf5;animation:go 1s infinite alternate}</style><i></i>');
+    const film = await require('../src/main/browser-video').record({ browser, page, seconds: 2 });
+    assert.ok(film.pictures > 5, `it moves: ${film.pictures} pictures`);
+    assert.match(await showFilm({ data: { projectDir: project }, emit: () => {} }, { u: { id: 'film1' }, meta }, film), /plays in the chat now/);
+  } finally { await browser.close(); }
+  assert.equal(fs.readFileSync(path.join(project, '.drops/videos/.gitignore'), 'utf8'), '*\n');
+  await win.evaluate(async ({ dir, shown }) => {
+    await window.drops.setSettings({ recentProjects: [dir] }); await setProject(dir); await newSession();
+    const v = currentView(); v.data.messages.push({ role: 'user', content: 'video dao' }); v.data.turns.push({ msgIndex: 0, files: {} });
+    appendUser(v, 'video dao', null); showCurrent();
+    onEvent({ sessionId: v.id, type: 'files', id: 'film1', ...shown });
+  }, { dir: project, shown: meta.shown });
+  const film = win.locator('.thread:not([hidden]) video.chat-film');
+  await win.waitForFunction(() => { const x = document.querySelector('.thread:not([hidden]) video.chat-film'); return x && x.videoWidth === 640 && x.currentTime > 0.3; }, null, { timeout: 10000 });
+  assert.equal(await film.count(), 1);
+  assert.equal(await win.locator('.thread:not([hidden]) [data-files="film1"]').getByRole('button', { name: /^Save a copy of video-1/ }).count(), 1);
+  if (process.env.DROPS_PICTURE_DIR) await win.screenshot({ path: path.join(process.env.DROPS_PICTURE_DIR, 'film.png') });
+  await win.evaluate((shown) => {
+    const v = currentView(); v.data.toolMeta = { film1: { status: 'done', shown } };
+    v.data.messages.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'film1', name: 'browser', input: { action: 'video' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'film1', content: 'ok' }] });
+    v.el.replaceChildren(); renderHistory(v); showCurrent();
+  }, meta.shown);
+  await film.waitFor({ state: 'attached' });
+});
+
+test('a step says what ran and which tool it was, never only "Ran" or "Tool"', async () => {
+  const project = path.join(tmp, 'proj-step-names'); fs.mkdirSync(project, { recursive: true });
+  await win.evaluate(async (dir) => {
+    await window.drops.setSettings({ recentProjects: [dir] });
+    await setProject(dir); await newSession();
+    const v = currentView(), ev = (type, fields = {}) => onEvent({ sessionId: v.id, type, ...fields });
+    v.data.messages.push({ role: 'user', content: 'Name the steps' }); v.data.turns.push({ msgIndex: 0, files: {} });
+    appendUser(v, 'Name the steps', null); showCurrent(); v.busy = true;
+    ev('turn-start', { turnIndex: 0 }); ev('status', { busy: true });
+    const step = (id, name, input) => { ev('iteration-start'); ev('tool-start', { id, name, input, summary: input.path || input.command }); ev('tool-end', { id, ok: true, output: 'ok' }); };
+    step('n1', 'shell', { command: 'cd src && node build.js' });
+    step('n2', 'delete_file', { path: 'old.js' });
+    step('n3', 'shell', { command: 'npm install left-pad' });
+    step('n4', 'unknown_thing', {});
+    step('n5', 'shell', { command: '$x = 1' });
+    ev('status', { busy: false }); ev('done', {});
+  }, project);
+  await win.locator('#flowFilm button', { hasText: 'Result' }).waitFor();
+  const labels = await filmLabels();
+  if (await win.locator('#flowOlder').isVisible()) { await win.locator('#flowOlder').click(); labels.unshift((await filmLabels())[0]); }
+  assert.deepEqual(labels, ['Ran node', 'Deleted a file', 'Installed packages', 'Used a tool', 'Ran a command', 'Result']);
 });
 
 test('the chat shows one request on the plain page, its real steps on a line, and the older requests above it', async () => {

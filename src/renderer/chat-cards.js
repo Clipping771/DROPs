@@ -55,22 +55,52 @@ function renderToc(v) {
   }
 }
 
+// Where a message stands that is no plan step of its own: a change to the work in hand, a question, work for later.
+// "Read" is all that is known of a change: only a plan step can say that it is done.
+const SENT_STATES = {
+  sent: ['DROPs is reading this', 'DROPs এটা পড়ছে'],
+  waiting: ['DROPs reads this at its next step', 'DROPs পরের ধাপে এটা পড়বে'],
+  read: ['DROPs read this and works with it', 'DROPs এটা পড়েছে, সেভাবেই কাজ করছে'],
+  readOver: ['DROPs read this', 'DROPs এটা পড়েছে'],
+  answered: ['Answered below, the work goes on', 'উত্তর নিচে, কাজ চলছে'],
+  answeredOver: ['Answered below', 'উত্তর নিচে'],
+  later: ['Starts when this work is done', 'এই কাজ শেষ হলে শুরু হবে'],
+  back: ['Not read, it is back in the message box', 'পড়া হয়নি, লেখাটা বাক্সে ফেরত এসেছে'],
+};
+/** Remembers it by task: the news can come before the message knows its own task. */
+function noteSentState(v, taskId, state) {
+  if (!taskId) return;
+  (v.sentStates ||= new Map()).set(taskId, state);
+  const message = v.el.querySelector(`.msg-user[data-task="${CSS.escape(taskId)}"]`);
+  if (message) showFollowUpState(v, message);
+}
+
 // One quiet line under a message sent while DROPs works: where that request stands now.
 function showFollowUpState(v, message) {
+  const put = (state) => {
+    let line = message.querySelector('.follow-up-state');
+    if (!state) { line?.remove(); return; }
+    if (!line) { line = h('div', 'follow-up-state'); line.setAttribute('role', 'status'); message.appendChild(line); }
+    if (line.textContent !== state) line.textContent = state;
+  };
   const id = v.followUpOf?.get(message.dataset.task);
   const task = id && (v.data.todos || []).find((x) => x.id === id);
-  if (!task) { message.querySelector('.follow-up-state')?.remove(); return; }
+  if (!task) {
+    const key = v.sentStates?.get(message.dataset.task) || message.dataset.sent;
+    const words = SENT_STATES[!v.busy && SENT_STATES[`${key}Over`] ? `${key}Over` : key];
+    put(words?.[S.settings?.uiLanguage === 'bn' ? 1 : 0]);
+    return;
+  }
   const stopped = !v.busy && (task.status === 'pending' || task.status === 'in_progress');
   const state = stopped ? 'Not finished' : {
     in_progress: 'Working on this now', completed: task.unchecked ? 'Done, not checked' : 'Done',
     blocked: 'Blocked', failed: 'Failed',
   }[task.status] || 'Next, after the current step';
-  let line = message.querySelector('.follow-up-state');
-  if (!line) { line = h('div', 'follow-up-state'); line.setAttribute('role', 'status'); message.appendChild(line); }
-  if (line.textContent !== state) line.textContent = state;
+  put(state);
 }
 
 function showFollowUpStates(v) {
+  for (const message of v.el.querySelectorAll('.msg-user[data-sent]')) showFollowUpState(v, message);
   for (const taskId of v.followUpOf?.keys() || []) {
     const message = v.el.querySelector(`.msg-user[data-task="${CSS.escape(taskId)}"]`);
     if (message) showFollowUpState(v, message);

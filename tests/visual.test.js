@@ -11,6 +11,26 @@ test('a drawing that cannot work is refused with the reason, before anyone sees 
   for (const html of ['<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>', '<p>See https://example.com</p>', '<script type="module">await 1</script><p>a</p>', '<script type="application/json">{"a":1}</script><p>a</p>']) assert.equal(visual.visualProblem(html), null, html);
 });
 
+test('looks to choose from must be drawn: names with a sentence are sent back, twice at most', async () => {
+  const words = (style = '') => ['Quantum Vortex Orbits', 'Constellation Web', 'Fluid Chroma Nebula'].map((n, i) => `<button class="pick"${style} data-choose="Option ${i + 1}: ${n}"><b>${i + 1}. ${n}</b><p class="muted">Swirling orbits and neon.</p></button>`).join('');
+  for (const html of [words(), words(' style="background:#000"'), `<div class="card" style="background:#000"><h3>Options</h3>${words()}</div>`, `<svg viewBox="0 0 9 9"><circle r="4"/></svg>${words()}`]) assert.match(String(visual.undrawnChoice(html)), /3 options/, html.slice(0, 60));
+  const option = (n, inside, attrs = '') => `<button class="pick" ${attrs} data-choose="Option ${n}">${inside}</button>`;
+  for (const html of [
+    option(1, '<svg viewBox="0 0 9 9"></svg>A') + option(2, '<svg viewBox="0 0 9 9"></svg>B'), option(1, '<canvas></canvas>A') + option(2, '<canvas></canvas>B'),
+    option(1, 'A') + option(2, 'B') + '<script>document.querySelectorAll(".pick").forEach((b) => b.prepend(document.createElement("canvas")))</script>',
+    option(1, '<div class="dot"></div>A') + option(2, '<div class="ring"></div>B'), option(1, 'Save', 'style="border-radius:0"') + option(2, 'Save', 'style="border-radius:20px"'),
+    option(1, 'only one'), words().replace(/ data-choose="[^"]*"/g, ''),
+  ]) assert.equal(visual.undrawnChoice(html), null, html.slice(0, 80));
+  const session = { deps: {}, data: { turns: [{}] }, emit: (type, p) => { if (type === 'visual') setImmediate(() => visual.reportVisual(p.id, { seen: true, wide: 0 })); } };
+  const send = async (html) => visual.showVisual(session, { u: { id: 'v2', input: { title: 'Looks', html } }, meta: {}, ctx: {} });
+  for (const time of [1, 2]) { const r = await send(words()); assert.equal(r.is_error, true, `time ${time}`); assert.match(r.content, /<canvas/, 'it shows how'); }
+  const third = await send(words());
+  assert.equal(third.is_error, undefined, 'a model that cannot draw does not go round in circles');
+  assert.match(third.content, /only words/);
+  session.data.turns.push({});
+  assert.equal((await send(words())).is_error, true, 'the next request starts afresh');
+});
+
 test('the box has no network, and a frame cannot go anywhere else', () => {
   const csp = visual.BOX_HEADERS['content-security-policy'];
   assert.match(csp, /default-src 'none'/);

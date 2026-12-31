@@ -1440,6 +1440,8 @@ function renderHistory(v) {
           group = null;
           continue;
         }
+        const film = b.type === 'tool_use' && b.name === 'browser' && d.toolMeta[b.id]?.shown;
+        if (film) place(v, filesEl(v, b.id, film));
         if (b.type === 'tool_use' && b.name === 'show_files') {
           const shown = d.toolMeta[b.id]?.shown;
           if (shown) { place(v, filesEl(v, b.id, shown)); group = null; }

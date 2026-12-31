@@ -86,6 +86,16 @@ function filesEl(v, id, { title = '', compare = false, files = [] }) {
     const side = compare && pictures.length === 2;
     box.appendChild(screenshotGallery(pictures.map((f, i) => ({ caption: f.caption || (side ? ['Before', 'Now'][i] : name(f)), load: () => loadProjectImage(root, f.path) })), { comparison: side }));
   }
+  for (const f of files.filter((x) => x.video)) {
+    const film = h('video', 'chat-film');
+    Object.assign(film, { controls: true, loop: true, muted: true, playsInline: true, autoplay: !reducedChatMotion.matches });
+    film.setAttribute('aria-label', f.caption || name(f));
+    box.appendChild(film);
+    api.readProjectVideo(root, f.path).then((r) => {
+      if (r?.bytes) film.src = URL.createObjectURL(new Blob([r.bytes], { type: r.type }));
+      else film.replaceWith(h('div', 'notice', r?.error || 'The film cannot be shown.'));
+    }, () => film.replaceWith(h('div', 'notice', 'The film cannot be shown.')));
+  }
   const save = async (list, button) => {
     button.disabled = true;
     try {

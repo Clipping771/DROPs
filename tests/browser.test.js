@@ -52,6 +52,9 @@ test('browser: watch shows how something moves, only the part that moves, and sa
     assert.ok(png.readUInt32BE(16) > 1000, 'four pictures side by side');
     if (process.env.DROPS_PICTURE_DIR) require('node:fs').writeFileSync(require('node:path').join(process.env.DROPS_PICTURE_DIR, 'watch.png'), png);
     assert.match((await browser.act(k, { action: 'watch', target: 'Still', seconds: 0.5 })).text, /Nothing moved in "Still"/);
+    // A film is a real one, of the page or of one element, and it is longer than one picture.
+    const { film } = await browser.act(k, { action: 'video', target: '#dot', seconds: 1 });
+    assert.ok(['.mp4', '.webm'].includes(film.ext) && film.data.length > 500 && film.pictures > 3 && film.width >= 160 && film.width === film.height, JSON.stringify({ ...film, data: film.data.length }));
     // Two equal shapes that circle each other are told apart, and the way they go is said in words: a small model cannot see it.
     await browser.act(k, { action: 'open', url: `http://127.0.0.1:${web.address().port}/orbit` });
     const round = (await browser.act(k, { action: 'watch', seconds: 1.5 })).text;

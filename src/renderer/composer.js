@@ -384,7 +384,9 @@ async function send(action = 'inline') {
 
 async function sendInlineReply(v, text, images) {
   const replyId = `inl_${crypto.randomUUID()}`;
-  appendUser(v, text, null, images);
+  const message = appendUser(v, text, null, images);
+  message.dataset.sent = 'sent';
+  showFollowUpState(v, message);
   const entry = createInlineReply(text, images);
   entry.wrap.dataset.inlineId = replyId;
   (v.inlineReplies ||= new Map()).set(replyId, entry);
@@ -399,7 +401,10 @@ async function sendInlineReply(v, text, images) {
   } catch (err) {
     error = err?.message || 'DROPs could not start this reply.';
   }
-  if (error && v.inlineReplies.delete(replyId)) showInlineReplyError(v, entry, error, entry.text);
+  if (error && v.inlineReplies.delete(replyId)) {
+    delete message.dataset.sent; showFollowUpState(v, message);
+    showInlineReplyError(v, entry, error, entry.text);
+  }
 }
 
 async function doSend(v, text, images, action = 'inline') {
