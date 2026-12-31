@@ -98,13 +98,34 @@ function list(since = 0) {
     .filter((r) => r && Date.parse(r.at) > since);
 }
 
+/** What the next start reads when this run does not end normally: when it last worked, and whether it stood still. */
+let flag = null, beat = null;
+function signOfLife() { try { if (flag) fs.writeFileSync(flagFile(), JSON.stringify(flag)); } catch { /* the folder is gone */ } }
+const BEAT = 10_000, FROZEN = 5000;
+/** Between two beats: a pause in which the processor worked is a freeze; one without work was the computer asleep. */
+function stoodStill(late, workedMs) { return late >= FROZEN && workedMs >= late / 2; }
+function keepBeating() {
+  let last = Date.now(), cpu = process.cpuUsage();
+  beat = setInterval(() => {
+    const now = Date.now(), used = process.cpuUsage(cpu), late = now - last - BEAT;
+    if (stoodStill(late, (used.user + used.system) / 1000)) {
+      flag.froze = { at: now, ms: late };
+      require('./logger').warn('app', 'DROPs stood still', { ms: late });
+    }
+    last = now; cpu = process.cpuUsage();
+    flag.alive = now;
+    signOfLife();
+  }, BEAT);
+  beat.unref();
+}
+
 const flagFile = () => path.join(dir, 'running.flag');
 
 /**
  * Starts crash reporting. `app` is Electron's app (or null in tests). Returns the report about an
  * unclean end of the previous run, if there was one.
  */
-function init({ dataDir, appVersion, app = null, crashReporter = null, hookProcess = true }) {
+function init({ dataDir, appVersion, app = null, crashReporter = null, hookProcess = true, bootedAt = Date.now() - os.uptime() * 1000 }) {
   dir = path.join(dataDir, 'crashes'); version = appVersion || '?';
   fs.mkdirSync(dir, { recursive: true });
   try {
@@ -112,10 +133,15 @@ function init({ dataDir, appVersion, app = null, crashReporter = null, hookProce
   } catch { /* ignore logger init error */ }
   let previous = null;
   if (fs.existsSync(flagFile())) {
-    let since = 0; try { since = +fs.readFileSync(flagFile(), 'utf8') || 0; } catch { /* unreadable */ }
-    previous = record('unclean-exit', { message: 'DROPs did not close normally last time (it crashed, was killed, or the computer shut down).', details: { startedAt: since ? new Date(since).toISOString() : undefined } });
+    /** @type {{ at?: number, alive?: number, froze?: { at: number, ms: number } }} */
+    let last = {}; try { const said = JSON.parse(fs.readFileSync(flagFile(), 'utf8')); last = typeof said === 'number' ? { at: said } : said || {}; } catch { /* unreadable */ }
+    const time = (ms) => (ms ? new Date(ms).toISOString() : undefined);
+    // The computer was started after DROPs last gave a sign of life: it was switched off with DROPs open, which is no fault.
+    if (last.alive && bootedAt > last.alive) require('./logger').info('app', 'The computer was switched off while DROPs was open', { alive: time(last.alive) });
+    else previous = record('unclean-exit', { message: `DROPs did not close normally last time (it crashed or was ended from outside${last.alive ? `; it last worked at ${time(last.alive)}` : ''}${last.froze ? `, after standing still for ${Math.round(last.froze.ms / 1000)} seconds` : ''}).`, details: { startedAt: time(last.at), lastAliveAt: time(last.alive), froze: last.froze && { at: time(last.froze.at), ms: last.froze.ms } } });
   }
-  fs.writeFileSync(flagFile(), String(Date.now()));
+  flag = { at: Date.now(), alive: Date.now() };
+  signOfLife();
   try { crashReporter?.start({ uploadToServer: false, compress: true }); } catch { /* not available */ }
   if (hookProcess) {
     process.on('uncaughtException', (e) => { record('main-error', { message: e?.message || String(e), stack: e?.stack }); });
@@ -124,6 +150,7 @@ function init({ dataDir, appVersion, app = null, crashReporter = null, hookProce
   if (app) {
     app.on('render-process-gone', (_e, _wc, d) => record('window-gone', { message: `The window's process ended: ${d.reason}`, details: d }));
     app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit' && d.reason !== 'killed') record('helper-gone', { message: `A ${d.type} process ended: ${d.reason}`, details: d }); });
+    keepBeating();
     app.on('will-quit', cleanExit);
   }
   return previous;
@@ -149,6 +176,6 @@ function reviveWindow(win, { giveUp, leaving = () => false, now = Date.now }) {
 }
 
 /** A normal quit: the next start must not report a crash. */
-function cleanExit() { try { if (dir) fs.rmSync(flagFile(), { force: true }); } catch { /* gone */ } }
+function cleanExit() { clearInterval(beat); flag = null; try { if (dir) fs.rmSync(flagFile(), { force: true }); } catch { /* gone */ } }
 
-module.exports = { init, reviveWindow, record, list, cleanExit, clean, dir: () => dir };
+module.exports = { init, stoodStill, reviveWindow, record, list, cleanExit, clean, dir: () => dir };

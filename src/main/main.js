@@ -657,6 +657,8 @@ function createWindow({ reveal = false } = {}) {
     }
   }
   if (!isSmokeTest) {
+    // Windows ends DROPs without 'will-quit' when the user signs out or shuts down; the next start took that for a crash.
+    win.on('session-end', () => crash.cleanExit());
     crash.reviveWindow(win, {
       leaving: () => quitting,
       giveUp: (again) => {
@@ -1136,12 +1138,8 @@ handle('share:session', async (id) => {
     return { error: /ENOENT|not recognized|gh auth|not logged|authentication/i.test(e.message) ? 'Sharing needs the GitHub program "gh", signed in once: run "gh auth login" in a terminal.' : e.message };
   }
 });
-handle('contracts:verify', (root, files) => require('./contracts').verifyFiles(projectRoot(root || currentProject), files || []));
 handle('redteam:attack', (root, files) => require('./redteam').attackFiles(projectRoot(root || currentProject), files || []));
-handle('causal:trace', (root, query) => require('./causal-twin').traceCausalChain(projectRoot(root || currentProject), query));
-handle('swarm:run', (root, url, opts = {}) => require('./user-swarm').runUserSwarm(url, { ...opts, projectDir: projectRoot(root || currentProject) }));
 handle('timeline:list', (root) => require('./timeline').listSnapshots(projectRoot(root || currentProject)));
-handle('timeline:compare', (root, idA, idB) => require('./timeline').compareSnapshots(projectRoot(root || currentProject), idA, idB));
 handle('dream:run', (root) => require('./dream').runConfiguredCycle(projectRoot(root || currentProject)));
 handle('dream:brief', (root) => require('./dream').latestBrief(projectRoot(root || currentProject)));
 handle('mcp:trustProject', async () => {
@@ -1151,7 +1149,6 @@ handle('mcp:trustProject', async () => {
   trustProject(project, servers);
   return syncMcp();
 });
-handle('checkpoints:list', (sessionId) => require('./checkpoint').listCheckpoints(sessionId));
 handle('checkpoints:restore', (sessionId, root, checkpointId) => require('./checkpoint').restoreCheckpoint(sessionId, projectRoot(root || currentProject), checkpointId));
 handle('wiki:generate', (root) => {
   const p = projectRoot(root || currentProject);
@@ -1172,19 +1169,12 @@ handle('verify:build', async (root, opts = {}) => {
     if (sandbox?.ready) await sandbox.destroy();
   }
 });
-handle('events:query', (opts = {}) => require('./storage-queue').run('queryEvents', opts || {}));
-handle('policy:classify', (input = {}) => require('./policy-engine').classifyChange(input || {}));
-handle('watchdog:template', (opts = {}) => require('./heal-watchdog').generateWatchdogTemplate(opts || {}));
-handle('predict:suggest', (root, opts = {}) => require('./predict').suggestNext({ projectDir: projectRoot(root || currentProject), ...(opts || {}) }));
+handle('predict:suggest', async (root, opts = {}) => {
+  const projectDir = projectRoot(root || currentProject), graph = await require('./codegraph').links(projectDir).catch(() => null);
+  return require('./predict').suggestNext({ projectDir, ...(opts || {}), graph });
+});
 handle('predict:outcome', (root, info = {}) => require('./predict').recordOutcome(projectRoot(root || currentProject), /** @type {any} */ (info || {})));
-handle('predict:metrics', (root) => require('./predict').getPredictMetrics(projectRoot(root || currentProject)));
-handle('predict:reset', (root) => require('./predict').resetProfile(projectRoot(root || currentProject)));
-handle('heal:list', (root) => require('./heal').loadState(projectRoot(root || currentProject)));
-handle('heal:ingest', (root, raw = {}) => require('./heal').ingestIncident(projectRoot(root || currentProject), raw || {}));
 handle('heal:poll', (root, opts = {}) => require('./heal').pollRemoteErrors(projectRoot(root || currentProject), opts || {}));
-handle('heal:verifyCanary', (root, id, opts = {}) => require('./heal').verifyAndPromoteCanary(projectRoot(root || currentProject), id, opts || {}));
-handle('heal:checkCanary', (root, id, metrics = {}) => require('./heal').checkCanaryHealth(projectRoot(root || currentProject), id, metrics || {}));
-handle('heal:resetCircuit', (root) => require('./heal').resetCircuitBreaker(projectRoot(root || currentProject)));
 const { createBitController } = require('./ipc-bit');
 const bitCtrl = createBitController({
   handle,
@@ -1201,7 +1191,6 @@ const bitCtrl = createBitController({
 const { isBitInstalledIn, feedBitRuntimeError, startBitWatch, stopBitWatch } = bitCtrl;
 
 handle('heal:runDrills', (root) => require('./heal').runSyntheticDrills(projectRoot(root || currentProject)));
-handle('heal:metrics', (root) => require('./heal').getHealMetrics(projectRoot(root || currentProject)));
 handle('skills:trust', async (filePath, sha256) => {
   if (filePath && !sha256) return { error: 'That skill folder is too large to check, so it cannot be trusted.' };
   if (!filePath) return { error: 'filePath and sha256 are required.' };
@@ -1284,31 +1273,6 @@ handle('session:clearActiveRun', (sessionId) => {
   d.activeRun = null;
   store.saveSession(d);
   return { ok: true };
-});
-handle('project:listRoots', (root) => {
-  const p = projectRoot(root || currentProject);
-  const extra = (store.getSettings().extraRootsByProject?.[p] || []).filter((x) => fs.existsSync(x));
-  return { primary: p, extra };
-});
-handle('project:addExtraRoot', async (root) => {
-  const p = projectRoot(root || currentProject);
-  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Link Additional Repository Folder' });
-  if (r.canceled || !r.filePaths[0]) return null;
-  const target = path.resolve(r.filePaths[0]);
-  const s = store.getSettings();
-  const map = { ...(s.extraRootsByProject || {}) };
-  const cur = Array.isArray(map[p]) ? map[p] : [];
-  if (!cur.includes(target) && target !== path.resolve(p)) map[p] = [...cur, target];
-  store.setSettings({ extraRootsByProject: map });
-  return { primary: p, extra: map[p] || [] };
-});
-handle('project:removeExtraRoot', (root, target) => {
-  const p = projectRoot(root || currentProject);
-  const s = store.getSettings();
-  const map = { ...(s.extraRootsByProject || {}) };
-  map[p] = (map[p] || []).filter((x) => path.resolve(x) !== path.resolve(String(target || '')));
-  store.setSettings({ extraRootsByProject: map });
-  return { primary: p, extra: map[p] || [] };
 });
 handle('theme:set', (mode) => {
   const valid = ['system', 'light', 'dark'].includes(mode) ? mode : 'dark';
@@ -1922,12 +1886,8 @@ handle('agent:stop', (id) => {
   return true;
 });
 handle('task:list', (filter) => tasks().listTasks(filter));
-handle('task:get', (taskId) => tasks().getTask(taskId));
 handle('task:cancel', (taskId) => tasks().cancelTask(taskId));
-handle('task:reorder', (sessionId, fromIdx, toIdx) => tasks().reorderQueue(sessionId, fromIdx, toIdx));
-handle('task:remove', (sessionId, taskId) => tasks().removeFromQueue(sessionId, taskId));
 handle('task:clear', (sessionId) => tasks().clearFinishedTasks(sessionId || null));
-handle('task:queue', (sessionId) => tasks().queues.get(sessionId) || []);
 handle('task:queued', (sessionId) => tasks().queuedFor(sessionId));
 handle('task:runNow', (taskId) => tasks().runQueuedNow(taskId));
 handle('task:updateQueued', (sid, taskId, patch) => tasks().updateQueued(sid, taskId, patch));
@@ -1950,7 +1910,6 @@ handle('agent:rewind', async (id, turnIndex) => {
   if (!a) return { error: 'Session not found.' };
   try { const r = await a.rewind(turnIndex); return { ...r, session: forRenderer(a.data, { busy: false }) }; } catch (e) { return { error: e.message }; }
 });
-handle('proc:list', (id) => getAgent(id)?.procs.list() || []);
 handle('proc:stop', (id, pid) => getAgent(id)?.procs.stop(pid));
 handle('proc:output', (id, pid) => require('./shell').redact(getAgent(id)?.procs.get(pid)?.output.slice(-200000) || '').text);
 browser.setStreamHandler((ev) => {
@@ -2058,7 +2017,6 @@ function stopAllTerminals() {
 }
 getOrCreateTerm('t1');
 
-handle('term:list', () => [...termSessions.values()].map((e) => ({ id: e.id, title: e.title, ...e.mgr.status() })));
 const MAX_TERMINALS = 16;
 async function startTerminal(entry, dir, opts) {
   if (entry.mgr.status().running && entry.mgr.cwd === dir && entry.epoch === terminalEpoch) return entry.mgr.status();
@@ -2112,7 +2070,6 @@ handle('term:input', async (line, id) => {
 handle('term:write', () => false);
 handle('term:resize', (cols, rows, id) => termSessions.get(id || activeTermId)?.mgr.resize(cols, rows));
 handle('term:interrupt', (id) => termSessions.get(id || activeTermId)?.mgr.interrupt());
-handle('term:status', (id) => { const e = termSessions.get(id || activeTermId); return e ? { id: e.id, title: e.title, ...e.mgr.status() } : null; });
 handle('term:stop', (id) => termSessions.get(id || activeTermId)?.mgr.stop());
 
 // ---------- git ----------
@@ -2169,7 +2126,6 @@ handle('diagnostics:openLogs', async () => {
   await fs.promises.mkdir(dir, { recursive: true });
   return shell.openPath(dir);
 });
-handle('diagnostics:tail', async (opts = {}) => { await logger.flush(); return logger.readRecent(opts || {}); });
 handle('diagnostics:export', async () => {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const r = await dialog.showSaveDialog(win, {

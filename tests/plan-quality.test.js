@@ -263,13 +263,13 @@ test('"continue" is understood in English, Banglish and Bangla, by the request a
     assert.equal(isPlanContinuation(text), true, `plan resumed: ${text}`);
   }
   // An agreement keeps the request too, but starts only a plan that the user approved.
-  for (const text of ['go ahead', 'do it', 'koro', 'hae koro', 'Thik ache koro', 'shuru koro', 'হ্যাঁ, করো', 'শুরু করো', 'করে দাও']) {
+  for (const text of ['go ahead', 'do it', 'koro', 'hae koro', 'Thik ache koro', 'shuru koro', 'abar cholo', 'cholo', 'hmm koro', 'okay go', "let's go", 'ja korar kor', 'ja valo mone hoy koro', 'চলো', 'হ্যাঁ, করো', 'শুরু করো', 'করে দাও']) {
     assert.equal(isContinuationPrompt(text), true, text);
     assert.deepEqual([isPlanContinuation(text), isPlanContinuation(text, true)], [false, true], text);
   }
   for (const text of ['yes', 'ok', 'thik ache', 'আচ্ছা']) assert.deepEqual([continuationKind(text), isContinuationPrompt(text), isPlanContinuation(text, true)], ['yes', false, true], text);
   for (const text of ['continue with the login page', 'fix koro', 'login ta koro', 'chaliye jao kintu color lal koro', 'koro na', 'chalao na', 'shesh hoyeche?', 'continue?', 'next.js diye banao', 'baki koto', 'plan', 'vai', 'thik koro',
-    'ঠিক করো', 'লগইনটা করো', 'চালিয়ে যাও না', 'start the server', 'finish the login', ''])
+    'ঠিক করো', 'লগইনটা করো', 'চালিয়ে যাও না', 'start the server', 'finish the login', 'go to the settings page', 'cholo login page banai', 'ja ja bolsi shegula koro', 'abar cholche na', ''])
     assert.deepEqual([continuationKind(text), isPlanContinuation(text, true)], [null, false], text);
 });
 

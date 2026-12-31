@@ -69,6 +69,7 @@ function scoreCandidate({ patternWeight, hasCodegraphProof, matchesSession, matc
 /**
  * Generates up to 3 ranked next-task predictions for the current session & project.
  * Respects L0-L3 level, session dismissals, Dream/incident hotspots, and thresholds.
+ * `graph` comes from codegraph.links; without it the project is read here.
  * @param {{
  *   projectDir?: string,
  *   sessionId?: string,
@@ -78,6 +79,7 @@ function scoreCandidate({ patternWeight, hasCodegraphProof, matchesSession, matc
  *   level?: string,
  *   thresholds?: { show?: number, speculate?: number },
  *   hotspots?: string[],
+ *   graph?: { files: Set<string>, importedBy: Map<string, Set<string>> } | null,
  * }} [opts]
  */
 function suggestNext(opts = {}) {
@@ -95,8 +97,8 @@ function suggestNext(opts = {}) {
   const profile = loadProfile(projectDir);
   const dismissed = sessionDismissed.get(sessionId) || new Set();
 
-  let graph = null;
-  try { graph = require('./codegraph').buildGraph(projectDir, { cache: true }); } catch { /* optional */ }
+  let graph = opts.graph || null;
+  try { graph ||= require('./codegraph').linksNow(projectDir); } catch { /* optional */ }
 
   const existingEdited = (editedFiles || []).filter((f) => fs.existsSync(path.join(projectDir, f)));
   const primaryFile = existingEdited[0] ? path.basename(existingEdited.find((f) => /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt|cs|php|rb|swift|dart)$/i.test(f)) || existingEdited[0]) : '';

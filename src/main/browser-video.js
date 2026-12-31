@@ -47,13 +47,16 @@ async function film({ frames, times, length, clip, width }) {
     v.src = URL.createObjectURL(blob);
   });
   let type = '', blob = null;
+  const why = [];
   for (const kind of [['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1.42E01F'], ['video/webm;codecs=vp8', 'video/webm']]) {
     type = kind.find((t) => MediaRecorder.isTypeSupported(t));
-    blob = type ? await recordAs(type).catch(() => null) : null;
+    blob = type ? await recordAs(type).catch((e) => { why.push(`${type}: ${e.message}`); return null; }) : null;
     if (blob?.size && await plays(blob)) break;
+    if (blob) why.push(`${type}: ${blob.size ? `${blob.size} bytes that do not play` : 'empty'}`);
+    else if (!type) why.push(`not offered: ${kind[0]}`);
     blob = null;
   }
-  if (!blob) throw new Error('This browser could not make a film that plays.');
+  if (!blob) throw new Error(`This browser could not make a film that plays (${why.join('; ')}).`);
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let text = '';
   for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));

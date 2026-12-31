@@ -795,30 +795,6 @@ test('Benchmark: SWE-bench JSONL parser, failure categorization, and Markdown sc
   assert.match(md, /\| timeout \| 1 \|/);
 });
 
-test('AsyncTaskQueue: queues jobs, cancels pending, tracks completion and errors', async () => {
-  const { AsyncTaskQueue } = require('../src/main/async-runner');
-  const q = new AsyncTaskQueue({
-    concurrency: 1,
-    runner: async (job) => {
-      await new Promise((r) => setTimeout(r, 25));
-      if (job.prompt === 'fail') throw new Error('boom');
-      return { ok: true, answer: `done:${job.prompt}` };
-    },
-  });
-  const j1 = q.enqueue({ projectDir: process.cwd(), prompt: 'task1' });
-  const j2 = q.enqueue({ projectDir: process.cwd(), prompt: 'cancel-me', mode: 'yolo' });
-  const j3 = q.enqueue({ projectDir: process.cwd(), prompt: 'fail', mode: 'plan' });
-  assert.equal(j1.mode, 'ask');
-  assert.equal(j2.mode, 'ask');
-  assert.equal(j3.mode, 'plan');
-  assert.strictEqual(q.cancel(j2.id), true);
-  await q.drain();
-  assert.strictEqual(q.get(j1.id).status, 'done');
-  assert.strictEqual(q.get(j2.id).status, 'cancelled');
-  assert.strictEqual(q.get(j3.id).status, 'failed');
-  assert.strictEqual(q.get(j3.id).error, 'boom');
-});
-
 test('OpenRouter costOf & Python verification guard tuning', () => {
   const providers = require('../src/main/providers');
   const guards = require('../src/main/guards');

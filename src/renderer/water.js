@@ -91,12 +91,13 @@ window.Water = (() => {
     pen.strokeStyle = g; pen.lineWidth = 1.3; pen.stroke(top);
     pen.fillStyle = `rgba(${dark ? '170,205,255' : '50,100,210'},.9)`;
     for (const p of spray) { pen.beginPath(); pen.arc(p.x, p.y, p.r, 0, 7); pen.fill(); }
-    if (home) { float(); hover(); }
+    if (home) { float(); hang(); }
   }
-  /** The drop hangs over the water and rises 5 px and sinks again in 6 seconds, drawn with the water and not by itself. */
-  function hover() {
+  /** The drop hangs over the water: it rises 5 px and sinks again in 6 seconds, drawn with the water and not by itself. */
+  const hover = (t) => (-2.5 * (1 - Math.cos(t / 6000 * 2 * Math.PI))).toFixed(2);
+  function hang() {
     const drop = /** @type {HTMLElement | null} */ (chat.querySelector('#hero .droplet-svg'));
-    if (drop) drop.style.transform = calm() ? '' : `translateY(${(-2.5 * (1 - Math.cos(clock / 6000 * 2 * Math.PI))).toFixed(2)}px)`;
+    if (drop) drop.style.transform = calm() ? '' : `translateY(${hover(clock)}px)`;
   }
   function float() {
     const tools = [...$('#homeDock').children];
@@ -196,5 +197,5 @@ window.Water = (() => {
     home = document.body.classList.contains('is-home');
     size();
   }
-  return { init, send, size };
+  return { init, send, size, hover };
 })();

@@ -6245,10 +6245,12 @@ test('still water on Home is drawn at most 30 times a second, and a wave at once
     document.hasFocus = () => true;
     try {
       window.dispatchEvent(new Event('focus'));
-      await wait(9000); // the splash at the start has run out
-      const drop = /** @type {HTMLElement} */ (document.querySelector('#hero .droplet-svg')), from = drop.getBoundingClientRect().top;
-      n = 0; await wait(2000);
-      const still = n / 2, floats = Math.abs(drop.getBoundingClientRect().top - from) > .2, alone = drop.getAnimations().length;
+      // The first wave takes 258 pictures to run out: 4 s here, far longer on a slow machine. Water that never rests fails below.
+      for (let i = 0, pictures = 99; i < 25 && pictures > 32; i++) { n = 0; const from = performance.now(); await wait(1000); pictures = n * 1000 / (performance.now() - from); }
+      const drop = /** @type {HTMLElement} */ (document.querySelector('#hero .droplet-svg')), heights = [], began = performance.now();
+      n = 0; // looked at all the time: two looks can fall on the same height, one on the way up and one on the way down
+      for (let i = 0; i < 20; i++) { heights.push(drop.getBoundingClientRect().top); await wait(100); }
+      const still = n * 1000 / (performance.now() - began), floats = Math.max(...heights) - Math.min(...heights) > .2, alone = drop.getAnimations().length;
       const input = /** @type {HTMLTextAreaElement} */ (document.querySelector('#input'));
       n = 0; input.value = 'w'; input.dispatchEvent(new Event('input', { bubbles: true }));
       await wait(500);
@@ -6257,6 +6259,36 @@ test('still water on Home is drawn at most 30 times a second, and a wave at once
       return { still, wave, floats, alone };
     } finally { delete pen.clearRect; document.hasFocus = focus; }
   });
+  assert.ok(counted.still > 8 && counted.still <= 32, `still water: ${counted.still} pictures a second`);
+  assert.ok(counted.floats && !counted.alone, `the drop still floats, and is not drawn by itself: ${JSON.stringify(counted)}`);
+  assert.ok(counted.wave > counted.still * 1.3, `a wave: ${counted.wave} pictures a second`);
+});
+
+test('the water and the drop in Settings are drawn at most 30 times a second too, and a wave at once', { timeout: 60000 }, async () => {
+  await win.evaluate(async () => { await window.drops.setSettings({ notifyApproval: false }); Panels.openSettings(); });
+  await win.locator('.set-sea').waitFor({ state: 'visible' });
+  const counted = await win.evaluate(async () => {
+    const pen = /** @type {HTMLCanvasElement} */ (document.querySelector('.set-sea')).getContext('2d'), clear = pen.clearRect, focus = document.hasFocus;
+    const wait = (ms) => new Promise((done) => { setTimeout(done, ms); });
+    let n = 0;
+    pen.clearRect = function (...a) { n++; return clear.apply(this, /** @type {any} */ (a)); };
+    document.hasFocus = () => true;
+    try {
+      window.dispatchEvent(new Event('focus'));
+      // The first wave takes 258 pictures to run out: 4 s here, far longer on a slow machine. Water that never rests fails below.
+      for (let i = 0, pictures = 99; i < 25 && pictures > 32; i++) { n = 0; const from = performance.now(); await wait(1000); pictures = n * 1000 / (performance.now() - from); }
+      const drop = /** @type {HTMLElement} */ (document.querySelector('.set-orb .droplet-svg')), heights = [], began = performance.now();
+      n = 0; // looked at all the time: two looks can fall on the same height, one on the way up and one on the way down
+      for (let i = 0; i < 20; i++) { heights.push(drop.getBoundingClientRect().top); await wait(100); }
+      const still = n * 1000 / (performance.now() - began), floats = Math.max(...heights) - Math.min(...heights) > .2, alone = drop.getAnimations().length;
+      const scroller = document.querySelector('.set-scroll'), box = scroller.getBoundingClientRect(), y = box.top + Number.parseFloat(/** @type {HTMLElement} */ (document.querySelector('.set-in')).style.getPropertyValue('--level')) - scroller.scrollTop;
+      n = 0;
+      for (const d of [-20, 20]) scroller.dispatchEvent(new PointerEvent('pointermove', { clientX: box.left + box.width / 2, clientY: y + d, bubbles: true }));
+      await wait(500);
+      return { still, wave: n * 2, floats, alone };
+    } finally { delete pen.clearRect; document.hasFocus = focus; }
+  });
+  await win.keyboard.press('Escape');
   assert.ok(counted.still > 8 && counted.still <= 32, `still water: ${counted.still} pictures a second`);
   assert.ok(counted.floats && !counted.alone, `the drop still floats, and is not drawn by itself: ${JSON.stringify(counted)}`);
   assert.ok(counted.wave > counted.still * 1.3, `a wave: ${counted.wave} pictures a second`);

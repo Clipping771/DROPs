@@ -329,9 +329,9 @@ const PATH_REQUEST = 160;
 const GAME = /\b(?:games?|canvas|player|score|levels?|enem(?:y|ies)|khela)\b|গেম|খেলা/i;
 
 /** Files that import what this run changed and were not changed themselves: where a change breaks something unseen. */
-function untouchedUsers(session, changed) {
+async function untouchedUsers(session, changed) {
   try {
-    const cg = require('./codegraph'), root = session.data.projectDir, g = cg.buildGraph(root, { cache: true }), out = new Set();
+    const cg = require('./codegraph'), root = session.data.projectDir, g = await cg.links(root), out = new Set();
     for (const f of changed) for (const [by] of cg.dependents(g, f, 1)) if (!changed.includes(by) && !/(?:^|\/)tests?\/|\.(?:test|spec)\./i.test(by)) out.add(by);
     return [...out].slice(0, 6);
   } catch { return []; }
@@ -343,7 +343,7 @@ function untouchedUsers(session, changed) {
  * message names what to look at and never what the code must refuse: a made-up rule there made a model break
  * correct work. Nothing is asked when a problem of the page is still open, or when the path was already played.
  */
-function integrationFindings(session, t, findings) {
+async function integrationFindings(session, t, findings) {
   const { s, run } = t;
   if (run.integrationAsked || run.isSubagent || run.uiIssue || run.uiDirty || run.played || !run.edited || s?.uiCheck === false || !require('./browser').available()) return;
   const changed = [...(run.editedFiles || [])].map((f) => path.relative(session.data.projectDir, path.resolve(session.data.projectDir, f)).replace(/\\/g, '/'));
@@ -353,7 +353,7 @@ function integrationFindings(session, t, findings) {
   const page = code.some((f) => guards.isUiFile(f)) || session.isStaticSite?.();
   if (!code.length || !page || (request.length < PATH_REQUEST && !game)) return;
   run.integrationAsked = true;
-  const users = untouchedUsers(session, code);
+  const users = await untouchedUsers(session, code);
   const points = [
     'Names first: each id, function, file and text the request fixes is there exactly as written.',
     'Then ONE call of the browser tool with action "play" on the running app (open it first; a plain page needs a small local server from start_process), through one whole path: start, use the main feature, reach its end (won, lost, saved, empty), then "reload" or start again.',
@@ -834,6 +834,17 @@ function givenUpLabel(session, t, message, replyText) {
 }
 
 const MAX_NUDGES = 8;
+/** The same message answered twice with words alone: a third time brings nothing but the cost of the request. */
+const MAX_IGNORED = 2;
+/** Whether the model did anything since it was last sent back. A plan ticked off is no work. */
+function workedSince(session) {
+  for (const m of [...session.data.messages].reverse()) {
+    if (!Array.isArray(m.content)) continue;
+    if (m.role === 'user' && m.content.some((b) => b.type === 'text' && b.text.startsWith('[DROPs'))) return false;
+    if (m.role === 'assistant' && m.content.some((b) => b.type === 'tool_use' && b.name !== 'todo_write')) return true;
+  }
+  return true;
+}
 
 /** A test that was red before this request is no fault of the work, and the user hears about it from DROPs. */
 function oldFailureLabel(session, t, message) {
@@ -1054,7 +1065,7 @@ async function verifyCompletion(session, t, message) {
   await selfCheckFindings(session, t, findings, images);
   await mcpLookFindings(session, t, findings, images);
   uiAndPlanFindings(session, t, replyText, findings);
-  integrationFindings(session, t, findings);
+  await integrationFindings(session, t, findings);
   planFollowUpFindings(session, t, findings);
   askedFindings(session, t, findings);
   weakTestFindings(session, t, findings);
@@ -1077,6 +1088,9 @@ async function verifyCompletion(session, t, message) {
     givenUpLabel(session, t, message, replyText);
     return null;
   }
+  // The evidence check counts its own repeats: a model that is told four times to run a check does run it.
+  run.ignored = msg === run.lastNudgeMsg && !msg.includes('[DROPs evidence check]') && !workedSince(session) ? (run.ignored || 0) + 1 : 0;
+  if (run.ignored >= MAX_IGNORED) { capLabels(session, t, message); return null; }
   run.nudges++;
   run.lastNudgeMsg = msg;
   msg += WHOLE_ANSWER;

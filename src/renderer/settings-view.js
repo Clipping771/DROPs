@@ -203,7 +203,7 @@ window.SettingsView = (() => {
 
     // ---------- the water ----------
     const pen = sea.getContext('2d');
-    let W = 0, H = 0, level = 0, u = [], v = [], T = 0, frame = 0, energy = 0;
+    let W = 0, H = 0, level = 0, u = [], v = [], T = 0, frame = 0, energy = 0, rest = 0;
     function size() {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       W = scroller.clientWidth; H = scroller.clientHeight;
@@ -250,9 +250,14 @@ window.SettingsView = (() => {
         energy = most > .1 ? 1 : 0;
       }
       paintSea();
-      if (page.isConnected && !calm() && document.hasFocus() && scroller.scrollTop < level + 40) frame = requestAnimationFrame(run);
+      const drop = /** @type {HTMLElement | null} */ ($('.set-orb .droplet-svg', page));
+      if (drop) drop.style.transform = calm() ? '' : `translateY(${window.Water.hover(T)}px)`;
+      if (!page.isConnected || calm() || !document.hasFocus() || scroller.scrollTop >= level + 40) return;
+      // As on Home: a wave as often as the screen can, still water 30 times a second.
+      if (energy) frame = requestAnimationFrame(run);
+      else rest = window.setTimeout(() => { rest = 0; wake(); }, 1000 / 30);
     }
-    function wake() { if (!frame && page.isConnected) frame = requestAnimationFrame(run); }
+    function wake() { clearTimeout(rest); rest = 0; if (!frame && page.isConnected) frame = requestAnimationFrame(run); }
     let py = 0;
     scroller.addEventListener('pointermove', (e) => { const y = e.clientY - scroller.getBoundingClientRect().top; if (Math.abs(y - level + scroller.scrollTop) < 24) poke(e.clientX, Math.max(-1, Math.min(1, (y - py) * .09))); py = y; });
     window.addEventListener('focus', wake, on);
@@ -265,7 +270,7 @@ window.SettingsView = (() => {
       paint, go, shut,
       /** After an Escape: true when it only closed the open choice or ended the search. */
       back: () => { if (shut(true)) return true; if (ask.value && document.activeElement === ask) { ask.value = ''; seek(); return true; } return false; },
-      stop: () => { listeners.abort(); resized.disconnect(); themed.disconnect(); filled.disconnect(); cancelAnimationFrame(frame); clearTimeout(aimT); },
+      stop: () => { listeners.abort(); resized.disconnect(); themed.disconnect(); filled.disconnect(); cancelAnimationFrame(frame); clearTimeout(rest); clearTimeout(aimT); },
     };
   }
   return { pick, flip, field, say, mount };

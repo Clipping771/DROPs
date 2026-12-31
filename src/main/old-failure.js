@@ -59,9 +59,8 @@ function undoIn(copy, root, files) {
 }
 
 /** Whether a test file reads, directly or through others, something this request changed. */
-function touches(root, file, edited) {
-  const cg = require('./codegraph');
-  const g = cg.buildGraph(root, { cache: false }), rel = file.toLowerCase();
+function touches(g, file, edited) {
+  const cg = require('./codegraph'), rel = file.toLowerCase();
   if (![...g.files].some((f) => f.toLowerCase() === rel)) return true; // not known: no proof
   return edited.some((f) => f.toLowerCase() === rel || cg.dependents(g, f, 12).some(([by]) => by.toLowerCase() === rel));
 }
@@ -82,7 +81,9 @@ async function failedBefore(session, run, { command, output, signal }) {
   const names = [fs.realpathSync.native(root), fs.realpathSync(root), root].map(plain);
   const rel = (file) => { for (const b of names) if (file.toLowerCase().startsWith(b.toLowerCase() + '/')) return file.slice(b.length + 1); return path.isAbsolute(file) ? '' : file; };
   try {
-    if (now.some((t) => !rel(t.file) || touches(root, rel(t.file), edited))) return null;
+    if (now.some((t) => !rel(t.file))) return null;
+    const g = await require('./codegraph').links(root, true);
+    if (now.some((t) => touches(g, rel(t.file), edited))) return null;
     const before = await runBefore(session, run, commands[0], turn, signal);
     return before && now.every((t) => before.some((b) => b.name === t.name && b.why === t.why)) ? [...new Set(now.map((t) => t.name))] : null;
   } catch { return null; }

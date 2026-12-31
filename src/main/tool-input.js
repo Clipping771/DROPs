@@ -12,6 +12,8 @@ const OTHER_NAMES = {
   command: ['cmd', 'script', 'commandline'],
   pattern: ['query', 'regex', 'search', 'glob_pattern'],
   todos: ['items', 'tasks', 'list'],
+  from: ['source', 'src', 'old_path', 'source_path'],
+  to: ['destination', 'dest', 'new_path', 'destination_path'],
 };
 const SAME_WORD = { done: 'completed', complete: 'completed', finished: 'completed', doing: 'in_progress', active: 'in_progress', started: 'in_progress', working: 'in_progress', todo: 'pending', not_started: 'pending', open: 'pending' };
 

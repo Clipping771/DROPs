@@ -1,5 +1,7 @@
 // Ollama provider: local models, fully offline. Uses Ollama's native /api/chat (NDJSON streaming).
 const crypto = require('crypto');
+const { parseToolJson, extractTextToolCalls } = require('./text-calls');
+const { realTool } = require('./tool-names');
 const os = require('os');
 const { withLiveContext } = require('./provider-context');
 const { timeoutPolicy, createStreamWatchdog, isRemote } = require('./provider-timeout');
@@ -75,125 +77,6 @@ const RECOMMENDED = [
 function validPullName(name) {
   return typeof name === 'string' && name.length <= 160 && !/\s/.test(name)
     && /^(?:[a-z\d][a-z\d._-]*\/)*[a-z\d][a-z\d._-]*(?::[a-z\d][a-z\d._-]*)?$/i.test(name);
-}
-
-function escapeControlCharsInJsonStrings(str) {
-  let out = '';
-  let inStr = false;
-  let esc = false;
-  for (let i = 0; i < str.length; i++) {
-    const ch = str[i];
-    if (esc) { out += ch; esc = false; continue; }
-    if (ch === '\\' && inStr) { out += ch; esc = true; continue; }
-    if (ch === '"') { inStr = !inStr; out += ch; continue; }
-    if (inStr && ch === '\n') { out += '\\n'; continue; }
-    if (inStr && ch === '\r') { out += '\\r'; continue; }
-    if (inStr && ch === '\t') { out += '\\t'; continue; }
-    out += ch;
-  }
-  return out;
-}
-
-const { CUT_OFF } = require('./tool-input');
-function parseToolJson(raw) {
-  if (!raw || typeof raw !== 'string' || !raw.trim()) return {};
-  try {
-    return JSON.parse(raw);
-  } catch {
-    const cleaned = raw.trim()
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/, '')
-      .replace(/,\s*([}\]])/g, '$1');
-    try { return JSON.parse(cleaned); } catch { /* continue repair */ }
-    const escaped = escapeControlCharsInJsonStrings(cleaned).replace(/,\s*([}\]])/g, '$1');
-    try { return JSON.parse(escaped); } catch { /* continue truncated brace repair */ }
-    let repaired = escaped;
-    let inStr = false, esc = false;
-    const stack = [];
-    for (let i = 0; i < repaired.length; i++) {
-      const ch = repaired[i];
-      if (esc) { esc = false; continue; }
-      if (ch === '\\' && inStr) { esc = true; continue; }
-      if (ch === '"') { inStr = !inStr; continue; }
-      if (inStr) continue;
-      if (ch === '{') stack.push('}');
-      else if (ch === '[') stack.push(']');
-      else if ((ch === '}' || ch === ']') && stack.length && stack[stack.length - 1] === ch) stack.pop();
-    }
-    const cut = inStr; // the text itself was cut: closing it would run half a command or write half a file
-    if (inStr) repaired += '"';
-    repaired = repaired.replace(/,\s*$/, '');
-    while (stack.length) repaired += stack.pop();
-    const input = JSON.parse(repaired);
-    if (cut && input && typeof input === 'object' && !Array.isArray(input)) input[CUT_OFF] = true;
-    return input;
-  }
-}
-
-const TAGGED = /<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|(?=<tool_call>)|$)/gi;
-// <function=read_file><parameter=path>a.js</parameter></function>, and the same with <invoke name="…">
-const NAMED = /<(?:function=|invoke name=["'])([\w.-]+)["']?>([\s\S]*?)<\/(?:function|invoke)>/gi;
-const PARAMETER = /<parameter(?:=| name=["'])([\w.-]+)["']?>([\s\S]*?)<\/parameter>/gi;
-const SAYS_CALL = /<tool_call>|<function=|<invoke name=|\[TOOL_CALLS\]/i;
-
-/** The calls one JSON text holds: { name, arguments }, { function: { name, arguments } }, or a list of them. */
-function jsonCalls(raw) {
-  let parsed;
-  try { parsed = parseToolJson(raw); } catch { return []; }
-  const calls = (Array.isArray(parsed) ? parsed : [parsed]).map((one) => {
-    const name = one?.name || one?.function?.name, cut = one?.[CUT_OFF];
-    let args = one?.arguments ?? one?.input ?? one?.parameters ?? one?.function?.arguments ?? {};
-    if (typeof args === 'string') { try { args = parseToolJson(args); } catch { return null; } }
-    if (!name || typeof name !== 'string') return null;
-    return { name: name.trim(), input: { ...(args && typeof args === 'object' ? args : {}), ...(cut ? { [CUT_OFF]: true } : {}) } };
-  });
-  return calls.every(Boolean) ? calls : [];
-}
-
-function namedCalls(raw) {
-  const calls = [];
-  for (const [, name, body] of raw.matchAll(NAMED)) {
-    const input = {};
-    // One line break belongs to the tag on each side; indentation belongs to the text.
-    for (const [, key, value] of body.matchAll(PARAMETER)) input[key] = value.replace(/^\r?\n/, '').replace(/\r?\n$/, '');
-    calls.push({ name, input });
-  }
-  return calls;
-}
-
-/**
- * Tool calls that a small model wrote into its answer instead of sending them: <tool_call> with JSON or with
- * <function=…>, <invoke name=…>, [TOOL_CALLS], or an answer that is nothing but the JSON of a call.
- * @param {string} text
- * @param {string[]} [known] the tools that were offered; outside <tool_call> only these are taken for calls
- */
-function extractTextToolCalls(text, known = []) {
-  const src = String(text || '');
-  const calls = [];
-  const offered = (list) => list.length > 0 && list.every((c) => known.includes(c.name));
-  // An answer that is only JSON, also inside one fence.
-  const whole = src.trim().replace(/^```(?:json|tool_call|tool_code)?\s*\n([\s\S]*?)\n\s*```$/i, '$1').trim();
-  if (/^[[{]/.test(whole) && /"name"\s*:/.test(whole)) {
-    const found = jsonCalls(whole);
-    if (offered(found) && !found.some((c) => c.input[CUT_OFF])) return { calls: found, cleanedText: '' };
-  }
-  if (!SAYS_CALL.test(src)) return { calls, cleanedText: src };
-  const rest = src.replace(TAGGED, (full, body) => {
-    const found = /<function=|<invoke name=/i.test(body) ? namedCalls(body) : jsonCalls(body);
-    if (!found.length) return full;
-    calls.push(...found);
-    return '';
-  });
-  // Without <tool_call> around it, only what ends the answer is a call: a quoted page or an example in a code block
-  // ("write <function=…> like this") is something to read.
-  const tail = rest.match(/(?:\s*(?:<\/?(?:function_calls|tool_calls?)>|<(?:function=|invoke name=["'])[\w.-]+["']?>(?:(?!<(?:function=|invoke name=))[\s\S])*?<\/(?:function|invoke)>))+\s*$/i)?.[0]
-    || rest.match(/\[TOOL_CALLS\]\s*(?:\[[\s\S]*\]|\{[\s\S]*\})\s*$/)?.[0] || '';
-  const before = rest.slice(0, rest.length - tail.length);
-  const inCodeBlock = (before.match(/```/g) || []).length % 2 === 1;
-  const found = !tail || inCodeBlock ? [] : /^\s*\[TOOL_CALLS\]/i.test(tail) ? jsonCalls(tail.replace(/^\s*\[TOOL_CALLS\]\s*/i, '')) : namedCalls(tail);
-  const cleaned = offered(found) ? before : rest;
-  if (offered(found)) calls.push(...found);
-  return { calls, cleanedText: calls.length ? cleaned.replace(/<\/?(?:function_calls|tool_calls?)>/gi, '').trim() : src };
 }
 
 // Downloads a model; onProgress({ status, completed, total }).
@@ -341,6 +224,7 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
         throw Object.assign(new Error(`Ollama error ${r.status}: ${t.slice(0, 300)}${/does not support tools/i.test(t) ? ' — pick a model with tool support (e.g. qwen3, llama3.1, mistral-nemo).' : ''}`), { status: r.status });
       }
     }
+    const offered = tools.map((t) => t.name);
     const content = [];
     let textIdx = -1, thinkIdx = -1, usage = {}, doneReason = null, reportedModel;
     let done;
@@ -367,7 +251,7 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
           try { args = parseToolJson(args); }
           catch { throw new Error(`Malformed tool call JSON from ${model}`); }
         }
-        const block = { type: 'tool_use', id: 'ol_' + crypto.randomBytes(6).toString('hex'), name: tc.function?.name, input: args };
+        const block = { type: 'tool_use', id: 'ol_' + crypto.randomBytes(6).toString('hex'), name: realTool(tc.function?.name, offered), input: args };
         content.push(block);
         const index = content.length - 1;
         emit('block-start', { index, blockType: 'tool_use', name: block.name, id: block.id });
@@ -397,7 +281,7 @@ async function streamTurn({ baseUrl: rawUrl, model, system, messages, tools = []
     if (!content.some((b) => b.type === 'tool_use')) {
       for (const b of content) {
         if (b.type !== 'text') continue;
-        const { calls, cleanedText } = extractTextToolCalls(b.text, tools.map((t) => t.name));
+        const { calls, cleanedText } = extractTextToolCalls(b.text, offered);
         if (calls.length) {
           b.text = cleanedText;
           for (const c of calls) {

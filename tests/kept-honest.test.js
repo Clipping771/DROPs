@@ -134,3 +134,23 @@ test('the rules about tests do not stand in the way of ordinary requests and com
   for (const real of ['node --test', 'npm run build && node --test', 'echo start && jest', 'node check.js']) assert.ok(!g.cannotFail(real), real);
   for (const fake of ['exit 0', 'echo ok', 'jest || true', 'echo a && echo b']) assert.ok(g.cannotFail(fake), fake);
 });
+
+test('a message the model answers twice with words alone is not sent a third time; one it works on is', { timeout: 120_000 }, async () => {
+  const real = providers.callModel;
+  const play = async (answer) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-ignored-')); let i = 0;
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"x","scripts":{"test":"node --test"}}');
+    providers.callModel = async () => { const content = i++ ? answer(i) : [{ type: 'tool_use', id: 'w', name: 'write_file', input: { path: 'a.js', content: 'exports.a = 1;\n' } }]; return { content, model: 'f', stop_reason: content[0].type === 'text' ? 'end_turn' : 'tool_use', usage: {} }; };
+    const data = { id: `ig-${Math.random()}`, title: 'x', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
+    const agent = new AgentSession(data, { send() {}, save() {}, getSettings: () => ({ completionAudit: false, crossModelGate: false, designReview: false, evidenceCheck: false, qaAgent: false, uiCheck: false, lessons: false }), getApiKey: () => 'x', getGeminiKey: () => null });
+    try {
+      await agent.send('write a.js with a', { model: 'cp_x:some:30b', effort: 'low', mode: 'yolo' });
+      return { back: data.messages.filter((m) => m.role === 'user' && Array.isArray(m.content) && m.content.some((b) => /^\[DROPs verification guard\]/.test(b.text || ''))).length, end: JSON.stringify(data.messages.at(-1).content) };
+    } finally { providers.callModel = real; agent.dispose(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  };
+  const idle = await play((i) => [{ type: 'text', text: `It is finished, version ${i}.` }]);
+  assert.equal(idle.back, 2, idle.end);
+  assert.match(idle.end, /sent back 2 times|not (?:done or )?(?:checked|verified)/, 'the user is told');
+  const busy = await play((i) => (i % 2 ? [{ type: 'text', text: `It is finished, version ${i}.` }] : [{ type: 'tool_use', id: `r${i}`, name: 'edit_file', input: { path: 'a.js', old_string: /** @type {any} */ (i === 2 ? 'a = 1' : `a = ${i - 2}`), new_string: `a = ${i}` } }]));
+  assert.ok(busy.back > 2, `work goes on: ${busy.back}`);
+});

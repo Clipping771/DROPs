@@ -233,3 +233,24 @@ test('codegraph.checkAllProblemsAsync detects JSON syntax errors alongside TS/JS
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the links of a project come from the worker in the app: the window does not stand still while they are read', async () => {
+  const { spawnSync } = require('node:child_process'), root = project(), data = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-links-'));
+  const local = await cg.links(root);
+  assert.deepEqual(cg.dependents(local, 'lib/db.ts', 1).map(([f]) => f), ['app/api/users/[id]/route.ts', 'lib/auth.ts']);
+  // Every caller inside a run asks for the links; a graph built in the window's own process fails this script.
+  const run = spawnSync(process.execPath, ['-e', `
+    const m = ${JSON.stringify(path.join(__dirname, '../src/main'))}, cg = require(m + '/codegraph');
+    require(m + '/storage-queue').enable(${JSON.stringify(data)}, { dataDir: ${JSON.stringify(data)} });
+    const glob = require('fast-glob'), sync = glob.sync; let here = 0; glob.sync = (...a) => { here++; return sync(...a); };
+    const { AgentSession } = require(m + '/agent');
+    (async () => {
+      const run = { cross: { baseline: new Set(), before: [], gen: 0 } };
+      await AgentSession.prototype.captureTsBaseline.call({ data: { projectDir: ${JSON.stringify(root)} }, settings: () => ({}) }, run, 'lib/db.ts');
+      console.log(JSON.stringify({ here, files: [...run.cross.baseline].sort() })); process.exit(0);
+    })();`], { encoding: 'utf8', timeout: 60000, env: { ...process.env, DROPS_USER_DIR: data } });
+  const said = JSON.parse(run.stdout.trim().split('\n').at(-1) || '{}');
+  assert.equal(said.here, 0, run.stderr);
+  assert.ok(said.files.includes('lib/db.ts') && said.files.includes('lib/auth.ts'), JSON.stringify(said));
+  for (const dir of [root, data]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});

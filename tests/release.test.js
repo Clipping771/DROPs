@@ -310,3 +310,21 @@ test('tagged releases run the reusable CI before building publishable artifacts'
   assert.match(release, /build:\s+needs: quality/);
   assert.match(release, /release:\s+needs: build/);
 });
+
+test('a sudden end: a computer that was switched off is no fault, and a report says when DROPs last worked and whether it froze', () => {
+  const crash = require('../src/main/crash'), data = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-crash-')), flag = path.join(data, 'crashes', 'running.flag');
+  const start = (bootedAt) => crash.init({ dataDir: data, appVersion: '1', hookProcess: false, bootedAt }), hour = 3_600_000, now = Date.now();
+  start(now - 5 * hour);
+  assert.ok(JSON.parse(fs.readFileSync(flag, 'utf8')).alive >= now);
+  fs.writeFileSync(flag, JSON.stringify({ at: now - 3 * hour, alive: now - 2 * hour }));
+  assert.equal(start(now - hour), null, 'the computer started after the last sign of life');
+  fs.writeFileSync(flag, JSON.stringify({ at: now - 3 * hour, alive: now - 2 * hour, froze: { at: now - 2 * hour, ms: 9000 } }));
+  const report = JSON.parse(fs.readFileSync(start(now - 5 * hour), 'utf8'));
+  assert.equal(report.kind, 'unclean-exit');
+  assert.equal(report.details.lastAliveAt, new Date(now - 2 * hour).toISOString());
+  assert.match(report.message, /standing still for 9 seconds/);
+  crash.cleanExit();
+  assert.equal(fs.existsSync(flag), false);
+  assert.deepEqual([crash.stoodStill(8000, 7500), crash.stoodStill(8 * hour, 200), crash.stoodStill(300, 300)], [true, false, false], 'a freeze, a night asleep, a normal beat');
+  fs.rmSync(data, { recursive: true, force: true });
+});
