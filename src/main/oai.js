@@ -4,7 +4,8 @@
 // The OpenAI SDK is large (~0.6 s to load); require it on first use so start-up stays fast.
 let _openaiPkg;
 function openaiSdk() { if (!_openaiPkg) { _openaiPkg = require('openai'); } return _openaiPkg.default || _openaiPkg; }
-const { parseToolJson, extractTextToolCalls } = require('./ollama');
+const { parseToolJson, extractTextToolCalls } = require('./text-calls');
+const { realTool } = require('./tool-names');
 const { withLiveContext } = require('./provider-context');
 const { timeoutPolicy, isOwnServer, createStreamWatchdog, sdkTransport } = require('./provider-timeout');
 
@@ -259,6 +260,7 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
 
     if (params.reasoning_effort) (compat[pid] ||= {}).effortTaken = true;
     watchdog.onHeaders();
+    const offered = tools.map((t) => t.name);
     const content = [];
     let textIdx = -1, thinkIdx = -1, usage = {}, finish = null;
     let reportedModel;
@@ -292,12 +294,12 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
           const key = tc.index ?? calls.size;
           let c2 = calls.get(key);
           if (!c2) {
-            content.push({ type: 'tool_use', id: tc.id || `oa_${Date.now().toString(36)}_${key}`, name: tc.function?.name || '', input: {} });
+            content.push({ type: 'tool_use', id: tc.id || `oa_${Date.now().toString(36)}_${key}`, name: realTool(tc.function?.name || '', offered), input: {} });
             c2 = { blockIndex: content.length - 1, args: '' };
             calls.set(key, c2);
             emit('block-start', { index: c2.blockIndex, blockType: 'tool_use', name: content[c2.blockIndex].name, id: content[c2.blockIndex].id });
           }
-          if (tc.function?.name && !content[c2.blockIndex].name) content[c2.blockIndex].name = tc.function.name;
+          if (tc.function?.name && !content[c2.blockIndex].name) content[c2.blockIndex].name = realTool(tc.function.name, offered);
           if (tc.function?.arguments) { c2.args += tc.function.arguments; emit('input-delta', { index: c2.blockIndex, partial: tc.function.arguments }); }
         }
       }
@@ -320,7 +322,7 @@ async function streamOnce({ model, system, messages, tools, effort, signal, emit
     if (!content.some((b) => b.type === 'tool_use')) {
       for (const b of content) {
         if (b.type !== 'text') continue;
-        const { calls: extracted, cleanedText } = extractTextToolCalls(b.text, tools.map((t) => t.name));
+        const { calls: extracted, cleanedText } = extractTextToolCalls(b.text, offered);
         if (extracted.length) {
           b.text = cleanedText;
           for (const c of extracted) {

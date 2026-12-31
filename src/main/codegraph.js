@@ -185,6 +185,19 @@ function buildGraph(root, { cache = false } = {}) {
   return graph;
 }
 
+/**
+ * Which file imports which, for callers in the window's process: reading a large project takes seconds, so in the app a
+ * worker does it. The texts of the files stay there.
+ * @returns {Promise<{ files: Set<string>, importedBy: Map<string, Set<string>> }>}
+ */
+function links(root, fresh = false) {
+  return require('./storage-queue').code('links', [root, fresh], () => linksNow(root, fresh));
+}
+function linksNow(root, fresh = false) {
+  const { files, importedBy } = buildGraph(root, { cache: !fresh });
+  return { files, importedBy };
+}
+
 /** Files that depend on `file`, level by level (1 = imports it directly). */
 function dependents(g, file, depth = 3) {
   const seen = new Map([[file, 0]]);
@@ -949,4 +962,4 @@ function buildWorkspaceGraph(roots = [], opts = {}) {
   };
 }
 
-module.exports = { getCachedGraph, buildGraph, buildWorkspaceGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, typeCheckAsync, checkAllProblemsAsync, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };
+module.exports = { getCachedGraph, links, linksNow, buildGraph, buildWorkspaceGraph, invalidateGraph, dependents, cycles, impactReport, importsOf, resolveImport, symbolUses, tsSymbolReferences, findReferences, typeCheck, typeCheckAsync, checkAllProblemsAsync, planRenameSymbol, searchCode, semanticSearch, graphMap, _graphCacheSize: () => graphCache.size };

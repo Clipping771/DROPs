@@ -639,18 +639,6 @@ function createBitController(ctx) {
   handle('bit:doctor', (root) => {
     try { return require('../bit/reliability').runBitDoctor(projectRoot(root || getCurrentProject())); } catch (e) { return { ok: false, error: e.message }; }
   });
-  handle('bit:dashboard', (root) => {
-    try { return require('../bit/notifier').buildBitDashboard(projectRoot(root || getCurrentProject())); } catch (e) { return { error: e.message }; }
-  });
-  handle('bit:weeklyReport', (root) => {
-    try { return require('../bit/notifier').generateWeeklyReport(projectRoot(root || getCurrentProject())); } catch (e) { return { error: e.message }; }
-  });
-  handle('bit:feedback', (root, payload) => {
-    try { return require('../bit/learning').recordFeedback(projectRoot(root || getCurrentProject()), /** @type {any} */ (payload || {})); } catch (e) { return { error: e.message }; }
-  });
-  handle('bit:inbox', (root) => {
-    try { return require('../bit/maintenance').listInboxTasks(projectRoot(root || getCurrentProject())); } catch (e) { return { error: e.message }; }
-  });
   const verificationFile = (root) => path.join(root, '.bit', 'desktop-verification.json');
 
   function selectedTest(config) {
@@ -758,12 +746,6 @@ function createBitController(ctx) {
       pollBitWatch();
       return { ok: true };
     } catch (e) { return { ok: false, error: e.message }; }
-  });
-  handle('bit:proposals', (root) => {
-    try {
-      const p = projectRoot(root || getCurrentProject());
-      return require('../bit/planner').loadProposals(path.join(p, '.bit', 'proposals'));
-    } catch { return []; }
   });
   let hasGit = false;
   /** What is still missing before Bit can write a fix, in words. */

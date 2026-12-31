@@ -38,3 +38,10 @@ test('the window can only ask for what it uses: no channel without a caller, non
   registerFeatureIpc({ handle: (ch) => channels.push(ch), store: {}, getCurrentProject: () => null, pickFolder: async () => null });
   assert.deepEqual(channels.filter((ch) => /^(?:ssh|chrome|debug):/.test(ch)), []);
 });
+
+test('every channel of the main process has a door in preload: a feature nobody can reach is not kept', () => {
+  const dir = path.join(__dirname, '../src/main'), preload = fs.readFileSync(path.join(dir, 'preload.js'), 'utf8');
+  const channels = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).flatMap((f) => [...fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/^\s*handle\(\s*'([\w-]+:[\w-]+)'/gm)].map((m) => m[1]));
+  assert.ok(channels.length > 150, 'the list was read');
+  assert.deepEqual(channels.filter((ch) => !preload.includes(`'${ch}'`)), []);
+});

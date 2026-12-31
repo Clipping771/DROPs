@@ -115,7 +115,7 @@ The comparison records fixture hashes, paired pass counts, improvements and regr
 - `src/main/lsp.js`, `codegraph.js`: JSON-RPC stdio LSP client & project symbol graph
 - `src/main/providers.js`, `gemini.js`, `oai.js`, `ollama.js`: model providers, Auto routing, OpenRouter cost tracking
 - `src/main/tools.js`, `shell.js`, `guards.js`: tools (`apply_patch`, etc.), shell, sandbox, security, prefix approvals
-- `src/main/async-runner.js`, `mcp.js`, `git.js`, `context.js`, `report.js`: async job queue, MCP client, git/worktrees, repo map, exports
+- `src/main/mcp.js`, `git.js`, `context.js`, `report.js`: MCP client, git/worktrees, repo map, exports
 - `src/cli.js`: headless CLI (`--jsonl`, `--resume`) · `bench/`: benchmark + SWE-bench adapter · `tests/`: test suite
 - `src/renderer/`: UI (Monaco `Ctrl+K`, Interactive Browser, Terminal, Plan Cards)
 

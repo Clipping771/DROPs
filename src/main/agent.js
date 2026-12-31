@@ -270,7 +270,7 @@ class AgentSession {
       const root = this.data.projectDir;
       const rel = path.relative(root, path.resolve(root, String(editPath))).replace(/\\/g, '/');
       if (!rel || rel.startsWith('..') || run.cross.baseline.has(rel)) return;
-      const g = cg.buildGraph(root, { cache: true });
+      const g = await cg.links(root);
       if (!g.files.has(rel)) { run.cross.baseline.add(rel); return; } // a new file has no "before"
       const targets = [rel, ...cg.dependents(g, rel, 2).map(([f]) => f)].filter((f) => !run.cross.baseline.has(f)).slice(0, 30);
       run.cross.before.push(...guards.diagnosticLines(await cg.typeCheckAsync(root, targets, signal)));
@@ -1015,8 +1015,9 @@ class AgentSession {
       // Work that failed or is not finished has its own next step on the result card.
       const settled = !['failed', 'unfinished', 'stopped'].includes(endTurn?.result?.state || '');
       if (settled && !isCleanup && (edited.length > 0 || fs.existsSync(path.join(this.data.projectDir, 'package.json')))) {
-        setImmediate(() => {
+        setImmediate(async () => {
           try {
+            const graph = await require('./codegraph').links(this.data.projectDir);
             const hotspots = require('./heal').getHotspotFiles(this.data.projectDir);
             const preds = require('./predict').suggestNext({
               projectDir: this.data.projectDir,
@@ -1026,6 +1027,7 @@ class AgentSession {
               plan: this.data.plan || null,
               level: this.settings().predictLevel || 'L1',
               hotspots,
+              graph,
             });
             if (preds.length) this.emit('predict-ready', { prediction: preds[0], alternatives: preds.slice(1) });
           } catch { /* predictive suggestions are best-effort */ }

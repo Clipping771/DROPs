@@ -6,14 +6,14 @@ const plainWords = (text) => String(text || '').normalize('NFC').toLowerCase().r
 const oneOf = (list) => new RegExp(`^(?:${plainPatterns(list)})$`, 'u');
 const plainPatterns = (list) => list.map((x) => x.normalize('NFC')).join('|');
 /** Said around the point: politeness, "yes", "now", "the work", "the plan". Without a verb they start nothing. */
-const FILLERS = new Set(['please plz pls now ok okay okey yes yeah yep sure hae ha haa hya hyan ji accha acha achha vai bhai bro then tahole ekhon akhon kaj kajta kaj-ta kajti ta ti the',
-  'work job task plan planta planti this that it just so and to ar r sir boss tumi apni amar হ্যাঁ হ্যা জি জ্বি আচ্ছা ওকে ভাই এখন কাজ কাজটা কাজটি প্ল্যান প্ল্যানটা পরিকল্পনা পরিকল্পনাটা তাহলে তুমি আর'].join(' ').normalize('NFC').split(' '));
+const FILLERS = new Set(['please plz pls now hm hmm hmmm ok okay okey yes yeah yep sure hae ha haa hya hyan ji accha acha achha vai bhai bro then tahole ekhon akhon kaj kajta kaj-ta kajti ta ti the',
+  'work job task plan planta planti this that it just so and to ar r sir boss tumi apni amar হ্যাঁ হ্যা হুম জি জ্বি আচ্ছা ওকে ভাই এখন কাজ কাজটা কাজটি প্ল্যান প্ল্যানটা পরিকল্পনা পরিকল্পনাটা তাহলে তুমি আর'].join(' ').normalize('NFC').split(' '));
 const YES = oneOf(['.*(?:^| )(?:ok|okay|okey|yes|yeah|yep|sure|hae|haa?|hya|hyan|ji|accha|acha|achha|thik ache|thik ase|হ্যাঁ|হ্যা|জি|জ্বি|আচ্ছা|ঠিক আছে|ওকে)(?: .*)?']);
 const GO_ON = oneOf(['continue(?: (?:koro?|koren|korun|korte thako|working|with|from there|where you left off))?', 'resume(?: koro?)?', 'proceed', 'go on', 'keep (?:going|working|at)', 'carry on', 'move on', 'next(?: step)?', 'finish(?: up| rest| remaining| everything| all)?', '(?:do|complete) (?:rest|remaining|everything|all)',
   '(?:cha|ca)l(?:iy|i|y)e (?:jao|ja|jan|jaw|jaben|geo)', '(?:cha|ca)l(?:ao|aw|a|an)', '(?:cha|ca)lat[ei] thak(?:o|en|un)', 'kort[ei] thak(?:o|en|un)', 'egiye (?:jao|ja|jan|jaw)', 'agao', '(?:tar|er) ?por(?: ki)?', '(?:(?:tham|them)(?:o|ba|iyo|io) na ?)?choluk', '(?:tham|them)(?:o|ba|iyo|io) na', '(?:baki|rest)(?: ?(?:gula|gulo|tuku|shob|sob|ta))*(?: (?:o|e))?(?: (?:shesh |sesh )?(?:koro?|koren|korun|kore (?:dao|den|felo)))?', '(?:sh|s)esh (?:koro?|koren|korun|kore (?:dao|den|felo))', 'taratari(?: koro?)?',
   'চালিয়ে (?:যাও|যা|যান|যাবেন)', 'চালাও', 'চালান', 'চালু রাখো', '(?:চালাতে|করতে) থাক(?:ো|েন|ুন)', 'এগিয়ে (?:যাও|যান)', 'কন্টিনিউ(?: কর(?:ো|েন|ুন))?', '(?:বাকি|বাকিটা|বাকিটুকু|বাকিগুলো|বাকিগুলা)(?: সব)?(?: (?:শেষ )?(?:কর(?:ো|েন|ুন)|করে (?:দাও|দেন|ফেলো)))?', 'শেষ (?:কর(?:ো|েন|ুন)|করে (?:দাও|দেন|ফেলো))']);
 /** Agreement to what was just proposed: the request stays the same, but only an approved plan may start from it. */
-const DO_IT = oneOf(['do', 'do so', 'go ahead', 'start', 'begin', 'kor', 'koro', 'koren', 'korun', 'kore (?:dao|den|felo)', '(?:abar |again )?(?:sh|s)uru (?:koro?|koren|korun|kore (?:dao|den))', 'start again', 'abar(?: koro?)?', 'again',
+const DO_IT = oneOf(['go', "let(?:'s| us|s) go", '(?:abar )?(?:chol(?:o|en|un)|chalo)', '(?:ja|jeta) (?:ja )?(?:korar|dorkar|lage|(?:valo|bhalo)(?: mone)?(?: hoy| lage)?)(?: dorkar)? (?:koro?|koren|korun)', '(?:আবার )?চল(?:ো|েন|ুন)', 'do', 'do so', 'go ahead', 'start', 'begin', 'kor', 'koro', 'koren', 'korun', 'kore (?:dao|den|felo)', '(?:abar |again )?(?:sh|s)uru (?:koro?|koren|korun|kore (?:dao|den))', 'start again', 'abar(?: koro?)?', 'again',
   'কর', 'কর(?:ো|েন|ুন)', 'করে (?:দাও|দেন|ফেলো)', '(?:আবার )?শুরু (?:কর(?:ো|েন|ুন)|করে (?:দাও|দেন))', 'আবার(?: কর(?:ো|েন|ুন))?']);
 
 /**

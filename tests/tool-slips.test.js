@@ -72,3 +72,65 @@ test('an edit with copied line numbers or "&lt;" finds its place; a table of num
     await assert.rejects(after('     9\tnot there', '     9\tnew'), /old_string not found/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// The ways other model families write a call. Before 2027-01-01 nine of seventeen were shown as text and never done.
+test('a call in the way of another model family is done, not shown as text', () => {
+  const want = [{ name: 'read_file', input: { path: 'a.js' } }], args = '{"path":"a.js"}';
+  const ways = {
+    llama: '<|python_tag|>read_file(path="a.js")', llamaJson: `<|python_tag|>{"name":"read_file","parameters":${args}}<|eom_id|>`,
+    call: `read_file(${args})`, python: '[read_file(path="a.js")]', singleQuotes: "{'name': 'read_file', 'arguments': {'path': 'a.js'}}",
+    gemma: '```tool_code\nread_file(path="a.js")\n```', gemmaPlain: "I look at it first.\n\nread_file(path='a.js')",
+    react: `Thought: I need the file.\nAction: read_file\nAction Input: ${args}`, glm: '<tool_call>read_file\n<arg_key>path</arg_key>\n<arg_value>a.js</arg_value>\n</tool_call>',
+    deepseek: `<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>read_file\n\`\`\`json\n${args}\n\`\`\`<｜tool▁call▁end｜><｜tool▁calls▁end｜>`,
+    deepseek31: `<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>read_file<｜tool▁sep｜>${args}<｜tool▁call▁end｜><｜tool▁calls▁end｜>`,
+    kimi: `<|tool_calls_section_begin|><|tool_call_begin|>functions.read_file:0<|tool_call_argument_begin|>${args}<|tool_call_end|><|tool_calls_section_end|>`,
+    gptOss: `<|channel|>commentary to=functions.read_file <|constrain|>json<|message|>${args}<|call|>`, minimax: '<minimax:tool_call>\n<invoke name="read_file">\n<parameter name="path">a.js</parameter>\n</invoke>\n</minimax:tool_call>',
+    granite: `<|tool_call|>[{"name":"read_file","arguments":${args}}]`, phi: `functools[{"name":"read_file","arguments":${args}}]`, cline: '<read_file>\n<path>a.js</path>\n</read_file>',
+    toolArgs: `{"tool":"read_file","args":${args}}`, afterWords: `I read the file first.\n\n\`\`\`json\n{"name":"read_file","arguments":${args}}\n\`\`\``, otherName: `<tool_call>{"name":"Read","arguments":${args}}</tool_call>`,
+  };
+  const lost = Object.entries(ways).filter(([, text]) => JSON.stringify(calls(text)) !== JSON.stringify(want)).map(([way]) => way);
+  assert.deepEqual(lost, []);
+  assert.equal(extractTextToolCalls(ways.afterWords, KNOWN).cleanedText, 'I read the file first.');
+  assert.deepEqual(calls('write_file(path="a.py", content="""def f():\n    return "x"\n""")')[0].input, { path: 'a.py', content: 'def f():\n    return "x"\n' });
+});
+
+test('text that only looks like a call of another family is left alone', () => {
+  for (const text of ['Use it like this:\n\n```json\n{"name":"shell","arguments":{"command":"rm x"}}\n```', 'For example:\n\nshell(command="rm x")', 'Call shell(command="rm x") when you are done.',
+    'shell(command="rm x")\n\nThis would delete the file.', '```js\nshell({"command":"rm x"})\n```', 'shell(command=get_command())', 'shell(command="rm x', '<p>\n<b>hello</b>\n</p>', "{'name': 'shop', 'version': 1}", 'console.log("hi")',
+    '```\nAction: shell\nAction Input: {"command":"rm x"}\n```']) assert.deepEqual(extractTextToolCalls(text, KNOWN), { calls: [], cleanedText: text }, text);
+});
+
+test('the tool names of other programs reach the right tool, and only an offered one', () => {
+  const { realTool } = require('../src/main/tool-names'), all = tools.definitions().map((t) => t.name);
+  for (const [said, real] of Object.entries({ Read: 'read_file', bash: 'shell', Bash: 'shell', create_file: 'write_file', Edit: 'edit_file', str_replace: 'edit_file', LS: 'list_dir', TodoWrite: 'todo_write', MultiEdit: 'multi_edit',
+    'functions.read_file': 'read_file', ReadFile: 'read_file', 'read-file': 'read_file', run_terminal_cmd: 'shell', grep_search: 'grep', read_file: 'read_file' })) assert.equal(realTool(said, all), real, said);
+  assert.equal(realTool('bash', ['read_file']), 'bash', 'a tool that was not offered is not opened by another name');
+  assert.equal(realTool('mcp__blender__Read', all), 'mcp__blender__Read');
+  assert.equal(realTool('make_coffee', all), 'make_coffee');
+  assert.equal(realTool('bash', ['bash', 'shell']), 'bash');
+});
+
+test('a wrong tool name sent over the wire comes out as the real tool, from both kinds of server', async () => {
+  const http = require('node:http');
+  const server = http.createServer((req, res) => {
+    req.resume();
+    if (req.url.endsWith('/api/chat')) return res.end(`${JSON.stringify({ model: 'm', message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'Read', arguments: { file_path: 'a.js' } } }] }, done: true, done_reason: 'stop' })}\n`);
+    if (!req.url.endsWith('/chat/completions')) { res.setHeader('content-type', 'application/json'); return res.end('{}'); }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    const piece = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model: 'm', choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
+    piece({ role: 'assistant', tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'bash', arguments: '{"command":"ls"}' } }] });
+    piece({}, 'tool_calls');
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise((done) => { server.listen(0, '127.0.0.1', () => done()); });
+  try {
+    const url = `http://127.0.0.1:${/** @type {any} */ (server.address()).port}`, defs = tools.definitions(new Set(['read_file', 'shell'])), seen = [];
+    const settings = { ollamaUrl: url, customProviders: [{ id: 'cp_w', label: 'W', baseURL: `${url}/v1`, models: ['m'] }] };
+    const deps = { getSettings: () => settings, getApiKey: () => 'x', getGeminiKey: () => null };
+    for (const model of ['cp_w:m', 'ollama:m']) {
+      const answer = await require('../src/main/providers').callModel({ model, system: 's', messages: [{ role: 'user', content: 'go' }], tools: defs, maxTokens: 100, signal: new AbortController().signal, deps, state: {}, emit: (type, e) => { if (type === 'block-start' && e.name) seen.push(e.name); } });
+      seen.push(answer.content.find((b) => b.type === 'tool_use')?.name);
+    }
+    assert.deepEqual(seen.filter(Boolean), ['shell', 'shell', 'read_file', 'read_file']);
+  } finally { server.closeAllConnections(); server.close(); }
+});

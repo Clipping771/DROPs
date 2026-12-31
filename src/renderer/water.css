@@ -55,7 +55,6 @@ body.is-home .thread-wrap { position: absolute; inset: 0; pointer-events: none; 
 body.is-home .hero:not([hidden]) { position: absolute; inset: 0; display: block; max-width: none; margin: 0; pointer-events: none; }
 .hero :is(.hero-greet-1, .hero-greet-2) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); } /* the message field says it */
 .hero-orb-slot { position: absolute; z-index: 1; left: 0; right: 0; top: var(--sky, 210px); height: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; } .hero-orb-slot .droplet-orb.is-hero { zoom: var(--orb, 1); }
-@keyframes orb-float { 50% { transform: translateY(-5px); } }
 .is-hero .droplet-glow { -webkit-mask-image: linear-gradient(transparent 14%, #000 48%); mask-image: linear-gradient(transparent 14%, #000 48%); } /* the light ends before the title bar would cut it */
 .no-orb .hero-orb-slot { display: none; }
 body.is-home .hero-connect-btn { position: absolute; z-index: 4; left: 50%; top: calc(var(--level, 420px) + 74px); margin: 0; transform: translateX(-50%); pointer-events: auto; background: var(--bg-elev); color: var(--text); }

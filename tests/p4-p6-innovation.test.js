@@ -9,8 +9,6 @@ const os = require('os');
 
 const { verifyProof } = require('../src/main/proof-engine');
 const { registerFailureRule, checkContentViolations, loadRules } = require('../src/main/never-again');
-const { generatePostmortem } = require('../src/main/postmortem');
-
 test('P4 Proof Engine: validates static & test verification layers', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-proof-test-'));
 
@@ -65,27 +63,6 @@ test('P5 Never-Again Engine: intercepts recurrent forbidden patterns and produce
   const passed = runTest();
   assert.equal(passed.status, 0);
   assert.match(passed.stdout, /NAR-001/);
-
-  fs.rmSync(tmpDir, { recursive: true, force: true });
-});
-
-test('P6 Postmortem Engine: generates detailed incident root-cause document', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-pm-test-'));
-
-  const pmPath = generatePostmortem(tmpDir, {
-    incidentId: 'INC-99',
-    fingerprint: 'fp-auth-failure',
-    failuresCount: 3,
-    errorSummary: 'Authentication token expiration failed to refresh',
-    attemptedFixes: ['Retry with stale token', 'Force reset session'],
-    suggestedStrategy: 'Upgrade OAuth provider SDK and handle HTTP 401 cleanly',
-  });
-
-  assert.ok(fs.existsSync(path.join(tmpDir, pmPath)));
-  const content = fs.readFileSync(path.join(tmpDir, pmPath), 'utf8');
-  assert.ok(content.includes('INC-99'));
-  assert.ok(content.includes('fp-auth-failure'));
-  assert.ok(content.includes('3'));
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });

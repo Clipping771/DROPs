@@ -144,3 +144,15 @@ Read this first in every new session.
 - Light mode sends a false "tests pass" and a "done" with nothing written back once, then says it under the answer.
 - Not covered: a script that changes tests without naming them, an expected value bent inside a test file, and wishes in prose that name nothing.
 - Not measured: the effect with a real model.
+
+## Calls of other model families, and what was left of the audit (2027-01-01)
+
+- Tool calls written as text are read in the ways of Llama, Gemma, GLM, DeepSeek, Kimi, gpt-oss, MiniMax, Granite, Phi, Cline and ReAct too (`text-calls.js`): 20 of 20 in the test. A call counts only at the end of the answer, with an offered tool, and not in an example. Names of other programs (`Read`, `bash`, `create_file`) become the real tool before permissions look at them (`tool-names.js`).
+- A large TypeScript project: at the first edit the window stood still for 1.71 s with 5,000 files, now 0.54 s; reading the links between files is done by the worker (`codegraph.links`). A JavaScript project did not have this (0.17 s). What is left is the compiler's list of errors, thousands in the made-up project.
+- A message the model answers twice with words alone is not sent a third time; before it could be eight. The evidence check keeps its own four.
+- "abar cholo", "hmm koro", "okay go", "ja korar kor", "ja valo mone hoy koro" mean go on.
+- Settings drew its water 165 times a second; still water is now drawn 30 times, the drop with it.
+- Sudden ends: signing out or shutting Windows down counted as a crash. A report now says when DROPs last worked and whether it stood still before. The cause of the 15 old reports is not proven, except one freeze in the Windows log.
+- A film that cannot be made says why. The failure of 2026-12-31 did not come back in 5 tries with the browser slowed 20 to 160 times; its cause is not known.
+- Removed: 32 channels without a door and 8 files nothing used, with their 8 tests. A test now fails when a channel has no door. `ssh-remote`, `debugger`, `chrome-bridge` and `drops-bridge` stay, as decided before.
+- Not measured: the effect with a real model. The Mac was only tested by the checks on GitHub.

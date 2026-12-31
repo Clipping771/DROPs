@@ -9,6 +9,7 @@ const CODE = {
   repoMap: (...args) => require('./context').repoMap(...args),
   searchCode: (...args) => require('./codegraph').searchCode(...args),
   impactReport: (...args) => require('./codegraph').impactReport(...args),
+  links: (...args) => require('./codegraph').linksNow(...args),
   typeCheck: (...args) => require('./codegraph').typeCheckAsync(...args),
   codeChanged: (root) => require('./codegraph').invalidateGraph(root),
 };
