@@ -5627,12 +5627,13 @@ test('Settings: writing finds the setting in every page and fold, a switch says 
   await win.waitForSelector('.settings-page', { state: 'detached' });
   // Many models open as a list with a field to search it.
   await win.evaluate(async () => { S.settings = await window.drops.setSettings({ customProviders: [{ id: 'cp_many', label: 'Many', baseURL: 'http://127.0.0.1:9/v1', models: Array.from({ length: 16 }, (_, i) => `m${i + 1}`) }] }); await reloadModels(true); Panels.openSettings(); });
+  await resizeWindow(1440, 677); // as low as the window of a small Mac
   // The page glides to show the whole list. A mouse button held a little longer comes up over something else then: the list stays.
-  await win.evaluate(() => { document.querySelector('.set-scroll').scrollTop = 0; });
+  const top = await win.evaluate(() => { document.querySelector('#setModel').scrollIntoView({ behavior: 'instant', block: 'end' }); return document.querySelector('.set-scroll').scrollTop; });
   const at = await win.locator('#setModel').boundingBox();
   await win.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
   await win.mouse.down();
-  await win.waitForFunction(() => document.querySelector('.set-scroll').scrollTop > 60, null, { timeout: 5000 });
+  await win.waitForFunction((from) => document.querySelector('.set-scroll').scrollTop > from + 60, top, { timeout: 5000 });
   await win.mouse.up();
   assert.ok(await win.isVisible('.set-open .set-find'), 'a slow click leaves the list open');
   await win.fill('.set-open .set-find', 'haiku claude');
