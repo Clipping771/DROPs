@@ -153,6 +153,6 @@ Read this first in every new session.
 - "abar cholo", "hmm koro", "okay go", "ja korar kor", "ja valo mone hoy koro" mean go on.
 - Settings drew its water 165 times a second; still water is now drawn 30 times, the drop with it.
 - Sudden ends: signing out or shutting Windows down counted as a crash. A report now says when DROPs last worked and whether it stood still before. The cause of the 15 old reports is not proven, except one freeze in the Windows log.
-- A film that cannot be made says why. The failure of 2026-12-31 did not come back in 5 tries with the browser slowed 20 to 160 times; its cause is not known.
+- A film that cannot be made says why. The failure of 2026-12-31 did not come back in 5 tries, 4 of them with the browser slowed 20 to 160 times; its cause is not known.
 - Removed: 32 channels without a door and 8 files nothing used, with their 8 tests. A test now fails when a channel has no door. `ssh-remote`, `debugger`, `chrome-bridge` and `drops-bridge` stay, as decided before.
 - Not measured: the effect with a real model. The Mac was only tested by the checks on GitHub.

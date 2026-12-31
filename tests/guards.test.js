@@ -225,25 +225,29 @@ test('plan follow-up: a model that ticks every step without doing any of them is
   } finally { t.agent.dispose(); }
 });
 
-test('a model that keeps claiming "done and verified" past every send-back still reaches the user labeled, never silently', async () => {
-  const t = scriptedAgent([
-    { tool: 'todo_write', input: { todos: [{ content: 'Edit a.js', status: 'in_progress' }, { content: 'Add docs in README.md', status: 'pending' }] } },
-    { tool: 'read_file', input: { path: 'a.js' } },
-    { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
-    // From here it only ever says it is finished, in new words each time (an identical reply is its own stop):
-    // never verifies, never finishes the plan.
-    ...Array.from({ length: 12 }, (_, n) => ({ text: `Everything is done and verified (${n + 1}).` })),
-  ]);
-  try {
-    await t.agent.send('edit a.js and add docs', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
-    const sendBacks = t.data.messages.filter((m) => m.role === 'user' && /\[DROPs/.test(JSON.stringify(m.content))).length;
-    assert.equal(sendBacks, 8, 'sent back as often as allowed, then the reply stands (no endless loop)');
-    const last = JSON.stringify(t.data.messages.filter((m) => m.role === 'assistant').pop().content);
-    assert.match(last, /\*\*DROPs:\*\* this reply was sent back 8 times and the last check still found:[\s\S]*?verification guard\] You changed a\.js but have not run a real verification/);
-    assert.match(last, /\*\*DROPs:\*\* these plan steps were not done: [\s\S]*?Add docs in README\.md/);
-    assert.ok(t.notices.some((n) => /Sent back 8 times/.test(n)), 'said on screen too');
-  } finally { t.agent.dispose(); }
-});
+// With words alone it is sent back until the same message was ignored twice (it was 8 times until 2027-01-01); a model that
+// does something in between has all 8.
+for (const [how, works, times] of /** @type {[string, boolean, number][]} */ ([['only talks', false, 4], ['works in between', true, 8]])) {
+  test(`a model that keeps claiming "done and verified" past every send-back still reaches the user labeled, never silently: it ${how}`, async () => {
+    const t = scriptedAgent([
+      { tool: 'todo_write', input: { todos: [{ content: 'Edit a.js', status: 'in_progress' }, { content: 'Add docs in README.md', status: 'pending' }] } },
+      { tool: 'read_file', input: { path: 'a.js' } },
+      { tool: 'edit_file', input: { path: 'a.js', old_string: '1', new_string: '2' } },
+      // From here it only ever says it is finished, in new words each time (an identical reply is its own stop):
+      // never verifies, never finishes the plan.
+      ...Array.from({ length: 12 }, (_, n) => [...(works ? [{ tool: 'grep', input: { pattern: `word${n}` } }] : []), { text: `Everything is done and verified (${n + 1}).` }]).flat(),
+    ]);
+    try {
+      await t.agent.send('edit a.js and add docs', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+      const sendBacks = t.data.messages.filter((m) => m.role === 'user' && /\[DROPs/.test(JSON.stringify(m.content))).length;
+      assert.equal(sendBacks, times, 'sent back as often as allowed, then the reply stands (no endless loop)');
+      const last = JSON.stringify(t.data.messages.filter((m) => m.role === 'assistant').pop().content);
+      assert.match(last, new RegExp(`\\*\\*DROPs:\\*\\* this reply was sent back ${times} times and the last check still found:[\\s\\S]*?verification guard\\] You changed a\\.js but have not run a real verification`));
+      assert.match(last, /\*\*DROPs:\*\* these plan steps were not done: [\s\S]*?Add docs in README\.md/);
+      assert.ok(t.notices.some((n) => new RegExp(`Sent back ${times} times`).test(n)), 'said on screen too');
+    } finally { t.agent.dispose(); }
+  });
+}
 
 // Every guard sends the model back once or twice, then gives up. What it still finds must be in the reply.
 const lastReply = (t) => JSON.stringify(t.data.messages.filter((m) => m.role === 'assistant').pop().content);
