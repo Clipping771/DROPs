@@ -72,7 +72,7 @@ test('a window whose process ended is loaded again, but not for ever', async () 
 
 test('a task without a limit does not read as "may cost 0 dollars"', () => {
   const ui = fs.readFileSync(path.join(__dirname, '../src/renderer/settings-ui.js'), 'utf8');
-  assert.match(ui, /placeholder="any amount of"'\)\} dollars/);
+  assert.match(ui, /num\('setMaxCost', .*placeholder="No limit"', 'dollars'/);
   assert.match(ui, /val\('#setMaxCost', s\.maxCostPerTask \|\| ''\)/);
   assert.match(ui, /val\('#setMaxTok', s\.maxTokensPerTask \|\| ''\)/);
 });

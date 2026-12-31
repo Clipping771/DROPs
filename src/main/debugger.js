@@ -168,10 +168,12 @@ async function startPythonDebug({ projectDir = '', file = '', args = [], pythonB
   });
 
   await new Promise((resolve, reject) => {
-    const t = setTimeout(() => resolve(outBuf), 4000);
+    // Going on without the first prompt would give every later question the answer of the one before.
+    const t = setTimeout(() => { promptWaiter = null; child.kill(); reject(new Error('The Python debugger did not start within 30 seconds.')); }, 30_000);
     if (/\(Pdb\)\s*$/.test(outBuf)) { clearTimeout(t); resolve(outBuf); return; }
     promptWaiter = (txt) => { clearTimeout(t); resolve(txt); };
     child.once('error', (err) => { clearTimeout(t); reject(err); });
+    child.once('exit', () => { clearTimeout(t); reject(new Error(`The Python debugger ended before it started: ${outBuf.trim().slice(-300)}`)); });
   });
   outBuf = '';
 

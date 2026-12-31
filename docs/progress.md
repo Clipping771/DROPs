@@ -163,3 +163,14 @@ Nemotron 3 Ultra saved a render in Blender; DROPs attached it and the server end
 enabled"). Two places answered "does this model see?" differently, and the retry without the picture wanted a status number,
 which an error inside a stream does not have. Now there is one answer, a text model gets a description (with a Gemini key) or
 words only, helpers that edit too, and a refusal is known by its words. Such a chat goes on when it is continued.
+
+## Settings, clear for someone new (2027-01-01)
+
+The owner found the sentences of Settings beautiful but confusing. The approved quiet look (`DROPs-Settings-Quiet.html`) is now the
+real one: one page at a time, and every setting has its name, what it means, and a switch, a choice, a list or a field.
+
+- How freely DROPs works is a line with four places; Agent shows the way of a task, with a switched-off check struck through; Privacy shows what stays and what goes to the model; Appearance shows an example that changes at once.
+- Allowed and forbidden commands are signs that can be added and taken away. Expert settings are folded; a wrong entry in a fold opens it. The search goes through all pages and folds.
+- No setting was dropped, and reading and saving are as before. All texts have Bangla; a test draws the pages and names every text without it.
+- Found on the way: a Python that needed more than 4 seconds to start gave the debugger every answer one question late. It is waited for now (30 s), and its end is reported. The test for still water took a slow computer's wave for still water; repaired too.
+- Not checked: with a real new user, and on a Mac by hand.
