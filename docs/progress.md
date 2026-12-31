@@ -134,3 +134,13 @@ Read this first in every new session.
 - Checked and already there: edits refuse a file that changed since it was read; Full Auto refuses commands that wipe a folder, the home folder or a disk; sign-in, progress and lost connections of MCP servers.
 - Not known: why the game time stood still in the glm run of the ball game. It does move behind other windows (measured twice), so the try-out moves the frames itself.
 - Not measured: a live model building a Unity game with this. Hooks have five events, fewer than Claude Code.
+
+## Work that only looks verified (2027-01-01)
+
+- Six weaknesses of the audit of 2026-12-31, each with a test in `tests/kept-honest.test.js` that failed on `9062d07`. New: `test-guard.js`.
+- Tests from before the request that were deleted, emptied, skipped or thinned out: asked about once, then named on the card, which is not "verified". The same for a test script that cannot fail and for test files with nothing in them.
+- "Do not change the tests" is held by DROPs itself, for edits and for commands that name a test file; new test files are allowed.
+- "code e haat dio na, shudhu bujhao" and similar words count as "answer only". Things ordered by name in plain sentences are tracked like a list.
+- Light mode sends a false "tests pass" and a "done" with nothing written back once, then says it under the answer.
+- Not covered: a script that changes tests without naming them, an expected value bent inside a test file, and wishes in prose that name nothing.
+- Not measured: the effect with a real model.

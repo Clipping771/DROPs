@@ -1908,3 +1908,19 @@ test('browser: gotoExplicit backs off when waitForLoadState resolves immediately
   assert.deepEqual(res, { ok: true });
   assert.ok(calls >= 2);
 });
+
+// Seen once in a full test run with a busy processor: neither kind of film could be opened, and the user got an error.
+test('a film that could not be made is tried once more in a fresh page', async () => {
+  const { record } = require('../src/main/browser-video');
+  const play = async (fails) => {
+    let pages = 0;
+    const cdp = { on: (_name, take) => take({ data: 'AAAA', sessionId: 1 }), send: async () => {}, detach: async () => {} };
+    const page = { context: () => ({ newCDPSession: async () => cdp }), viewportSize: () => ({ width: 100, height: 100 }) };
+    const browser = { newContext: async () => ({ close: async () => {}, newPage: async () => ({ evaluate: async () => { if (++pages <= fails) throw new Error('This browser could not make a film that plays.'); return { ext: '.webm', data: 'QUJD', width: 160, height: 160 }; } }) }) };
+    return { film: await record({ browser, page, seconds: 1 }).catch((e) => e), pages };
+  };
+  const once = await play(1), never = await play(9);
+  assert.equal(String(once.film.data), 'ABC');
+  assert.ok(never.film instanceof Error);
+  assert.equal(never.pages, 2, 'not again and again');
+});

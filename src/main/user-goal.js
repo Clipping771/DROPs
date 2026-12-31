@@ -13,6 +13,9 @@ function noteLater(data, text) {
   if (data.lastUserGoal?.planOnly && require('./turn-guards').continuationKind(said)) planAgreed(data.lastUserGoal);
   if (said.length <= 4) return; // "ok", "yes": an answer, not a change to the task
   const goal = data.lastUserGoal ||= { text: '', at: Date.now() };
+  const tests = require('./test-guard');
+  if (tests.wantsTestsKept(said)) goal.keepTests = true;
+  else if (goal.keepTests && tests.mayChangeTests(said)) goal.keepTests = false;
   goal.later = [...(goal.later || []), pinRequest(said, MAX_CHARS)].slice(-MAX_MESSAGES);
 }
 
@@ -95,14 +98,26 @@ const NO_CHANGE = [
   /\b(?:do not|don['’]t|without)\s+(?:chang(?:e|ing)|edit(?:ing)?|modify(?:ing)?|touch(?:ing)?)\s+(?:anything|any (?:code|files?)|the code|my code)\b(?!\s+(?:else|other|outside|in|about|except|more|unless|that|which|yet|until))/i,
   /(?<!\b(?:onno|onnno|ar|aar|baki|r)\s)\b(?:kichu|kisu|kichui|kisui|kono\s*kichu|code)\s+(?:bodla(?:be|ba|bo|bi|ben|io|iyo|yo|o)|(?:change|edit|fix|thik)\s+(?:koro|korba|korbe|korben|korbi|korio|koiro|koris))\s+(?:na|nah)\b/i,
   /(?<!(?:অন্য|আর|বাকি)\s)(?:কিছু|কিছুই|কোড)\s+(?:বদলা|পাল্টা|(?:পরিবর্তন|চেঞ্জ|এডিট|ঠিক)\s+কর)[\p{L}\p{M}]*\s+না(?![\p{L}\p{M}])/iu,
+  // "code e haat dio na", "kono file touch koro na", "kono change korba na", "no changes", "কোডে হাত দিও না"
+  /(?<!\b(?:onno|onnno|ar|aar|baki|r)\s)\b(?:code|(?:kono|kichu|any)\s*(?:file|code|kichu)?|[\w/-]+\.\w{1,4})\s*(?:e|te|ta|er)?\s+(?:haat|hat)\s+(?:di|de|la)\w*\s+(?:na|nah)\b/i,
+  /(?<!\b(?:onno|onnno|ar|aar|baki|r)\s)\b(?:code|kono\s+(?:file|code)|kichu)\s*(?:e|te|ta)?\s+(?:(?:touch|modify|update|poriborton)\s+(?:kor|koi)\w*|dhor\w*)\s+(?:na|nah)\b/i,
+  /\bkono\s+(?:change|edit|poriborton)\s+(?:kor|koi)\w*\s+(?:na|nah)\b/i,
+  /\bno (?:code )?(?:changes?|edits?)\s*(?:[.!,;]|$)/i,
+  /(?<!(?:অন্য|আর|বাকি)\s)(?:কোডে|কিছুতে|কোনো ফাইলে|কোন ফাইলে)\s+হাত\s+(?:দি|দে)[\p{L}\p{M}]*\s+না(?![\p{L}\p{M}])/iu,
+  /(?:কোনো|কোন)\s+(?:পরিবর্তন|চেঞ্জ|এডিট)\s+(?:কর|কো)[\p{L}\p{M}]*\s+না(?![\p{L}\p{M}])/iu,
 ];
+// "Just explain how it works", "shudhu bujhao", "শুধু ব্যাখ্যা করো": an explanation and nothing else.
+const JUST_EXPLAIN = /^\s*(?:please\s+|can you\s+)?(?:just|only)\s+(?:explain|describe|tell me)\b|\b(?:shudhu|sudhu|shudu|sudu|kebol|khali)\s+(?:amake\s+)?(?:bujh?a\w*|bujhiye|explain|bolo|bolen|byakkha)\b|(?:শুধু|কেবল)\s+(?:আমাকে\s+)?(?:বুঝ|বোঝ|ব্যাখ্যা|বলো|বলেন)/iu;
 const ASKS = /\?|\b(?:why|what|how|where|which|explain|tell|show|check|review|find|look|keno|kno|ki|karon|bolo|bol|dekho|dekhao|janao|bujhao)\b|কেন|কী|কি|কারণ|বলো|বল|দেখ|জানাও|বুঝ/iu;
 const ORDERS = /(?:^|[.!?\n]\s*)(?:(?:please|then|and|now)\s+)*(?:add|create|make|build|implement|write|update|change|fix|refactor|rename|remove|delete)\b|\b(?:banao|banaw|add koro|thik kore|fix kore)\b|বানাও|ঠিক করে/iu;
+
+// "login thik koro", "button ta lal koro": work is wanted beside the explanation.
+const BANGLISH_ORDER = /\b(?!(?:explain|check|review|byakkha|touch|describe|bornona)\b)\w+\s+koro\b(?!\s+(?:na|nah)\b)|\b(?:likho|banao|bosao|lagao)\b(?!\s+(?:na|nah)\b)|(?:ঠিক|লাল|যোগ|তৈরি)\s+করো(?!\s+না)/iu;
 
 /** Whether the user only wants an answer, and nothing in the project may change. */
 function wantsNoChange(text) {
   const said = String(text || '');
-  return said.length < 6000 && NO_CHANGE.some((r) => r.test(said)) && ASKS.test(said) && !ORDERS.test(said.replace(/\b(?:do not|don['’]t)\s+\w+/gi, ''));
+  return said.length < 6000 && (JUST_EXPLAIN.test(said) || (NO_CHANGE.some((r) => r.test(said)) && ASKS.test(said))) && !ORDERS.test(said.replace(/\b(?:do not|don['’]t)\s+\w+/gi, '')) && !BANGLISH_ORDER.test(said);
 }
 
 /** The user has agreed to the plan: "do not write code yet" is over, and no helper may still read it. */

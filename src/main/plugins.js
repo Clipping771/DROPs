@@ -131,7 +131,7 @@ function readRegistry(dataDir) {
 function writeRegistry(dataDir, reg) {
   assertUnlinkedDataSubdir(dataDir, 'plugins', 'plugins');
   fs.mkdirSync(pluginsRoot(dataDir), { recursive: true });
-  fs.writeFileSync(registryFile(dataDir), JSON.stringify(reg, null, 2), 'utf8');
+  require('../bit/reliability').atomicWriteFile(registryFile(dataDir), JSON.stringify(reg, null, 2));
 }
 
 function readManifest(sourceDir) {
