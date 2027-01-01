@@ -71,8 +71,8 @@ function createToasts({ BrowserWindow, ipcMain, screen, isDark, getOwner }) {
       toast.onReply(reply);
       return;
     }
-    remove(id);
-    if (action === 'open') toast.onOpen();
+    // Opening one is looking at DROPs: waiting for the window's focus left the others lying there when Windows gave none.
+    if (action === 'open') { close(); toast.onOpen(); } else remove(id);
   });
 
   function open() {
