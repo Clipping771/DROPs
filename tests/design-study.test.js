@@ -15,6 +15,20 @@ function chat(answer = JSON.stringify(BRIEF), messages = [user('ekta Table banao
 const PICTURE = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AA==' } };
 const look = async () => ({ image: PICTURE, titles: ['Electric Standing Desk 140 x 70cm'] });
 
+test('a plan that says the opposite of the order does not replace it: the own words go with the plan and with the last look', async () => {
+  const wrong = { ...BRIEF, thing: 'village road scene', asked: ['bekano = curved', 'lal = red'], avoid: ['a curved road'] };
+  const s = chat(JSON.stringify(wrong), [user('gramer rasta banao, bekano, lal matir')]);
+  const told = await study.before(s, {}, hit(), { model: 'm', look, build: true });
+  for (const text of [told.text, study.checkNote(s.data)]) {
+    assert.match(text, /own words[^\n]*\n"gramer rasta banao, bekano, lal matir"/, text);
+    assert.match(text, /Asked for: bekano = curved; lal = red/, text);
+  }
+  assert.doesNotMatch(told.text, /kit\.spots/, 'no picture, nothing to read off');
+  const own = chat(JSON.stringify(wrong), [{ role: 'user', content: [{ type: 'text', text: 'eirokom gram banao' }, PICTURE] }]);
+  assert.match((await study.before(own, {}, hit(), { model: 'm', look, build: true })).text, /kit\.spots first[\s\S]*kit\.land/);
+  assert.match(s.asked[0].messages[0].content[0].text, /"asked"[\s\S]*"must"/, 'the order is read before the plan is made');
+});
+
 test('the first building step of a new thing waits: the need, real designs and the craft come first', async () => {
   const s = chat(), run = {};
   const told = await study.before(s, run, hit(), { model: 'm', look });

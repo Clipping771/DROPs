@@ -189,6 +189,7 @@ public static class DropsScene
         }
         RenderSettings.ambientMode = AmbientMode.Skybox; RenderSettings.fog = true; RenderSettings.fogMode = FogMode.ExponentialSquared; RenderSettings.fogDensity = 0.003f; RenderSettings.fogColor = new Color(0.74f, 0.77f, 0.8f);
         var cam = new GameObject("Main Camera").AddComponent<Camera>(); cam.tag = "MainCamera"; cam.transform.SetPositionAndRotation(V(d.eye), Quaternion.LookRotation(V(d.look), V(d.up))); cam.fieldOfView = d.fov; cam.nearClipPlane = 0.05f; cam.farClipPlane = 1200; cam.allowHDR = true; cam.gameObject.AddComponent<AudioListener>();
+        Soften(cam, dir);
         // A player stands where the picture is taken from, if there is ground below: then the scene can be walked through.
         Physics.SyncTransforms(); RaycastHit floor; var eye = cam.transform.position;
         if (Physics.Raycast(eye, Vector3.down, out floor, 60) && floor.normal.y > 0.6f)
@@ -201,6 +202,17 @@ public static class DropsScene
         if (!EditorBuildSettings.scenes.Any(s => s.path == to)) EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(to, true) }.Concat(EditorBuildSettings.scenes).ToArray();
         AssetDatabase.SaveAssets(); Debug.Log("DROPS_SCENE " + to + ": " + (d.objs.Length - missing) + " objects, " + meshes.Count + " meshes, " + mats.Count + " materials, " + missing + " without mesh");
         cam.transform.position = eye; Picture(cam, "Art/" + d.name + "-unity.png", 1920, 1080); EditorSceneManager.OpenScene(to);
+    }
+    // Blender softens bright light in its pictures, Unity cuts it off at white: a sky as bright as in Blender burned out.
+    static void Soften(Camera cam, string dir)
+    {
+        const string core = ", Unity.RenderPipelines.Core.Runtime", urp = ", Unity.RenderPipelines.Universal.Runtime";
+        Type profile = Type.GetType("UnityEngine.Rendering.VolumeProfile" + core), volume = Type.GetType("UnityEngine.Rendering.Volume" + core), tones = Type.GetType("UnityEngine.Rendering.Universal.Tonemapping" + urp), extra = Type.GetType("UnityEngine.Rendering.Universal.UniversalAdditionalCameraData" + urp);
+        if (profile == null || volume == null || tones == null || extra == null) return;
+        var p = ScriptableObject.CreateInstance(profile); AssetDatabase.CreateAsset(p, dir + "/Materials/Light.asset");
+        var tone = (ScriptableObject)profile.GetMethod("Add", new[] { typeof(Type), typeof(bool) }).Invoke(p, new object[] { tones, true }); tone.name = "Tonemapping"; var mode = tones.GetField("mode").GetValue(tone); var value = mode.GetType().GetProperty("value"); value.SetValue(mode, Enum.Parse(value.PropertyType, "Neutral")); AssetDatabase.AddObjectToAsset(tone, p);
+        var v = new GameObject("Light and colour").AddComponent(volume); volume.GetProperty("isGlobal").SetValue(v, true); volume.GetField("sharedProfile").SetValue(v, p);
+        var c = cam.GetComponent(extra); if (!c) c = cam.gameObject.AddComponent(extra); extra.GetProperty("renderPostProcessing").SetValue(c, true);
     }
     public static void Picture(Camera cam, string path, int w, int h)
     {

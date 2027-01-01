@@ -245,14 +245,20 @@ test('what stands in the scene is told by DROPs: all at first, then only what ch
   assert.match(standsNote(run), /open_scene[\s\S]*Light/); assert.equal(standsNote({}), ''); assert.equal(standsNote(undefined), '');
 });
 
-test('a picture far from the wanted one is not the end while it still gets better: sent back once, never for a good or stuck one', () => {
+test('a picture far from the wanted one is not the end while it still gets better: never for a good one or one where everything was tried', () => {
   const { like, likeNote } = require('../src/main/craft-3d');
-  const after = (...scores) => { const run = {}; for (const n of scores) like(run, `In the picture: sky\n${n} of 100 like the wanted picture in colour and light. Biggest differences: bottom left: wanted green`); return run; };
-  const run = after(40, 49); assert.match(likeNote(run), /49 of 100[\s\S]*bottom left: wanted green/); assert.equal(likeNote(run), '', 'once');
+  const PLACED = 'If a height is not that of the real thing (a door is 2 m), change eye height or lens, not the points.';
+  const after = (...scores) => { const run = {}; like(run, PLACED); for (const n of scores) like(run, `In the picture: sky\n${n} of 100 like the wanted picture in colour and light. Biggest differences: bottom left: wanted green`); return run; };
+  const run = after(40, 49); assert.match(likeNote(run), /49 of 100[\s\S]*bottom left: wanted green/); assert.equal(likeNote(run), '', 'not again before something was tried');
+  const more = (run, n) => { like(run, `${n} of 100 like the wanted picture in colour and light. Biggest differences: top`); return likeNote(run); };
+  assert.match(more(run, 56), /56 of 100/, 'it helped: on'); assert.match(more(run, 60), /60 of 100/); assert.equal(more(run, 65), '', 'three times at most');
   assert.match(likeNote(after(40)), /40 of 100/, 'one try is no try');
   assert.equal(likeNote(after(50, 49, 50)), '', 'stuck: more of the same helps nobody');
   assert.equal(likeNote(after(60, 78)), ''); assert.equal(likeNote({}), '');
   assert.equal(likeNote(after(20, 30, 40, 45, 50, 55)), '', 'six pictures are enough');
+  const back = {}; for (const n of [57, 66, 64, 64]) like(back, `${n} of 100 like the wanted picture in colour and light. Biggest differences: top`);
+  const said = likeNote(back); assert.match(said, /best was 66/, 'a step back is named'); assert.match(said, /kit\.spots/, 'colours are stuck, the places were never tried');
+  assert.match(more(back, 58), /best was 66/, 'worse than before is no end as long as the places are untried'); like(back, PLACED); assert.equal(more(back, 58), '', 'now everything was tried');
 });
 
 test('a large scene is kept as a copy by DROPs itself, now and then, and an empty Blender hears where it is', async () => {
@@ -392,6 +398,53 @@ print('RESULT ' + json.dumps(R))
   assert.ok(R.wall[1] < 1.1 * R.wall[0], `a pale wall where the wanted picture has trees does not turn green: ${R.wall}`);
   assert.doesNotMatch(r.stdout, /Hen_\w+: \d separate pieces/, 'the kit says nothing against its own hen');
   assert.ok(R.green > 0.2 && R.green < 0.42, `still green: ${R.green}`);
+});
+
+test('in a real Blender: kit.spots tells where the things of a picture stand, and they land there in the next picture', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-spots-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
+  fs.writeFileSync(path.join(dir, 'run.py'), String.raw`
+import sys, os, json, bpy
+D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D); import drops_kit as kit
+bpy.ops.wm.read_factory_settings(use_empty=True); kit.HOME = D; R = {}
+try: kit.view('a.png')
+except ValueError as e: R['none'] = str(e)
+kit.land('Ground', (120, 120), hills=0); m = kit.surface('Stuff', (.5, .5, .5), px=64, wear=0)
+g = kit.spots({'Pole_L': (.1, .8, .1), 'Pole_R': (.7, .7, .3), 'Cloud': (.5, .4)}, horizon=.6, eye=(0, -24, 1.7)); R['got'] = g
+for n in ('Pole_L', 'Pole_R'): x, y, h = g[n]; kit.box(n, (.3, .3, h), (x, y, h / 2), material=m)
+bpy.data.images.new('w', 64, 36).save(filepath=D + '/wanted.png'); R['said'] = kit.view('b.png', like='wanted.png', res=(320, 180), samples=4); cam = bpy.data.objects['Scene_Camera']; R['eye'] = [round(c, 1) for c in cam.location]
+print('RESULT ' + json.dumps(R))
+`);
+  const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
+  const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
+  assert.match(R.none, /needs eye and target/); assert.deepEqual(Object.keys(R.got), ['Pole_L', 'Pole_R']); assert.match(r.stdout, /Cloud: its foot at 0\.4 is not under the horizon/); assert.deepEqual(R.eye, [0, -24, 1.7], 'the picture is taken from there');
+  for (const [name, ...want] of [['Pole_L', 0.1, 0.8, 0.1], ['Pole_R', 0.7, 0.7, 0.3]]) {
+    const at = new RegExp(`${name} \\(([\\d.-]+), ([\\d.-]+), ([\\d.-]+)\\)`).exec(R.said); assert.ok(at, R.said);
+    want.forEach((w, i) => assert.ok(Math.abs(Number(at[i + 1]) - w) < 0.04, `${name}: ${at[0]} instead of ${want}`));
+  }
+});
+
+test('in a real Blender: a tree has leaves cut out of a picture, few faces, and a wood stands closed on the ground', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-wood-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
+  fs.writeFileSync(path.join(dir, 'run.py'), String.raw`
+import sys, os, json, bpy
+D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D); import drops_kit as kit
+bpy.ops.wm.read_factory_settings(use_empty=True); kit.HOME = D; R = {}
+kit.land('Ground', (120, 80), hills=0.5); kit.tree('T', 8, (0, -10, 0)); m = bpy.data.objects['T_Leaves']; R['faces'] = len(m.data.polygons)
+p = next(n for n in m.active_material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'); im = p.inputs['Alpha'].links[0].from_node.image; a = list(im.pixels)[3::4]; R['clear'] = sum(1 for v in a if v < .5) / len(a)
+R['n'] = kit.wood('Wood', [(-50, 25), (50, 25)], height=8, depth=8); tops = [o for o in bpy.data.objects if o.name.startswith('Wood_') and 'Bush' not in o.name and not o.parent]
+spans = sorted((min((k.matrix_world @ __import__('mathutils').Vector(c)).x for c in k.bound_box), max((k.matrix_world @ __import__('mathutils').Vector(c)).x for c in k.bound_box)) for o in tops for k in o.children if 'Leaves' in k.name)
+end = -46; 
+for lo, hi in spans:
+    if lo <= end: end = max(end, hi)
+R['closed'] = end; R['meshes'] = len({k.data.name for o in tops for k in o.children if 'Leaves' in k.name}); R['off'] = max(abs(o.matrix_world.translation.z - kit.drop('Ground', o.matrix_world.translation.x, o.matrix_world.translation.y)) for o in tops)
+print('RESULT ' + json.dumps(R))
+`);
+  const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
+  const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
+  assert.ok(R.clear > 0.25 && R.clear < 0.8, `see-through share ${R.clear}`); assert.ok(R.faces < 6000, `${R.faces} leaf faces`);
+  assert.ok(R.closed > 46, `a gap at ${R.closed}`); assert.ok(R.meshes <= 8, `${R.meshes} different crowns for ${R.n} trees`); assert.ok(R.off < 0.2, `${R.off} m off the ground`);
 });
 
 test('the finished picture goes to the model with the answer, beside the wanted one; any other file named there is not read', (t) => {
