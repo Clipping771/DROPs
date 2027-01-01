@@ -966,7 +966,7 @@ def _curve(path, step=0.8):
         for i in range(n): t = i / n; out.append(tuple(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3)))
     return out + [tuple(p[-2])]
 def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None, road_material=None, into='Ground', step=None):
-    """Uneven ground of size_ (x, y) metres with roads lying in it. roads = [([(x, y), ...], width), ...]: each becomes name_Road_0, 1 ... with worn wheel tracks and ragged edges. flat = [(x, y, radius), ...] places that stay level, for houses. hills = height of the unevenness."""
+    """Uneven ground of size_ (x, y) metres with roads lying in it. roads = [([(x, y), ...], width), ...]: each becomes name_Road_0, 1 ... with worn wheel tracks and ragged edges. flat = [(x, y, radius), ...] places that stay level, for houses. Called again under the same name it is replaced, and what stands on it goes along. hills = height of the unevenness."""
     sx, sy = size_; lines = [(_curve(p), w) for p, w in roads]; seed = sum(map(ord, name)) % 83; x0, y0, z0 = _v(at); step = step or max(0.5, max(sx, sy) / 160)
     def high(x, y):
         h = hills * (_wobble(x * 0.055, y * 0.055, 0, seed) + 0.25 * _wobble(x * 0.3, y * 0.3, 1, seed)); k = 1
@@ -976,6 +976,7 @@ def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None
     nx, ny = max(2, round(sx / step)), max(2, round(sy / step)); X = [-sx / 2 + sx * i / nx for i in range(nx + 1)]; Y = [-sy / 2 + sy * j / ny for j in range(ny + 1)]
     def dip(x, y): return min([0] + [-0.07 for l, w in lines if _near(l, x, y)[0] < w * 0.5 - step * 0.75])
     pts = [(x, y, high(x, y) + dip(x, y)) for y in Y for x in X]; faces = [(j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i) for j in range(ny) for i in range(nx)]
+    old = [o for o in bpy.data.objects if o.get('drops_ground') and (o.name == name or o.name.startswith(name + '_Road_'))]; before = _tops(old) if old else []
     wipe(*[o.name for o in bpy.data.objects if o.name == name or o.name.startswith(name + '_Road_')]); made = [_sheet(name, pts, faces, at, material, into)]
     for r_, (l, w) in enumerate(lines):
         p, f = [], []; m = 16
@@ -987,6 +988,13 @@ def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None
         k = m + 1; f = [(i * k + j, (i + 1) * k + j, (i + 1) * k + j + 1, i * k + j + 1) for i in range(len(l) - 1) for j in range(m)]
         o = _sheet(f'{name}_Road_{r_}', p, f, at, road_material or material, into); made.append(o)
     for o in made: o['drops_ground'] = True  # found as 'Ground' by kit.drop, place, scatter and grass, whatever collection it is in
+    if before:  # made anew under things that stand on it: each goes up or down with the ground below it
+        now = _tops(made); n = 0
+        for o in bpy.context.scene.objects:
+            if o.parent or o.type not in {'MESH', 'EMPTY'} or o.get('drops_ground'): continue
+            p = o.matrix_basis.translation; a, b = drop(before, p.x, p.y), drop(now, p.x, p.y)
+            if a is not None and b is not None: o.location.z += b - a; n += 1
+        bpy.context.view_layer.update(); print(f'{n} things went along with the new ground')
     return made
 def _sheet(name, pts, faces, at, material, into):
     """An open surface that looks up."""
