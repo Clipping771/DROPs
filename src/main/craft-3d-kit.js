@@ -769,7 +769,7 @@ def person(name, height=1.75, at=(0, 0, 0), turn=0, stride=0.3, skin=(0.055, 0.0
     """A dressed grown-up who walks (stride in metres, 0 stands), facing -Y turned by 'turn' degrees: for the middle distance (5 m and more), not for a close portrait. load = material: a bundle carried on the head with one hand up. Parts: name (shirt), name_Trousers, name_Skin, name_Hair, name_Shoes, name_Eyes."""
     wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); h = height / 1.75; s_ = stride / 2; p = lambda *q: tuple(c * h for c in q); k = dict(into=into, faces=2600)
     m = [surface(f'{name}_{n}', c, roughness=g, wear=w, bumps=b, px=256) for n, c, g, w, b in (('skin', skin, 0.55, 0.15, 0.02), ('shirt', shirt, 0.95, 0.2, 0.05), ('trousers', trousers, 0.95, 0.25, 0.06), ('hair', (0.008, 0.007, 0.006), 0.95, 0.2, 0.8), ('shoes', (0.05, 0.035, 0.025), 0.8, 0.3, 0.3))]
-    up = load is not None; sway = s_ * 0.75
+    load = load or None; up = load is not None; sway = s_ * 0.75
     arm = [(0.172, 0.0, 1.39), (0.27, 0.01, 1.5), (0.26, -0.02, 1.69)] if up else [(0.172, 0.0, 1.39), (0.228, sway * 0.5, 1.13), (0.235, sway * 0.55 - 0.05, 0.9)]
     left = [(-0.172, 0.0, 1.39), (-0.228, -sway * 0.5, 1.13), (-0.235, -sway * 0.55 - 0.07, 0.9)]
     half = lambda a, b, t: tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
@@ -1112,6 +1112,7 @@ def drop(what, x, y, sink=0.0):
 def scatter(folder, name, count, area, ground='Ground', size_=(0.8, 1.25), seed=1, avoid=(), near=None, sink=0.02, into=None, only=None):
     """Strews copies of a downloaded model over the ground: every copy on the ground, turned and sized differently, sharing one mesh. area = (x0, y0, x1, y1). avoid = [([(x, y), ...], width), (x, y, radius), ...] roads and places to leave free. near = ([(x, y), ...], from, to): only so far from that line, for plants along a road. folder = a folder of free_asset, or the name of an object or list of objects already built (kit.palm)."""
     rng = np.random.default_rng(seed); x0, y0, x1, y1 = area; into = into or name; done = 0; tries = 0; wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); kinds = None
+    near = near[0] if near and len(near) == 1 else near  # one road given in a list, as for avoid
     roads = [(_curve(a[0]), a[1]) for a in avoid if hasattr(a[0], '__len__')]; spots = [a for a in avoid if not hasattr(a[0], '__len__')]; line = _curve(near[0]) if near else None; c = _coll(into)
     if isinstance(folder, str) and folder not in bpy.data.objects and not bpy.data.collections.get(folder) and os.path.isdir(_lib(folder)):
         folder = _lib(folder); probe = asset(folder, name + '_probe', (0, 0, -500), into=into); probe = probe if isinstance(probe, list) else [probe]; wipe(*[o.name for o in probe]); key = os.path.normpath(folder)
@@ -1155,6 +1156,7 @@ def grass(name, area, density=5, height=0.45, dry=0.5, ground='Ground', avoid=()
             pts.append(tuple(c + e * out + Vector((0, 0, h * 0.82)))); faces += [(z, z + 1, z + 3, z + 2), (z + 2, z + 3, z + 5, z + 4), (z + 4, z + 5, z + 6)]
         tufts.append(mesh(f'{name}_Tuft_{v}', pts, faces, (0, 0, 0), smooth=180, material=mat, into=into)); _soft_light(tufts[-1].data, [tuple(Vector((c.co.x * 1.2, c.co.y * 1.2, 1)).normalized()) for c in tufts[-1].data.vertices])
     want = (x1 - x0) * (y1 - y0) * density
+    near = near[0] if near and len(near) == 1 else near
     if near: l = _curve(near[0]); want = min(want, sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(l, l[1:])) * 2 * (near[2] - near[1]) * density)
     n = int(min(6000, want)); said = []
     for v, t in enumerate(tufts): said.append(scatter(t.name, f'{name}_{"ABCD"[v]}', n // 4, area, ground, (0.7, 1.35), seed * 10 + v, avoid, near, 0.01, into))

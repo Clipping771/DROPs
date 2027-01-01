@@ -215,6 +215,7 @@ test('short paths of the kit count from the project, not from where Blender was 
   const mcp = { servers: new Map([['blender', { tools: [tool] }]]), call: async (_n, input) => { sent.push(input.code); return { text: 'DROPS_KIT ready' }; } };
   await craft.giveKit({}, mcp, 'blender', 'mcp__blender__execute_blender_code', undefined, false, null, 'C:\\DROPS\\village');
   assert.match(sent.at(-1), /_m\.HOME = "C:\/DROPS\/village"/);
+  assert.match(sent.at(-1), /os\.chdir\("C:\/DROPS\/village"\)/, "Blender's own saving with a short path lands in the project too, not where Blender was started");
   if (spawnSync('python', ['--version']).status !== 0) return;
   const part = kit.slice(kit.indexOf("HOME = ''"), kit.indexOf('def unwrap('));
   const py = `import os, types\nbpy = types.SimpleNamespace(path=types.SimpleNamespace(abspath=lambda p: p))\n${part}\nhere = os.path.abspath('proj')\nHOME = here\nassert _path('Art/a.png') == os.path.join(here, 'Art', 'a.png'), _path('Art/a.png')\nassert _path(os.path.abspath('b.png')) == os.path.abspath('b.png')\nprint('OK')\n`;
@@ -328,7 +329,7 @@ def hand(name, kind, **v):
     t.links.new(src, next(i for i in n.inputs if i.type == 'RGBA')); t.links.new(n.outputs[0], s); kit.box('B' + name, (1, 1, 1), (6, 0, 0), material=name)
 hand('ByMix', 'ShaderNodeMixRGB', blend='MULTIPLY', f=.5, c=(1, .4, 0)); hand('ByInvert', 'ShaderNodeInvert'); kit.tone('ByMix', saturation=1.0, tint=(1, 1, .5))
 kit.box('Bare', (1, 1, 1), (3, 0, 0))
-kit.land('Ground', (12, 12)); kit.grass('Rice', (-2, -2, 0, 0), density=1); kit.tone('Rice', saturation=1.5, bright=1.3); kit.wipe('Rice'); kit.grass('Rice', (-2, -2, 1, 1), density=1)
+kit.land('Ground', (12, 12)); R['loose'] = ['_Load' in ''.join(o.name for o in kit.person('Empty', load='')), bool(kit.grass('Edge', (-2, -2, 0, 0), density=1, near=[([(0, -5), (0, 5)], 0.5, 2)]))]; kit.wipe(*[o.name for o in bpy.data.objects if o.name.startswith(('Empty', 'Edge'))]); kit.grass('Rice', (-2, -2, 0, 0), density=1); kit.tone('Rice', saturation=1.5, bright=1.3); kit.wipe('Rice'); kit.grass('Rice', (-2, -2, 1, 1), density=1)
 R['kept'] = [[round(n.inputs['Value'].default_value, 1) for n in bpy.data.materials[k].node_tree.nodes if n.get('drops_tone')] for k in ('Rice_Blades_0', 'Rice_Blades_1')]; kit.surface('Rice_Blades_0', (.1, .2, .1), px=64); R['fresh'] = [n.type for n in bpy.data.materials['Rice_Blades_0'].node_tree.nodes if n.get('drops_tone')]; kit.wipe('Rice', 'Ground')
 w = bpy.data.worlds.new('W'); bpy.context.scene.world = w; w.use_nodes = True; im = bpy.data.images.new('sky', 16, 8, float_buffer=True); im.pixels.foreach_set([2.0, 1.0, 1.0, 1.0] * 128); im.filepath_raw = proj + '/sky.hdr'; im.file_format = 'HDR'; im.save(); e = w.node_tree.nodes.new('ShaderNodeTexEnvironment'); e.image = im
 w.node_tree.links.new(e.outputs[0], next(n for n in w.node_tree.nodes if n.type == 'BACKGROUND').inputs[0]); kit.tone('sky', saturation=0.0, tint=(.5, 1, 1)); bpy.context.scene.view_settings.exposure = -1
@@ -354,6 +355,7 @@ print('RESULT ' + json.dumps(R))
   assert.deepEqual(R.mixed, [0.7, 0.5], 'a half multiply counts half');
   assert.deepEqual(R.sky, [[1, 2, 2], 0.5], 'toned sky and exposure go along too');
   assert.deepEqual(R.kept, [[1.3], [1.3]], 'grass made again keeps its corrected colours');
+  assert.deepEqual(R.loose, [false, true], 'an empty load is no load, and one road in a list is that road');
   assert.deepEqual(R.fresh, [], 'a material made again by name is new');
   assert.deepEqual(R.rigs, [['Ali', 'person', [-51, 12, -51, 0, -12], true, false], ['Hen', 'hen', [], true, false]], 'who walks on a road goes along it, on their own side');
   assert.deepEqual(R.world, ['DropsHen.cs', 'DropsPlayer.cs', 'DropsWalker.cs', 'DropsWorld.asmdef']);
