@@ -175,3 +175,17 @@ real one: one page at a time, and every setting has its name, what it means, and
 - Found on the way: a Python that needed more than 4 seconds to start gave the debugger every answer one question late. It is waited for now (30 s), and its end is reported. The test for still water took a slow computer's wave for still water; repaired too.
 - Found by the Windows checks: a slow click on a long list closed it at once, because the page glides away under the button. And a mouse resting on the water of Home or Settings kept it drawing at full speed, because what floats under it makes the browser report the same place again. Both have tests that failed before.
 - Not checked: with a real new user, and on a Mac by hand.
+
+## A village in Blender and Unity by a small model (2027-01-01)
+
+The owner wants a full 3D scene made by DROPs itself, with every weakness found on the way repaired. Model: qwen4 on the owner's
+Colab. Same order and model for the mud house: 7 minutes and a broken roof before, a sound house after 2.5 minutes with the new tools.
+
+- `free_asset` finds and saves free surfaces, models and skies (CC0) into the project, offered in every Unity project.
+- The building tools inside Blender (`drops_kit`) now make whole things in the right place: house, hut, cart, wheel, palm, tree, person, hen, land with roads, thick grass, strewn plants, daylight, and a picture from a standing person's eyes. Hand-written code for the same is answered with the tool.
+- `kit.view` says how much of the picture each thing fills and, next to a wanted picture, where the colours differ most, in numbers.
+- `kit.unity` takes a whole scene over with materials, sky, sun, camera and colliders: 3,921 objects, none lost, in a trial project.
+- Mistakes of the model that DROPs now names: a beam through the roof, a thing pulled apart because parent and parts were moved (`kit.mend`), a picture that is older than the work. A sound scene is called sound: asking for faults after every step made the model break a good roof.
+- Short paths count from the project. Before, Blender saved beside itself and the model judged the picture of an older run.
+- Errors out of Blender arrive as one line. Many like steps take one line in the chat. A refused address opens no empty panel.
+- Weak: people and animals only for the middle distance; the gain is measured on one scene with one model, not against a simple loop.
