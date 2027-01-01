@@ -540,3 +540,16 @@ test('a helper that works on everything but the new file of its step is told tha
   assert.equal(end.status, 'completed'); assert.ok(calls < 20, `${calls} steps`);
   assert.equal(fs.existsSync(path.join(root, 'main.js')), true);
 });
+
+// Four helpers repaired the assertions of a test the model had written itself for 15 minutes, while the steps that play the game waited behind it.
+test('a failed step that only repairs a test is to stand last; a failed step of the work itself is not', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { drivePlanExecution } = require('../src/main/planner'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-last-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fail = async (files, rest = [{ id: 'play', content: 'Play the game', status: 'pending', dependsOn: ['fix'], acceptance: OK, files: ['js/main.js'] }]) => {
+    const tasks = [{ id: 'fix', content: 'Repair it', status: 'pending', dependsOn: [], acceptance: 'node x.js', files }, ...rest];
+    const session = { data: { projectDir: root, plan: { goal: 'g', tasks }, todos: [] }, settings: () => ({}), emit() {}, save() {}, writePlanMarkdown() {}, runWorker: async () => ({ content: 'ok' }), runTaskAcceptance: async () => ({ passed: false, output: 'x' }) };
+    return (await drivePlanExecution(session, { ctx: { turn: { at: Date.now() } }, opts: { model: 'm' }, run: {} })).message;
+  };
+  assert.match(await fail(['tests/player_headless.mjs']), /only repairs a test.*play.*first/s);
+  assert.doesNotMatch(await fail(['js/player.js', 'tests/player.test.js']), /only repairs a test/);
+  assert.doesNotMatch(await fail(['tests/player.test.js'], []), /only repairs a test/, 'nothing else is waiting');
+});

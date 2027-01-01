@@ -333,6 +333,14 @@ function reopenStale(tasks, proof) {
   return opened;
 }
 
+/** A test the model wrote itself held up the steps that play the game. Such a step comes last, unless the user asked for that test. */
+function testLast(tasks, blocked) {
+  const isTest = (file) => require('./agent-evidence').TEST_FILE.test(String(file).replace(/\\/g, '/'));
+  if (!blocked.files?.length || !blocked.files.every(isTest)) return '';
+  const waiting = tasks.filter((t) => t !== blocked && t.status !== 'completed' && t.id !== 'verify-plan' && !(t.files?.length && t.files.every(isTest)));
+  return waiting.length ? `\nThis step only repairs a test. Unless the user asked for that test, put it last and let no step depend on it: do ${waiting.slice(0, 5).map((t) => t.id).join(', ')} first. If the test shows a real fault of the program, repair the program.` : '';
+}
+
 /**
  * Drives the active plan DAG until all tasks complete, a re-plan is needed, or escalation occurs.
  * Returns { status: 'completed' | 'replan' | 'escalated' | 'aborted', message?: string, blockedTask?: object }.
@@ -413,7 +421,7 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
         blockedTask: failedEntry.task,
         message: `[DROPs planner] Task "${failedEntry.task.id}" failed after retry and is marked blocked: ${failedEntry.task.blocker}\n`
           + `Completed tasks: ${completed.join(', ') || 'none'}.\n`
-          + `Re-plan the remaining work (re-plan ${run.replanCount}/${MAX_REPLANS}): call \`save_plan\` to split the blocked task, work around it, or drop it with justification.`,
+          + `Re-plan the remaining work (re-plan ${run.replanCount}/${MAX_REPLANS}): call \`save_plan\` to split the blocked task, work around it, or drop it with justification.${testLast(tasks, failedEntry.task)}`,
       };
     }
   }
