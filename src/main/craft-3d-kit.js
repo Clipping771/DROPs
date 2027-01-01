@@ -1016,14 +1016,14 @@ def scatter(folder, name, count, area, ground='Ground', size_=(0.8, 1.25), seed=
         kinds = [[o] for o in sorted([o for o in bpy.data.objects if o.get('drops_asset') == key and not o.get('drops_copy')], key=lambda o: o['drops_kind'])]; kinds = [kinds[only]] if only is not None else kinds
     else:
         kinds = [[o for o in _objs(folder)]] if not isinstance(folder, str) or folder not in bpy.data.objects else [[bpy.data.objects[folder]] + list(bpy.data.objects[folder].children)]
-    ground = _tops(ground)
+    lo, hi, _ = size(ground); off = 0; ground = _tops(ground)
     if not ground: raise ValueError(f'{name}: there is no ground to stand on, build it with kit.land first or name its collection')
     while done < count and tries < count * 30:
         tries += 1; x, y = float(rng.uniform(x0, x1)), float(rng.uniform(y0, y1))
         if any(_near(l, x, y)[0] < w / 2 for l, w in roads) or any(math.hypot(x - a, y - b) < r for a, b, r in spots): continue
         if line and not near[1] <= _near(line, x, y)[0] <= near[2]: continue
         z = drop(ground, x, y, sink)
-        if z is None: continue
+        if z is None: off += 1; continue
         k = float(rng.uniform(*size_)); t = Matrix.Translation((x, y, z)) @ Matrix.Rotation(float(rng.uniform(0, 2 * math.pi)), 4, 'Z') @ Matrix.Diagonal((k, k, k, 1)); part = kinds[int(rng.integers(len(kinds)))]; foot = part[0]
         mid = Matrix.Translation(-Vector(foot['drops_mid'])) if foot.get('drops_mid') else Matrix.Identity(4); home = Matrix.Identity(4) if foot.get('drops_asset') else Matrix.Translation(_world(foot).translation).inverted()
         for i, o in enumerate(part):
@@ -1037,7 +1037,9 @@ def scatter(folder, name, count, area, ground='Ground', size_=(0.8, 1.25), seed=
     bpy.context.view_layer.update(); room = max(1, abs((x1 - x0) * (y1 - y0)))
     if near: room = min(room, sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(line, line[1:])) * 2 * (near[2] - near[1]))
     thin = done / room < 0.05 and re.search(r'grass|weed|plant|ghash|flower|straw', name + str(folder), re.I)
-    return f'{done} of {count} {name} placed, {done / room:.2f} for each square metre' + (f'. That looks empty: for ground that is grown over take about {int(room * 0.6)}, or kit.grass' if thin else '')
+    why = ''
+    if done < count: why = f'. No ground at {off} of {tries} tries: the ground goes from x {lo[0]:.0f} to {hi[0]:.0f} and y {lo[1]:.0f} to {hi[1]:.0f}, you asked for {tuple(area)}. Take an area on it, or make kit.land larger' if off > tries / 3 else f'. The rest found no free place: avoid and near leave too little of {tuple(area)}'
+    return f'{done} of {count} {name} placed, {done / room:.2f} for each square metre{why}' + (f'. That looks empty: for ground that is grown over take about {int(room * 0.6)}, or kit.grass' if thin else '')
 def grass(name, area, density=5, height=0.45, dry=0.5, ground='Ground', avoid=(), near=None, seed=1, into='Plants'):
     """Thick natural grass over an area (x0, y0, x1, y1): tufts of curved blades on the ground, density = tufts for each square metre (2 thin, 5 a meadow, 9 thick). dry = 0 green to 1 straw. Tall and dry (height=1.2) makes a field. avoid and near as in kit.scatter. Take it where the eye stands near; 6000 tufts at most."""
     rng = np.random.default_rng(seed); wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g, d = np.array((0.06, 0.155, 0.012)), np.array((0.34, 0.25, 0.10)); tufts = []; x0, y0, x1, y1 = area
