@@ -90,7 +90,9 @@ async function compactSession(session, opts, signal, reason, { inTurn = false } 
   // The task being worked on and the session state are copied exactly, not left to the summarizer.
   const taskText = pinnedTaskText(msgs, lastTurn, cut, inTurn);
   if (inTurn && lastTurn && taskText) lastTurn.taskText = taskText;
-  const pinned = `${taskText ? `\n\n## Current task (verbatim — still in progress)\n${require('./user-goal').pinRequest(taskText)}` : ''}${stateNote}`;
+  // What the files offer each other stands on the disk: copied from there, never summed up from memory.
+  let names = ''; try { names = inTurn ? require('./code-outline').changedOutline(data) : ''; } catch { /* the summary stands without it */ }
+  const pinned = `${taskText ? `\n\n## Current task (verbatim — still in progress)\n${require('./user-goal').pinRequest(taskText)}` : ''}${stateNote}${names ? `\n\n## ${names}` : ''}`;
   data.archive.push(...head.filter((m) => !m._summary && !m._summaryAck));
   if (data.archive.length > 400) data.archive = data.archive.slice(-400);
   const summaryMsg = { role: 'user', content: [{ type: 'text', text: `${SUMMARY_PREFIX}\n\n${summary}${pinned}` }], _summary: true };
