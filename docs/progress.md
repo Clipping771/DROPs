@@ -218,3 +218,17 @@ Colab. Same order and model for the mud house: 7 minutes and a broken roof befor
 - Found in that run and repaired, each with a test that failed before: the camera went through the tank between two sections; a tree stood before it on a phone; a check that PowerShell never started was held as a failed check and sent the model back for minutes; looking at Python files left `__pycache__` in the project.
 - **The window:** the live panel stopped at 460 pixels and can now be as wide as the chat allows. The end of a job shows the pictures of the work in order, why it ended, and one button; Continue was missing whenever steps of the plan were left.
 - Not proven: the kit with other things than a tank, and the last repairs in a whole run with a model.
+
+### A whole 3D game from one long order (branch `fix/game-run-4`, 2027-01-02)
+
+The owner's order of 208 asks for a town to walk, drive and fight in; qwen4 on the owner's Colab; DROPs wrote every file of the games. Found by playing the results, each repaired with a test that failed before unless it says otherwise:
+
+- **A long order was lost on the way.** Only 30 asks were kept, the list of things not to do was dropped, and after a compaction the model forgot its own code and its downloads. Now 250 asks with their sections stay, and names of changed files and fetched models are copied from disk into the handoff.
+- **250 steps ended the work and called it an error.** The limit grows with the order (208 asks: 962), and the real reason is shown.
+- **Code that can never run** (cars without a way in, guns nobody can get) is named at the end; calls from a test only do not count.
+- **Gathering without building, files without a start, a plan behind the work** are told to the model. One run opened 64 web pages in 10 minutes and wrote no code; after the repair the first code came after 3 minutes.
+- **The browser sees 3D scenes in numbers:** draw calls, triangles, a camera that looks away from the player, a picture that is only wall, also when the game runs in a frame. qwen4 looked at no picture in 46 browser steps.
+- **Playing a game:** a key is held and the way is measured, the same key may be pressed again, steps are read in the shape models write them, a wait really lasts up to 60 seconds.
+- `free_asset get` takes up to 8 ids in one call; four such calls were refused before and the game stayed without real surfaces.
+- Left alone on purpose: the guard that sometimes stops a harmless command.
+- Not proven: one run each, and the repairs of the browser and of `free_asset` were made while the last run went on, so no run has used them. No comparison with a simple loop.
