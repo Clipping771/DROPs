@@ -235,10 +235,12 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
   function glassy(g) { if (g.userData.own) return; const own = new Map(); g.traverse((m) => { if (!m.isMesh || m.userData.air) return; const was = m.material; if (!own.has(was)) { const c = was.clone(); c.transparent = true; c.userData.solid = was.opacity; own.set(was, c); } m.material = own.get(was); }); g.userData.own = [...own.values()]; }
   let spin = 0, spinTo = 0, drag = null, at = 0, atTo = 0, held = null;
   const position = () => { const mid = innerHeight / 2, c = steps.map((s) => { const r = s.el.getBoundingClientRect(); return r.top + r.height / 2; }); if (mid <= c[0]) return 0; for (let i = 1; i < c.length; i++) if (mid < c[i]) return i - 1 + (mid - c[i - 1]) / Math.max(1, c[i] - c[i - 1]); return c.length - 1; };
-  const A = new T.Vector3(), B = new T.Vector3(), aim = new T.Vector3();
+  const A = new T.Vector3(), B = new T.Vector3(), aim = new T.Vector3(), P = new T.Spherical(), Q = new T.Spherical();
   function place(quick) {
     if (!steps.length) return; atTo = held ?? position(); at = quick || still ? atTo : mix(at, atTo, 0.14); if (Math.abs(at - atTo) < 0.0005) at = atTo; const i = Math.min(Math.floor(at), steps.length - 1), a = steps[i], b = steps[Math.min(i + 1, steps.length - 1)], f = at - i, t = ease(clamp((f - 0.18) / 0.64));
-    A.set(...a.camera).lerp(B.set(...b.camera), t); aim.set(...a.aim).lerp(B.set(...b.aim), t); const wide = cam.aspect, far = clamp(1.35 / wide, 1, 2.1); cam.position.copy(aim).addScaledVector(A.sub(aim), far); cam.position.y = Math.max(cam.position.y, hill(cam.position.x, cam.position.z) + 0.25); cam.lookAt(aim);
+    // round the thing, never through it: direction and distance from the aim change, not the place
+    P.setFromVector3(A.set(...a.camera).sub(B.set(...a.aim))); Q.setFromVector3(A.set(...b.camera).sub(B.set(...b.aim))); aim.set(...a.aim).lerp(B.set(...b.aim), t);
+    const round_ = ((Q.theta - P.theta + Math.PI * 3) % (Math.PI * 2)) - Math.PI; A.setFromSphericalCoords(mix(P.radius, Q.radius, t), mix(P.phi, Q.phi, t), P.theta + round_ * t).add(aim); const wide = cam.aspect, far = clamp(1.35 / wide, 1, 2.1); cam.position.copy(aim).addScaledVector(A.sub(aim), far); cam.position.y = Math.max(cam.position.y, hill(cam.position.x, cam.position.z) + 0.25); cam.lookAt(aim);
     const shift = (s) => s.text === 'left' ? -1 : s.text === 'right' ? 1 : 0, k = mix(shift(a), shift(b), t), W = innerWidth, H = innerHeight; if (small()) cam.setViewOffset(W, H, 0, H * 0.14 * Math.max(Math.abs(shift(a)) * (1 - t), Math.abs(shift(b)) * t), W, H); else cam.setViewOffset(W, H, W * 0.16 * k, 0, W, H);
     blur = mix(a.blur, b.blur, t); const s = t < 0.5 ? a : b; if (s.look !== wanted && !api.chosen) setLook(s.look); setLights(s.lights, quick);
     for (const [n, g] of parts) { // where each part is between the two steps

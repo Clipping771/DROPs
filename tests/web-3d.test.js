@@ -52,6 +52,9 @@ test('in a real browser: a good scene has no findings, a hidden part, a floating
   const car = "s.add('body', box([1.8, .8, 4], '#c8102e'), [0, .8, 0]); s.add('wheels', both((d) => put(wheel(.4, .3), [d * .9, .4, 1.2]))); s.add('back', both((d) => put(wheel(.4, .3), [d * .9, .4, -1.2]))); s.add('roof', box([1.6, .5, 2], 'glass'), [0, 1.4, 0]); s.add('engine', box([.8, .4, .8], 'steel'), [0, .9, 1]);\n";
   const good = await look(car + "s.story([{ at: '#a', camera: [5, 2, 6], aim: [0, .8, 0] }, { at: '#b', camera: [5, 2, 6], aim: [0, .8, 0], bring: ['engine'], seeThrough: ['body'] }]);");
   assert.deepEqual(good.filter((x) => !/takes \d+/.test(x)), []);
+  // From one section to the next the camera went straight through the tank of a real run.
+  const way = await look(car + "s.story([{ at: '#a', camera: [5, 2, 6], aim: [0, .8, 0] }, { at: '#b', camera: [-5, 2, -6], aim: [0, .8, 0] }]); let near = 99; for (let i = 0; i <= 20; i++) { s.hold(i / 20); near = Math.min(near, Math.hypot(s.camera.position.x, s.camera.position.z)); } s.hold(null); document.querySelector('p').textContent = 'NEAREST ' + near.toFixed(1);");
+  const near = Number(/NEAREST ([\d.]+)/.exec(JSON.stringify(await browser.act('web3d', { action: 'read' })))[1]); assert.ok(near > 5, `the camera goes round the thing, ${near} m from its middle; ${way}`);
   const bad = (await look(car + "s.add('mirror', box([.1, .1, .1], 'chrome'), [3, 4, 0]); s.story([{ at: '#a', camera: [50, 20, 60], aim: [0, .8, 0] }, { at: '#b', camera: [5, 2, 6], aim: [0, .8, 0], bring: ['engine'] }]);")).join('\n');
   assert.match(bad, /"engine" arrives but is hidden behind "body"/); assert.match(bad, /"mirror" touches no other part/); assert.match(bad, /step 1 \(#a\): the thing fills only \d+%/);
   page(car + "s.story([{ at: '#a', bring: ['motor'] }]);");
