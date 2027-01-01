@@ -515,6 +515,17 @@ print('RESULT ' + json.dumps(dict(n=len(side), blades=blades / len(side), tris=t
   assert.ok(R.blades >= 54 && R.cover > 0.9 && R.tris <= 175, line[1]);
 });
 
+test('a plan that stays behind the work is told after four steps that built something, and not while it moves', async () => {
+  const { standing } = require('../src/main/craft-3d'), rows = (n) => Array.from({ length: n }, (_, i) => [`Model/T${i}/`, `Model: T${i} at (${i}, 0)`]), run = {}, todos = [{ content: 'Houses', status: 'in_progress' }, { content: 'Trees', status: 'pending' }];
+  const mcp = blender([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(rows)), said = [], say = async () => said.push(/plan still says/.test(await standing(run, mcp, 'blender', undefined, { todos })));
+  for (let i = 0; i < 5; i++) await say();
+  assert.deepEqual(said, [false, false, false, false, true], 'twelve minutes of building stood at "0 of 4"');
+  todos[0].status = 'completed'; todos[1].status = 'in_progress'; await say(); await say(); await say();
+  assert.deepEqual(said.slice(5), [false, false, false]);
+  todos[1].status = 'completed'; for (let i = 0; i < 6; i++) await say();
+  assert.ok(said.slice(8).every((x) => !x), 'a finished plan is left alone');
+});
+
 test('in a real Blender: a tree has leaves cut out of a picture, few faces, and a wood stands closed on the ground', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-wood-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));

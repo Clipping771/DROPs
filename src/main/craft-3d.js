@@ -235,7 +235,7 @@ async function sceneList(mcp, server, signal, fullAuto = false) {
   } catch (e) { if (signal?.aborted) throw e; return []; }
 }
 
-const STILL = 3, COPY_MS = 3 * 60000;
+const BEHIND = 4, STILL = 3, COPY_MS = 3 * 60000;
 /**
  * What stands in the open scene, told by the program instead of asked by the model: 20 of 34 steps of a small model only
  * looked around. The whole list at the first step and after the chat was shortened, then only the lines that changed.
@@ -260,6 +260,10 @@ async function standing(run, mcp, server, signal, { fullAuto = false, todos = /*
   const change = [...lines, ...lost];
   if (change.length) {
     run.mcpStill = 0;
+    // The user reads the plan to see how far the work is: twelve minutes of building stood at "0 of 4".
+    const plan = todos.map((t) => t.status).join(), open = todos.find((t) => t.status === 'in_progress');
+    run.mcpBehind = plan === run.mcpPlan ? (run.mcpBehind || 0) + 1 : 0; run.mcpPlan = plan;
+    const behind = open && run.mcpBehind && run.mcpBehind % BEHIND === 0 ? `\n\n[DROPs] ${run.mcpBehind} steps built something, but the plan still says "${open.content}". If that is done, send todo_write together with your next call: it completed, the next one in_progress.` : '';
     const copy = home ? require('path').join(home, '.drops', '3d', 'autosave.blend') : '';
     if (!was && !things) return copy && require('fs').existsSync(copy) ? `\n\n[DROPs] The scene is empty. A copy of the last large scene of this project, which DROPs kept, is ${copy.replace(/\\/g, '/')}. Only if the order goes on with that scene: bpy.ops.wm.open_mainfile(filepath=...), then save it under its own name.` : '';
     // A small model saves at the end or never, and a crash took everything: a copy beside the project, never the user's own file.
@@ -267,7 +271,7 @@ async function standing(run, mcp, server, signal, { fullAuto = false, todos = /*
       run.mcpCopied = Date.now();
       try { await mcp.call(name, { code: `import drops_kit as kit\nkit._copy(${JSON.stringify(copy.replace(/\\/g, '/'))})` }, signal); } catch (e) { if (signal?.aborted) throw e; }
     }
-    return `\n\n[DROPs: ${was ? 'what changed in the scene' : 'what stands in the scene now. DROPs tells you after every step what changed, so do not write code to list objects, places, sizes or materials'}]\n- ${change.slice(0, 40).join('\n- ')}${change.length > 40 ? `\n- and ${change.length - 40} more: kit.scene()` : ''}`;
+    return `\n\n[DROPs: ${was ? 'what changed in the scene' : 'what stands in the scene now. DROPs tells you after every step what changed, so do not write code to list objects, places, sizes or materials'}]\n- ${change.slice(0, 40).join('\n- ')}${change.length > 40 ? `\n- and ${change.length - 40} more: kit.scene()` : ''}${behind}`;
   }
   // Colours, light, a picture and saving are work too, though nothing moves.
   if (/\bkit\.(?:tone|paint|photo|surface|daylight|view|picture|save|unity|lods|collision)\(|save_as_mainfile|save_mainfile|\.default_value\s*=|render\.render/.test(ran)) { run.mcpStill = 0; return ''; }
