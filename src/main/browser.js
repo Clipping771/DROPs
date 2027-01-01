@@ -6,6 +6,30 @@ const fs = require('fs');
 // playwright-core is large (~0.8 s to load); require it on first use so app start-up stays fast.
 let pw = null, _pwTried = false;
 const MAX_WAIT_MS = 60_000;
+/** "QA DONE", "ALL TESTS FINISHED": a line in capitals with which a page says that its own test is over. */
+const END_LINE = /^\W*(?:[A-Z][A-Z\d-]* ){0,4}(?:DONE|FINISHED|COMPLETED?)(?:\W.{0,30})?$/;
+/**
+ * A long wait, ended by such a line when it is new. In a real job 24 waits took 19 of 55 minutes, most of them on a page
+ * that had been finished for half a minute. A line that stood there before says nothing. Returns the line, or ''.
+ */
+async function untilDone(page, ms, signal) {
+  const lines = async () => {
+    let timer;
+    const texts = await Promise.race([page.evaluate(() => document.body?.innerText || '').catch(() => ''), new Promise((done) => { timer = setTimeout(() => done(''), 2000); })]).finally(() => clearTimeout(timer));
+    return String(texts).split('\n').map((l) => l.trim()).filter((l) => END_LINE.test(l));
+  };
+  const stop = new AbortController(), before = await lines();
+  let found = '';
+  const look = async () => {
+    const now = await lines(), rest = [...before];
+    found = now.find((l) => { const i = rest.indexOf(l); if (i < 0) return true; rest.splice(i, 1); return false; }) || '';
+    if (found) stop.abort();
+  };
+  let busy = false;
+  const every = setInterval(() => { if (!busy) { busy = true; look().catch(() => {}).finally(() => { busy = false; }); } }, 1000);
+  try { await require('node:timers/promises').setTimeout(ms, undefined, { signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal }); } catch (e) { if (!found || signal?.aborted) throw e; } finally { clearInterval(every); }
+  return found;
+}
 function pwLoad() {
   if (!_pwTried) { _pwTried = true; try { pw = require('playwright-core'); } catch { pw = null; } }
   return pw;
@@ -1625,8 +1649,9 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         else {
           // It used to come back after 15 seconds and say nothing: a model that asked for 90 took a running test for a stuck one, 24 times in one job.
           const ms = Math.min((Number(input.seconds) || 2) * 1000, MAX_WAIT_MS);
-          await require('node:timers/promises').setTimeout(ms, undefined, { signal });
-          if (ms >= 15_000) s.waited = `Waited ${ms / 1000} seconds${Number(input.seconds) * 1000 > ms ? ` (the most for one call, not ${input.seconds})` : ''}. When the page says something at the end, give these words as \`target\` instead: the wait then ends the moment they appear.`;
+          const begun = Date.now(), said = ms >= 15_000 ? await untilDone(page, ms, signal) : void await require('node:timers/promises').setTimeout(ms, undefined, { signal });
+          if (said) s.waited = `The wait ended after ${Math.max(1, Math.round((Date.now() - begun) / 1000))} seconds, because the page now says "${said}". Wait again if you wait for something else.`;
+          else if (ms >= 15_000) s.waited = `Waited ${ms / 1000} seconds${Number(input.seconds) * 1000 > ms ? ` (the most for one call, not ${input.seconds})` : ''}. When the page says something at the end, give these words as \`target\` instead: the wait then ends the moment they appear.`;
         }
         break;
       }

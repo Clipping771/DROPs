@@ -77,3 +77,14 @@ test('a picture that is only wall is named, also in a frame, and an open place i
   for (const path of ['/wall', '/frame']) assert.match(await see(path), /3D scene: 7 draw calls.*100% of the upper half of the picture is a wall less than 15 units away/, path);
   for (const path of ['/far', '/ground']) { const said = await see(path); assert.match(said, /3D scene/, path); assert.doesNotMatch(said, /is a wall/, path); }
 });
+
+// 24 waits of 45 to 60 seconds took a third of a real job; the test page had written "QA DONE" long before.
+test('a long wait ends when the page says that its test is done, and not for a line that stood there before', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const late = (text) => `<!DOCTYPE html><title>w</title><pre id="p">running</pre><script>setTimeout(() => { p.textContent += "\\nPASS walk\\n${text}"; }, 2500)</script>`;
+  const pages = { '/done': late('QA DONE'), '/talk': late('The work is done when all is complete'), '/old': '<!DOCTYPE html><title>w</title><p>QA DONE</p>' };
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(pages[q.url] || ''); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const wait = async (path) => { await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}${path}` }); const begun = Date.now(), { text } = await browser.act('eye', { action: 'wait', seconds: 16 }); return { text, took: Date.now() - begun }; };
+  const done = await wait('/done'); assert.match(done.text, /The wait ended after \d+ seconds, because the page now says "QA DONE"/); assert.match(done.text, /PASS walk/); assert.ok(done.took < 12_000, `took ${done.took}`);
+  for (const path of ['/talk', '/old']) { const { text, took } = await wait(path); assert.match(text, /Waited 16 seconds/, path); assert.ok(took >= 16_000, `${path} took ${took}`); }
+});

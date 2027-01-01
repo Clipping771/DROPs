@@ -231,4 +231,8 @@ The owner's order of 208 asks for a town to walk, drive and fight in; qwen4 on t
 - **Playing a game:** a key is held and the way is measured, the same key may be pressed again, steps are read in the shape models write them, a wait really lasts up to 60 seconds.
 - `free_asset get` takes up to 8 ids in one call; four such calls were refused before and the game stayed without real surfaces.
 - Left alone on purpose: the guard that sometimes stops a harmless command.
-- Not proven: one run each, and the repairs of the browser and of `free_asset` were made while the last run went on, so no run has used them. No comparison with a simple loop.
+- **A check that fails again and again** is named every fourth time, with the files that were changed meanwhile. The model had rewritten its own test page for 20 minutes; told so, it followed the value through the game and found that the player began inside a house.
+- **A long wait ends when the page says that its test is done.** 24 waits had taken 19 of 55 minutes. Made at the end, not yet used in a run.
+- **The last game, played from outside with real keys:** after 33 minutes, before the last repairs: walked 0 m, no car could be entered. Continued with the repaired DROPs, after 64 minutes: walked 7.3 m in 3 s, entered a car, drove 25 m in 4 s, 15 of 25 cars moving, a star for taking a police car. Its own 19 checks pass.
+- Still weak: the player begins in a yard between walls and stands with stretched arms, surfaces are plain colours, parts of the order (several plan steps) were not done.
+- Not proven: the continued game also had more time, so the gain is not all from the repairs; one run each; `free_asset` with several ids was not used in a run; no comparison with a simple loop.
