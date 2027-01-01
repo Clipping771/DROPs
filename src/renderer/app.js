@@ -1042,13 +1042,14 @@ function turnEvidenceChips(v, { changes = 0 } = {}) {
   if (row.childElementCount) place(v, row);
 }
 
+// What it is called, then the state in large words, then what it means for the reader.
 const RESULT_TEXT = {
-  verified: ['Verified', 'যাচাই হয়েছে', '', ''],
-  untested: ['Not tested', 'পরীক্ষা হয়নি', 'Try it yourself before you rely on it.', 'ভরসা করার আগে নিজে একবার চালিয়ে দেখুন।'],
-  tried: ['Tried in a browser', 'ব্রাউজারে চালিয়ে দেখা হয়েছে', 'There is no automatic test for it.', 'এর জন্য কোনো স্বয়ংক্রিয় টেস্ট নেই।'],
-  failed: ['Failed', 'ব্যর্থ হয়েছে', 'A check still fails, so do not use this yet.', 'একটি যাচাই এখনও ব্যর্থ, তাই এখনই ব্যবহার করবেন না।'],
-  unfinished: ['Not finished', 'শেষ হয়নি', 'Part of the work is missing.', 'কাজের কিছু অংশ বাকি আছে।'],
-  stopped: ['Stopped', 'থামানো হয়েছে', 'The work may be half done.', 'কাজটি অর্ধেক হয়ে থাকতে পারে।'],
+  verified: ['Verified', 'যাচাই হয়েছে', 'The checks ran after the last change.', 'শেষ পরিবর্তনের পর যাচাই চলেছে।', 'Done and checked', 'শেষ, যাচাইও হয়েছে'],
+  untested: ['Not tested', 'পরীক্ষা হয়নি', 'Try it yourself before you rely on it.', 'ভরসা করার আগে নিজে একবার চালিয়ে দেখুন।', 'Done, but nothing has tested it', 'শেষ, কিন্তু কিছুই পরীক্ষা করেনি'],
+  tried: ['Tried in a browser', 'ব্রাউজারে চালিয়ে দেখা হয়েছে', 'There is no automatic test for it.', 'এর জন্য কোনো স্বয়ংক্রিয় টেস্ট নেই।', 'Done, and it worked in the browser', 'শেষ, ব্রাউজারে কাজ করেছে'],
+  failed: ['Failed', 'ব্যর্থ হয়েছে', 'Do not use this yet.', 'এখনই ব্যবহার করবেন না।', 'A check still fails', 'একটি যাচাই এখনও ব্যর্থ'],
+  unfinished: ['Not finished', 'শেষ হয়নি', '', '', 'Part of the work is missing', 'কাজের কিছু অংশ বাকি আছে'],
+  stopped: ['Stopped', 'থামানো হয়েছে', 'The work may be half done.', 'কাজটি অর্ধেক হয়ে থাকতে পারে।', 'Stopped before the end', 'শেষ হওয়ার আগে থামানো হয়েছে'],
 };
 function resultAction(v, r, say) {
   const failed = (r.checks || []).find((c) => !c.ok);
@@ -1058,7 +1059,7 @@ function resultAction(v, r, say) {
         : 'Something still fails in the last change. Find the cause, fix it, and check it again.' };
   }
   if (r.state === 'untested') return { label: say('Test it now', 'এখন পরীক্ষা করুন'), prompt: 'Test what you changed in the last answer, fix what fails, and tell me what you ran.' };
-  if (r.state === 'stopped' || (r.state === 'unfinished' && !r.left)) {
+  if (r.state === 'stopped' || r.state === 'unfinished') {
     return { label: say('Continue', 'চালিয়ে যান'), prompt: r.left ? 'Continue and finish the remaining tasks in the execution plan.' : 'Continue the work that stopped, and finish it.' };
   }
   return null;
@@ -1070,14 +1071,15 @@ function resultCard(v, r, box = null, live = false) {
   const text = (r.tried && RESULT_TEXT.tried) || RESULT_TEXT[r.state] || RESULT_TEXT.untested;
   const card = h('section', `result-card is-${r.state}`);
   card.setAttribute('aria-label', say('Result', 'ফলাফল'));
-  const head = h('div', 'rc-head');
-  // The same marks as the plan: a ring for work that is open, a tick for work that is proven.
-  const mark = h('span', 'rc-mark');
-  mark.innerHTML = r.state === 'failed' ? icon('x', 'sm') : r.state === 'stopped' ? icon('square', 'xs') : taskMark(r.state === 'verified' ? 'completed' : 'pending');
-  head.append(mark, h('strong', 'rc-state', say(text[0], text[1])));
-  if (r.files) head.appendChild(changedFilesButton(v, r.files));
-  card.appendChild(head);
+  // First what happened in large words, then the state by name and what it means, then the facts that open on a click.
+  const top = h('div', 'rc-top'), main = h('div', 'rc-main');
+  const why = r.error && r.why && r.why.length <= 90 ? r.why : '';
+  main.append(h('div', 'rc-title', why || (r.error ? say('An error ended the work', 'একটি সমস্যায় কাজ থেমে গেছে') : say(text[4], text[5]))));
+  const means = h('p', 'rc-todo'); means.append(h('strong', 'rc-state', say(text[0], text[1])));
+  main.append(means); top.append(main); card.append(top);
+  if (r.left) card._left = { n: Math.max(0, r.left.total - r.left.done), next: r.left.next };
   const list = h('ul', 'rc-list');
+  if (r.files) { const li = h('li', 'rc-files'); li.append(changedFilesButton(v, r.files)); list.append(li); }
   const line = (kind, content) => {
     const li = h('li', `rc-line is-${kind}`);
     li.append(...content);
@@ -1146,26 +1148,20 @@ function resultCard(v, r, box = null, live = false) {
     b.type = 'button'; b.title = 'Open Problems'; b.onclick = () => Panels.switchTab?.('problems');
     line('warn', [b]);
   }
-  if (list.childElementCount) card.appendChild(list);
+  if (list.childElementCount) main.appendChild(list);
   card.append(...folded);
   // What is missing comes first, then the proof. The agent's own question says what is needed; otherwise the state does.
   const more = r.left ? r.left.total - r.left.done - 1 : 0;
-  const todo = r.left
-    ? `${r.error ? say('An error ended the work early. ', 'একটি সমস্যায় কাজ আগেই থেমে গেছে। ') : ''}${say('Still to do: ', 'এখনও বাকি: ')}${r.left.next}${more ? say(`, and ${more} more step${more === 1 ? '' : 's'}`, `, আর ${more}টি ধাপ`) : ''}`
-    : r.error ? say('An error ended the work before it was done.', 'একটি সমস্যায় কাজ শেষ হওয়ার আগেই থেমে গেছে।')
-      : text[2] && !box?.ask ? say(text[2], text[3]) : '';
-  if (todo) {
-    const p = h('p', 'rc-todo', todo);
-    if (r.left) head.after(p); else card.appendChild(p);
-  }
-  // One button for the obvious next move, on the newest answer only. The agent's own question takes its place, and the
-  // plan above already has a Continue button for its open steps.
+  const todo = [r.error && r.why && !why ? r.why : '',
+    r.left ? `${say('Still to do: ', 'এখনও বাকি: ')}${r.left.next}${more ? say(`, and ${more} more step${more === 1 ? '' : 's'}`, `, আর ${more}টি ধাপ`) : ''}` : text[2] && !box?.ask ? say(text[2], text[3]) : ''].filter(Boolean).join(' ');
+  if (todo) means.append(`. ${todo}`);
+  // One button for the obvious next move, on the newest answer only. The agent's own question takes its place.
   const next = !live || box ? null : resultAction(v, r, say);
   if (next) {
     const b = h('button', 'btn sm rc-action', next.label);
     b.type = 'button';
     b.onclick = () => { if (v.busy) return; b.remove(); doSend(v, next.prompt, []); };
-    card.appendChild(b);
+    top.appendChild(b);
   }
   if (box) card.appendChild(wrapUpCard(v, box, live));
   return card;

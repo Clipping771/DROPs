@@ -40,11 +40,11 @@ function notePoints(label) {
 }
 
 /**
- * @param {{ turn?: any, run?: any, checks?: any[], requirements?: any[], notes?: string[], stopped?: boolean, error?: boolean, findings?: number, todos?: any[] }} facts
- * @returns {null | { state: 'verified'|'untested'|'failed'|'unfinished'|'stopped', files: number, checks: any[], open: string[], requirements?: any, looked?: boolean, tried?: boolean, findings?: number, left?: { done: number, total: number, next: string }, error?: boolean }}
+ * @param {{ turn?: any, run?: any, checks?: any[], requirements?: any[], notes?: string[], stopped?: boolean, error?: boolean, why?: string, findings?: number, todos?: any[] }} facts
+ * @returns {null | { state: 'verified'|'untested'|'failed'|'unfinished'|'stopped', files: number, checks: any[], open: string[], requirements?: any, looked?: boolean, tried?: boolean, findings?: number, left?: { done: number, total: number, next: string }, error?: boolean, why?: string }}
  *   null when there is nothing to report, such as after a plain answer.
  */
-function turnResult({ turn, run, checks = [], requirements = [], notes = [], stopped = false, error = false, findings = 0, todos = [] } = {}) {
+function turnResult({ turn, run, checks = [], requirements = [], notes = [], stopped = false, error = false, why = '', findings = 0, todos = [] } = {}) {
   if (!turn) return null;
   // A helper file that was made and deleted again within the request is no change.
   const files = Object.entries(turn.files || {}).filter(([abs, before]) => before !== null || fs.existsSync(abs)).length;
@@ -92,7 +92,7 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
     ...(files && state === 'untested' && looked && run.played && !list.length && !open.some((x) => !/^no test, build or type-check passed/i.test(x)) ? { tried: true } : {}),
     ...(findings ? { findings } : {}),
     ...(left ? { left } : {}),
-    ...(error && state === 'unfinished' ? { error: true } : {}),
+    ...(error && state === 'unfinished' ? { error: true, ...(why ? { why: short(String(why).split('\n')[0], 140) } : {}) } : {}),
   };
 }
 

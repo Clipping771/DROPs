@@ -551,7 +551,7 @@ async function checkAllProblemsAsync(root) {
     checksRun.push('Python');
     const pyBin = process.platform === 'win32' ? 'python' : 'python3';
     captureTestProcess(pyBin, ['-m', 'py_compile', ...pyFiles], {
-      cwd: root, timeoutMs: 10_000, maxBuffer: 1024 * 1024, env: require('./shell').scrubEnv(),
+      cwd: root, timeoutMs: 10_000, maxBuffer: 1024 * 1024, env: require('./shell').scrubEnv(require('./shell').PY_ASIDE),
     }).then(({ completed, exitCode, stderr }) => {
       if (completed && exitCode === 0) return resolve([]);
       const text = stderr || `Python check failed (exit ${exitCode})`;

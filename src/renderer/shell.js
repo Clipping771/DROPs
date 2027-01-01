@@ -104,7 +104,7 @@ window.Shell = (() => {
     const out = document.createDocumentFragment();
     if (f.frame) {
       const card = h('button', 'live-pic'); card.type = 'button'; card.title = 'Open the preview';
-      const img = h('img'); img.alt = 'The page as it looks now'; img.src = frameSrc(f.frame); img.onload = () => card.classList.toggle('is-phone', img.naturalHeight > img.naturalWidth);
+      const img = h('img'); img.draggable = false; img.alt = 'The page as it looks now'; img.src = frameSrc(f.frame); img.onload = () => card.classList.toggle('is-phone', img.naturalHeight > img.naturalWidth);
       const bar = h('span', 'live-pic-bar'); bar.innerHTML = `<span></span>${icon('maximize', 'xs')}`;
       $('span', bar).textContent = 'Live page'; card.title = `Open the preview: ${f.frame.title || f.frame.url || ''}`;
       card.append(img, bar); card.onclick = () => Panels.switchTab('browser');
@@ -685,7 +685,8 @@ window.Shell = (() => {
 
     // The live panel: drag its edge, or the arrow keys; a double click gives the first width back.
     const grip = $('#liveResize'), panel = $('#livePanel');
-    const width = (w, keep) => { const px = Math.round(Math.max(240, Math.min(460, window.innerWidth * 0.4, w))); $('#body').style.setProperty('--live-w', `${px}px`); grip.setAttribute('aria-valuenow', String(px)); if (keep) store.set('drops.live.w', String(px)); };
+    // As wide as the user wants it, while the chat keeps its room (shell.css).
+    const width = (w, keep) => { const px = Math.round(Math.max(240, Math.min(window.innerWidth * 0.65, w))); $('#body').style.setProperty('--live-w', `${px}px`); grip.setAttribute('aria-valuenow', String(px)); if (keep) store.set('drops.live.w', String(px)); };
     const saved = Number(store.get('drops.live.w')); if (saved) width(saved, false);
     let drag = null;
     const drop = () => { if (!drag) return; drag = null; body.classList.remove('is-resizing-col'); width(panel.offsetWidth, true); };

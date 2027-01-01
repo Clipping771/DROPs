@@ -63,6 +63,18 @@ test('a sentence that starts with a tool is no command to run', () => {
 });
 
 // Found with a small model on 27 December 2026: PowerShell broke the quotes of a one-line script; the solved task got "failed".
+test('looking at Python files leaves no folder behind in the project', async (t) => {
+  const fs = require('node:fs'), path = require('node:path'), dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'drops-py-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  if (require('node:child_process').spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['--version']).status !== 0) return t.skip('needs Python');
+  fs.writeFileSync(path.join(dir, 'a.py'), 'x = 1\n');
+  const graph = require('../src/main/codegraph');
+  await graph.checkAllProblemsAsync(dir); assert.deepEqual(fs.readdirSync(dir), ['a.py']);
+  const said = await require('../src/main/tools').diagnose(path.join(dir, 'a.py'), 'x = 1\n', dir);
+  assert.match(said, /syntax OK|^$/); assert.deepEqual(fs.readdirSync(dir), ['a.py'], 'also after writing one file');
+  fs.writeFileSync(path.join(dir, 'b.py'), 'x = (\n'); assert.match(JSON.stringify(await graph.checkAllProblemsAsync(dir)), /b\.py/, 'a real error is still found');
+});
+
 test('a one-line script that does not parse says nothing about the project', (t) => {
   const { brokenOneLiner } = require('../src/main/agent-evidence');
   const fs = require('node:fs'), path = require('node:path'), { spawnSync } = require('node:child_process');
@@ -77,5 +89,10 @@ test('a one-line script that does not parse says nothing about the project', (t)
     assert.equal(brokenOneLiner('node -e "x"', said(code)), false, code);
   }
   assert.equal(brokenOneLiner('npm test; node -e "x"', said("console.log('a")), false, 'another part of the line did run');
+  // PowerShell itself refused the quotes: Python never started. Seen in a real run, which was then sent back again and again.
+  const refused = "python.exe : ScriptBlock should only be specified as a value of the Command parameter.\nAt line:1 char:152\n+ ... g']='utf8'; python -c \"import re\n    + CategoryInfo          : InvalidArgument: (:) [python.exe], ParameterBindingException\n    + FullyQualifiedErrorId : IncorrectValueForCommandParameter";
+  assert.equal(brokenOneLiner('python -c "assert x"', refused), true, 'the shell refused the line, no check ran');
+  assert.equal(brokenOneLiner('python -c "assert x"', `AssertionError: a\n${refused}`), false, 'something ran before it');
+  assert.equal(brokenOneLiner('python verify.py', refused), false, 'only for a line with its code inside');
   assert.equal(brokenOneLiner('node app.js', said("console.log('a")), false);
 });

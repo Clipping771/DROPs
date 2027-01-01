@@ -6,6 +6,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn, execFile, execFileSync } = require('child_process');
 const { scrubEnv, withCapturedStdio } = require('../bit/subprocess');
+/** For DROPs' own look at Python files: what Python compiles goes to the temp folder, not into the project. */
+const PY_ASIDE = { PYTHONPYCACHEPREFIX: require('path').join(require('os').tmpdir(), 'drops-pycache') };
 
 const IS_WIN = process.platform === 'win32';
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '');
@@ -437,12 +439,17 @@ const withoutJsPatterns = (cmd) => cmd.replace(INLINE_JS, (_all, run, code) => {
   return run + (STARTS_SHELL.test(plain) ? plain : plain.replace(/>/g, ' '));
 });
 
+// Every part of the line is a command that only reads, and nothing in it can start something else: no block, no "$(...)".
+const LOOKS = /^(?:(?:Get-ChildItem|gci|dir|ls|Get-Item|Test-Path|Resolve-Path|Select-Object|Sort-Object|Measure-Object|Select-String|Get-Content|gc|cat|type|echo|Write-Output|Write-Host|Format-Table|Format-List|where\.exe)(?=\s|$)|(?:ForEach-Object|%)\s+(?:Full)?Name$|[\w.-]+\s+--version$)/i;
+const onlyLooks = (cmd) => !/[{}()`&<>]/.test(cmd) && cmd.split(/[;|\r\n]+/).map((part) => part.trim()).filter(Boolean).every((part) => LOOKS.test(part));
+
 // A write-type command that names an absolute path outside the project (and outside temp).
 function writesOutsideRoot(command, root, sandbox = false) {
   const cmd = withoutJsPatterns(String(command || ''));
   const interpWrite = /\b(?:node|deno|bun)\b[\s\S]*?\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b|\bpy(?:thon[\d.]*)?\b[\s\S]*?\bopen\s*\(/i.test(cmd);
   if (!WRITE_VERB.test(cmd) && !interpWrite) return false;
   if (!interpWrite && !WRITE_VERB.test(cmd.replace(NO_FILE, ' '))) {
+    if (onlyLooks(cmd.replace(NO_FILE, ' '))) return false;
     const line = cmd.replace(INLINE_JS, (all, run, code) => (STARTS_SHELL.test(code) ? all : `${run}''`));
     if (line !== cmd) return writesOutsideRoot(line, root, sandbox);
   }
@@ -750,4 +757,5 @@ function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   return { push, flush };
 }
 
-module.exports = { projectShield, PS_PRELUDE, killsSettled, sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killsByName, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };
+module.exports = {
+  PY_ASIDE, projectShield, PS_PRELUDE, killsSettled, sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killsByName, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };

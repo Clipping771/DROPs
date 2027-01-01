@@ -24,19 +24,23 @@ def _drops_check():
         else: break
     parts = [p for p in parts if p['n'] not in out['ground']]
     out['names'] = [p['n'] for p in parts][:200]
+    _w = bpy.context.scene.world; _n = list(_w.node_tree.nodes) if _w and _w.node_tree else []
     out['unsaved'] = len(parts) > 3 and not bpy.data.filepath
     if parts:
         lo = [min(p['lo'][i] for p in parts) for i in range(3)]; hi = [max(p['hi'][i] for p in parts) for i in range(3)]
         out['size'] = [round(hi[i] - lo[i], 3) for i in range(3)]; out['lowest'] = round(lo[2], 4)
         whole = max(hi[i] - lo[i] for i in range(3))
-    mats = set()
+    _l = [o.data.type for o in bpy.context.scene.objects if o.type == 'LIGHT' and not o.hide_render]  # the lamp of a new scene reaches a table, not a village
+    out['dark'] = not any(n.type in ('TEX_ENVIRONMENT', 'TEX_SKY') for n in _n) and 'SUN' not in _l and (not _l or bool(parts) and whole > 15)
+    mats = set(); done = set()
     for p in parts:
         o = p['o']; m = o.data
         used = [s.material for s in o.material_slots if s.material]
         if not used: out['no_material'].append(p['n'])
         mats.update(used)
         if not m.uv_layers: out['no_uv'].append(p['n'])
-        elif len(m.polygons) < 50000:
+        elif m.name not in done and len(m.polygons) < 50000 and time.time() < end:  # copies share their mesh: once is enough
+            done.add(m.name)
             uv = m.uv_layers.active.data; flat = 0; seen = 0
             for f in m.polygons:
                 if f.area < 1e-9: continue
@@ -49,7 +53,8 @@ def _drops_check():
     def box(objs):
         pts = [o.matrix_world @ Vector(c) for o in objs for c in o.bound_box]
         return [max(q[i] for q in pts) - min(q[i] for q in pts) for i in range(3)] if pts else None
-    full = {o.name: o for o in bpy.data.objects if o.type == 'MESH' and not level(o.name) and not any(level(c.name) for c in o.users_collection)}
+    light = {o.name for c in bpy.data.collections if level(c.name) for o in c.objects}
+    full = {o.name: o for o in bpy.data.objects if o.type == 'MESH' and o.name not in light and not level(o.name)}
     pairs = []
     for c in bpy.data.collections:
         at = level(c.name)
@@ -153,6 +158,13 @@ def _drops_check():
     def bulk(g): return sum(max(1e-9, (p['hi'] - p['lo']).length) for p in g)
     order = sorted(groups.values(), key=bulk, reverse=True)
     out['groups'] = len(order)
+    lands = [(o.evaluated_get(dg), o.matrix_world.inverted()) for o in bpy.context.view_layer.objects if o.name in out['ground'] or o.get('drops_ground')]
+    def stands(g):  # the ground right under its lowest part, which on a hill is not the lowest point of the scene
+        p = min(g, key=lambda q: q['lo'].z); c = (p['lo'] + p['hi']) / 2
+        for o, back in lands:
+            a = back @ Vector((c.x, c.y, p['lo'].z + 1)); d = back @ Vector((c.x, c.y, p['lo'].z - 0.3)) - a
+            if o.ray_cast(a, d.normalized(), distance=d.length)[0]: return True
+        return False
     for g in order[1:9]:
         best, who, frm, to, mine = 1e9, '', None, None, ''
         for a in g[:4]:
@@ -161,7 +173,7 @@ def _drops_check():
                 d, f, t = gap(a, b)
                 if d < best: best, who, frm, to, mine = d, b['n'], f, t, a['n']
         # A second thing that stands on the same ground by itself (a cart beside a house) is no loose part.
-        if best > 0.5 and min(p['lo'].z for p in g) < out['lowest'] + 0.3: continue
+        if best > 0.5 and (min(p['lo'].z for p in g) < out['lowest'] + 0.3 or stands(g)): continue
         out['loose'].append({'parts': [p['n'] for p in g][:5], 'more': max(0, len(g) - 5), 'gap_mm': round(best * 1000, 1) if who else None, 'to': who, 'part': mine,
             'at': [round(c, 3) for c in frm] if frm else None, 'move': [round(c, 3) for c in (to - frm)] if frm else None})
     return out

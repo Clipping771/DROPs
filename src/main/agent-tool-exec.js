@@ -524,6 +524,7 @@ async function execute(session, call, prep) {
     }
   }
   if (((prep.kind === 'edit' && !prep.scratchFolder) || savedDownload) && u.name !== 'remember') trackEdit(session, call, savedDownload ? { ...prep, files: editedPaths } : prep, editedPaths, isError, text);
+  if (prep.kind === 'edit' && !isError && !prep.scratchFolder) for (const f of editedPaths) text += require('./web-3d').deliver(session.data.projectDir, f);
   if (prep.kind === 'edit' && !isError && editedPaths.some((f) => /\.(?:[cm]?js|py)$/i.test(f))) ctx.earlyQa?.();
   if (prep.kind === 'shell') forgetDeletedScratch(session, run);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);

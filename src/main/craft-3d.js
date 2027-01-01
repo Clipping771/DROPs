@@ -26,12 +26,12 @@ const KIT = `Ready building tools (tested, use them instead of writing these ste
 - kit.hull(name, stations, wheels=[(x, z, opening_radius)], windows=[(x0, x1), ...], screens=[(x0, x1), ...], doors=[(x0, x1), ...], material=) the whole body of a car, van, bus, truck cab or train as one skin along X, with wheel openings, real windows and pillars; stations = 7 or more of (x, half_width, bottom, belt, top, roof_half_width) from the real side view. Do not cut or stack a vehicle body yourself. Example, a small van 4 m long, front at +x: stations [(-2,.8,.4,1.05,1.7,.7),(-1.9,.86,.3,1.05,1.85,.74),(-1,.88,.24,1.05,1.9,.76),(.3,.88,.24,1.03,1.88,.74),(.8,.88,.24,1,1.7,.7),(1.4,.87,.25,.95,1.08,.7),(1.9,.82,.3,.85,.92,.66),(2,.76,.36,.78,.84,.6)], wheels [(1.3,.32,.38),(-1.25,.32,.38)], windows [(-1.7,-.6),(-.5,.35),(.43,1)], screens [(.55,1.3)], doors [(-.55,.4)]
 - kit.tube(name, points, radius) | kit.strip(name, points, across, width, thick, out) band lying on a surface | kit.mesh(name, points, faces, at) free shape
 - kit.cut(obj, tool_objects) takes shapes out: wheel arches, openings, and the thin joints between panels, doors, lids | kit.region(obj, outline2D, material, sink=.004, axis='Y', side='both') cuts an outline into a skin and gives it another material: windows in a cabin so that roof and pillars stay, stripes, soles | kit.wrap(part, onto, axis) bends a flat panel(..., cells=8) onto a curved skin: lamps, badges, plates
-- Buildings and nature: kit.house(name, length, width, height, ridge, at, doors=[('front', middle, width, height)], windows=[('front', middle, bottom, width, height)], over=.4, wall_material=, roof_material=, wood_material=, slopes=2, turn=0) a whole simple house with door, shutters, rafters and tin roof, all in place: start every house with it, slopes=1 for a roof with one slope, and change it by calling it again | kit.wall(name, length, height, thick, at, axis, openings=[(middle, bottom, width, height)], gable=0, rough=.02, material=) one solid wall with real door and window holes, 'at' is the middle of its foot (z = 0 on the ground), axis is the direction it runs, rough for mud; kit.tin(name, length, run, low, high, at, axis, both=True, material=) a roof of wavy metal sheets; kit.palm(name, height, at, lean, turn, seed=) a coconut palm, another seed for another tree; kit.tree(name, height, at, width=, trunk=.28, seed=, colour=) a leafy tree with a thick crown, trunk=.02 height=1.4 a bush; kit.hut(name, across, height, top, at, door=(width, height), turn=, wall_material=, thatch_material=, wood_material=) a round hut with a thatched roof; kit.cart(name, at, length, width, wheel_size, material=, iron=) an ox cart; kit.wheel(name, across, at, spokes, material=, iron=) one wooden wheel; kit.person(name, height, at, turn, stride=.3, shirt=, trousers=, load=) a walking person and kit.chicken(name, at, turn, pecking=, colour=) a hen, both for the middle distance
+- Buildings and nature: kit.house(name, length, width, height, ridge, at, doors=[('front', middle, width, height)], windows=[('front', middle, bottom, width, height)], over=.4, wall_material=, roof_material=, wood_material=, slopes=2, turn=0) a whole simple house with door, shutters, rafters and tin roof, all in place: start every house with it, slopes=1 for a roof with one slope, and change it by calling it again | kit.wall(name, length, height, thick, at, axis, openings=[(middle, bottom, width, height)], gable=0, rough=.02, material=) one solid wall with real door and window holes, 'at' is the middle of its foot (z = 0 on the ground), axis is the direction it runs, rough for mud; kit.tin(name, length, run, low, high, at, axis, both=True, material=) a roof of wavy metal sheets; kit.palm(name, height, at, lean, turn, seed=) a coconut palm, another seed for another tree; kit.tree(name, height, at, width=, trunk=.28, seed=, colour=) a leafy tree with a thick crown, trunk=.02 height=1.4 a bush; kit.wood(name, [(x, y), ...], height=8, depth=10) a closed wood behind everything, in one call; kit.hut(name, across, height, top, at, door=(width, height), turn=, wall_material=, thatch_material=, wood_material=) a round hut with a thatched roof; kit.cart(name, at, length, width, wheel_size, material=, iron=) an ox cart; kit.wheel(name, across, at, spokes, material=, iron=) one wooden wheel; kit.person(name, height, at, turn, stride=.3, shirt=, trousers=, load=) a person with face, hands and clothes, walking (stride=0 stands) and kit.chicken(name, at, turn, pecking=, colour=) a hen; people on a road walk along it in Unity, hens peck
 - A whole place outdoors, in this order: kit.land(name, (x, y) metres, roads=[([(x, y), ...], width)], flat=[(x, y, radius)], hills=.25, material=, road_material=, into='Ground') uneven ground with roads in it, flat where houses stand | the houses, each with at=(x, y, 0) inside a flat place (height 0 puts houses, trees, carts and people on the ground there) | kit.scatter(folder or object, name, count, (x0, y0, x1, y1), avoid=[(road points, width), (x, y, radius)], near=(road points, from, to), size_=(.8, 1.25), seed=) strews plants, stones or trees over the ground, hundreds at once | kit.place(name, x, y, turn=) moves one whole house, hut, cart or palm onto the ground there, kit.mend(name) puts pulled-off parts back | kit.scene() prints what stands where (DROPs tells you the changes by itself) | kit.drop('Ground', x, y) height of the ground there, for one thing you place yourself | kit.grass(name, (x0, y0, x1, y1), density=5, height=.45, dry=.5, avoid=, near=) thick grass where the eye stands near, height=1.2 dry=.8 for a field | kit.daylight(sky folder, height=28, turn=-50, warm=.45) photographed sky and sun | kit.view(path, eye, target, lens=35, like='reference.jpg') the picture from a standing person's eyes (1.6 m), compared with the wanted one in numbers: repair its biggest differences first. Short paths count from the project, kit.photo and kit.asset also take only the folder's name. Near the eye the eye sees most: put more plants and things there than far away
-- Into Unity: kit.unity(project folder, 'Village') takes the whole scene over with materials, sun, sky, camera, colliders and distances for small things; its answer names the next command, with which Unity builds the scene (DropsScene.BuildAll, or menu DROPs > Build scenes) and saves Assets/Scenes/Village.unity and a picture of it in Art/. Never an .fbx by hand: it arrives without its materials
+- Into Unity: kit.unity(project folder, 'Village') takes the whole scene over with materials, sun, sky, camera, colliders and distances for small things; its answer names the next command, with which Unity builds the scene (DropsScene.BuildAndTry, or menu DROPs > Build scenes), saves Assets/Scenes/Village.unity and plays it for some seconds. Trees, grass, people and hens made with the kit move by themselves and a player walks with W A S D: write no scripts for that. Art/Village-play.txt then says whether all of it works and how fast, Art/Village-play.png shows it. Never an .fbx by hand: it arrives without its materials
 - End wall of a curved cover: kit.panel with the cover's own side outline (points along the curve, then straight back)
 - kit.around(obj, count, axis, centre) spokes, bolts | kit.copies(obj, places) rivets | kit.twin(obj, new_name, axis='Y') other side | kit.hang(child, parent) | kit.move(what, (dx,dy,dz)) | kit.wipe(names)
-- kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.photo(name, folder, metres=2) a real photographed material from a folder that free_asset saved: take it before kit.surface for walls, roofs, wood, ground | kit.tone(material or 'sky', saturation=, bright=, tint=) changes its colours | kit.asset(folder, name, at, turn, scale) brings in a downloaded model with its pictures; call it again for more copies, only=0, 1 .. for one kind out of a set of plants | kit.glass(name) | kit.paint(obj, material)
+- kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.photo(name, folder, metres=2) a real photographed material from a folder that free_asset saved: take it before kit.surface for walls, roofs, wood, ground | kit.tone(material or 'sky', saturation=, bright=, tint=) changes its colours | kit.match('reference.jpg') after kit.view: finds sky, light and the colours of the large surfaces by trying and measuring; do this before any kit.tone by hand | kit.spots({'Palm_L': (0.10, 0.80, 0.04), 'Road_1': (0.55, 1.0)}, horizon=0.55) with a wanted picture, before building: shares read off it (across, foot, top) become places and heights in metres, and the camera is set for kit.view(path, like='reference.jpg') | kit.asset(folder, name, at, turn, scale) brings in a downloaded model with its pictures; call it again for more copies, only=0, 1 .. for one kind out of a set of plants | kit.glass(name) | kit.paint(obj, material)
 - At the end, in this order: kit.fit(collection, (x,y,z)) exact size, on the ground, centred; kit.lods(collection); kit.collision(collection) for game engines; kit.picture(collection, 'file.png', view=(1,-1.3,.55)) lights, camera, render; kit.save('file.blend', 'file.glb', collection, fbx='file.fbx'); the Studio stays in the scene, it is never in the .glb/.fbx. kit.size(what) gives (low, high, size).
 kit.help('name') prints how a tool is called. A complicated body needs 8 or more rings of different width, height and centre, taken from the real outline.`;
 
@@ -61,6 +61,23 @@ function rendered(text) {
     return { image: { media_type: 'image/jpeg', data: data.toString('base64') },
       text: `${rest}\n\n[DROPs] The finished picture is attached${/like the wanted picture/.test(rest) ? ', right; the wanted one is beside it, left. Name the two or three biggest differences you see (place and size of things, colours, light, what is missing), change those, then take it again' : ': look at it as a stranger would'}.` };
   } catch { return { text: rest, image: null }; }
+}
+
+/** Remembers how near each picture of kit.view came to the wanted one. */
+function like(run, text) {
+  if (!run) return;
+  if (/change eye height or lens, not the points/.test(String(text || ''))) run.mcpPlaced = true; // kit.spots was used
+  const hit = /^(\d{1,3}) of 100 like the wanted picture.*$/m.exec(String(text || ''));
+  if (hit) (run.mcpLike ||= []).push({ score: Number(hit[1]), words: hit[0].slice(0, 900) });
+}
+/** What to say when the work ends with a picture far from the wanted one: as long as trying helps, or a way is untried. */
+function likeNote(run) {
+  const all = run?.mcpLike || [], last = all.at(-1), before = run?.mcpLikeSaid || { times: 0, tries: 0, best: 0 };
+  if (!last || last.score >= 70 || before.times >= 3 || all.length === before.tries) return '';
+  const best = Math.max(...all.map((l) => l.score)), rising = all.length === 1 || last.score - all.at(-2).score >= 3 || (before.times > 0 && best - before.best >= 3);
+  if (run.mcpPlaced && (!rising || (all.length > 5 && !before.times))) return '';
+  run.mcpLikeSaid = { times: before.times + 1, tries: all.length, best };
+  return `[DROPs] The last picture is only ${last.words} ${all.length === 1 ? 'It was the first try.' : best - last.score >= 2 ? `Your best was ${best}: the last changes were a step back, undo what made it worse.` : rising ? `It rose from ${all.at(-2).score}, so trying still helps.` : 'More of the same colour changes will not help.'} ${run.mcpPlaced ? 'Change the biggest difference' : 'Things also stand in other places than in the wanted picture. Look at it, read off where its road, houses and trees touch the ground, call kit.spots({name: (across, foot, top)}, horizon), move yours there (kit.place, and kit.land again for a road through those points)'} and take the picture again. If the user limited the number of tries and it is used up, say the number and what differs instead.`;
 }
 
 const EVERY = 2;
@@ -218,7 +235,7 @@ async function sceneList(mcp, server, signal, fullAuto = false) {
   } catch (e) { if (signal?.aborted) throw e; return []; }
 }
 
-const STILL = 3;
+const BEHIND = 4, STILL = 3, COPY_MS = 3 * 60000;
 /**
  * What stands in the open scene, told by the program instead of asked by the model: 20 of 34 steps of a small model only
  * looked around. The whole list at the first step and after the chat was shortened, then only the lines that changed.
@@ -243,8 +260,18 @@ async function standing(run, mcp, server, signal, { fullAuto = false, todos = /*
   const change = [...lines, ...lost];
   if (change.length) {
     run.mcpStill = 0;
-    if (!was && !things) return '';
-    return `\n\n[DROPs: ${was ? 'what changed in the scene' : 'what stands in the scene now. DROPs tells you after every step what changed, so do not write code to list objects, places, sizes or materials'}]\n- ${change.slice(0, 40).join('\n- ')}${change.length > 40 ? `\n- and ${change.length - 40} more: kit.scene()` : ''}`;
+    // The user reads the plan to see how far the work is: twelve minutes of building stood at "0 of 4".
+    const plan = todos.map((t) => t.status).join(), open = todos.find((t) => t.status === 'in_progress');
+    run.mcpBehind = plan === run.mcpPlan ? (run.mcpBehind || 0) + 1 : 0; run.mcpPlan = plan;
+    const behind = open && run.mcpBehind && run.mcpBehind % BEHIND === 0 ? `\n\n[DROPs] ${run.mcpBehind} steps built something, but the plan still says "${open.content}". If that is done, send todo_write together with your next call: it completed, the next one in_progress.` : '';
+    const copy = home ? require('path').join(home, '.drops', '3d', 'autosave.blend') : '';
+    if (!was && !things) return copy && require('fs').existsSync(copy) ? `\n\n[DROPs] The scene is empty. A copy of the last large scene of this project, which DROPs kept, is ${copy.replace(/\\/g, '/')}. Only if the order goes on with that scene: bpy.ops.wm.open_mainfile(filepath=...), then save it under its own name.` : '';
+    // A small model saves at the end or never, and a crash took everything: a copy beside the project, never the user's own file.
+    if (was && things > 4 && copy && Date.now() - (run.mcpCopied || 0) > COPY_MS) {
+      run.mcpCopied = Date.now();
+      try { await mcp.call(name, { code: `import drops_kit as kit\nkit._copy(${JSON.stringify(copy.replace(/\\/g, '/'))})` }, signal); } catch (e) { if (signal?.aborted) throw e; }
+    }
+    return `\n\n[DROPs: ${was ? 'what changed in the scene' : 'what stands in the scene now. DROPs tells you after every step what changed, so do not write code to list objects, places, sizes or materials'}]\n- ${change.slice(0, 40).join('\n- ')}${change.length > 40 ? `\n- and ${change.length - 40} more: kit.scene()` : ''}${behind}`;
   }
   // Colours, light, a picture and saving are work too, though nothing moves.
   if (/\bkit\.(?:tone|paint|photo|surface|daylight|view|picture|save|unity|lods|collision)\(|save_as_mainfile|save_mainfile|\.default_value\s*=|render\.render/.test(ran)) { run.mcpStill = 0; return ''; }
@@ -283,7 +310,7 @@ async function giveKit(run, mcp, server, name, signal, again = false, sheet = nu
   (run.mcpKit ||= new Set()).add(server);
   // A call carries 64 KB at most: what does not fit goes ahead in parts.
   const pack = packedKit(), parts = pack.match(new RegExp(`.{1,${PART}}`, 'g')) || [], last = parts.pop();
-  const code = `import sys, types, zlib, base64, json as _json, linecache as _lc\n_src = zlib.decompress(base64.b64decode(${parts.length ? "''.join(sys.drops_kit_parts) + " : ''}'${last}')).decode('utf-8')\n_lc.cache['drops_kit'] = (len(_src), None, _src.splitlines(True), 'drops_kit')\n_m = types.ModuleType('drops_kit'); _m.__file__ = 'drops_kit'\nexec(compile(_src, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}${home ? `_m.HOME = ${JSON.stringify(home.replace(/\\/g, '/'))}\n` : ''}sys.modules['drops_kit'] = _m\n${FINDER}print('DROPS_KIT ready')`;
+  const code = `import sys, types, zlib, base64, json as _json, linecache as _lc\n_src = zlib.decompress(base64.b64decode(${parts.length ? "''.join(sys.drops_kit_parts) + " : ''}'${last}')).decode('utf-8')\n_lc.cache['drops_kit'] = (len(_src), None, _src.splitlines(True), 'drops_kit')\n_m = types.ModuleType('drops_kit'); _m.__file__ = 'drops_kit'\nexec(compile(_src, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}${home ? `_m.HOME = ${JSON.stringify(home.replace(/\\/g, '/'))}\nimport os as _os\ntry: _os.chdir(${JSON.stringify(home.replace(/\\/g, '/'))})\nexcept OSError: pass\n` : ''}sys.modules['drops_kit'] = _m\n${FINDER}print('DROPS_KIT ready')`;
   try {
     for (const [i, part] of parts.entries()) await mcp.call(name, { code: `import sys\nsys.drops_kit_parts = ${i ? 'sys.drops_kit_parts + ' : ''}['${part}']\nprint('DROPS_KIT part')` }, signal);
     return /DROPS_KIT ready/.test((await mcp.call(name, { code }, signal))?.text || '');
@@ -296,9 +323,18 @@ function aim(tool, args, m, plain = false) {
   const props = tool.inputSchema?.properties || {};
   const out = { ...args };
   if (props.target && m?.ground?.length && m.names?.length && /array/.test(JSON.stringify(props.target))) out.target = m.names;
-  // Colours hide faults of the shape: every other picture shows the bare form.
-  if (plain && props.shading) out.shading = 'solid';
+  // Without a lamp or a sky a picture with materials is black. Colours hide faults of the shape: every other picture shows the bare form.
+  if ((plain || m?.dark) && props.shading) out.shading = 'solid';
   return out;
+}
+
+/** The cube every new Blender scene starts with: a picture of it cost a look and showed nothing. */
+const startCube = (/** @type {any} */ m) => m?.names?.length === 1 && m.names[0] === 'Cube' && !!m.size?.every((/** @type {number} */ n) => n === 2);
+
+/** How tools of the kit are called, read from the kit itself, so that the model need not ask. */
+function signatures(names) {
+  const source = require('./craft-3d-kit');
+  return names.map((n) => new RegExp(`^def (${n}\\(.*\\)):\\n\\s+"""(.*?)"""`, 'm').exec(source)).filter(Boolean).map((m) => `kit.${m[1]}: ${m[2]}`).join('\n');
 }
 
 /** The line that goes through img.pixels one by one inside a loop, '' when there is none. A copy (list(img.pixels), img.pixels[:]) is fast and fine. */
@@ -423,4 +459,4 @@ function kitNote(run, code, projectDir = '') {
   return hits.length ? `\n\n[DROPs] You wrote this by hand. The ready tools do it better and shorter (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nUse them from the next step on, and to repair these parts: the same name replaces the old object.` : '';
 }
 
-module.exports = { rendered, kitNote, codeName, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { startCube, signatures, rendered, like, likeNote, kitNote, codeName, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };

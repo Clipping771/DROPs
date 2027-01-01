@@ -989,7 +989,8 @@ class AgentSession {
       if (run) run.unprovenSteps = require('./step-proof').unprovenSteps(this.data.todos, run, this.data.verificationChecks || [], endTurn.at);
       if (run) try { run.weakTests = require('./test-guard').weakenedNow(this, run); } catch { /* the card is shown without it */ }
       const result = require('./turn-result').turnResult({ turn: endTurn, run, checks: this.data.verificationChecks, findings,
-        requirements: this.settings().evidenceCheck !== false ? reqs : [], notes: this.turnNotes, stopped: stoppedByUser, error: this.turnFailed, todos: this.data.todos });
+        requirements: this.settings().evidenceCheck !== false ? reqs : [], notes: this.turnNotes, stopped: stoppedByUser, error: this.turnFailed,
+        why: this.turnFailed ? this.data.lastError?.message : '', todos: this.data.todos });
       if (result) endTurn.result = result;
     }
     this.data.activeRun = null;
@@ -2569,6 +2570,7 @@ class AgentSession {
       const kitBack = require('./craft-3d').noKit(res.text || '') && await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, true, run?.designSheet, this.data.projectDir);
       const done = require('./craft-3d').codeTool([hit.tool], hit.server.name) ? require('./craft-3d').rendered(res.text) : { text: res.text, image: null };
       if (done.image) res.images = [done.image];
+      require('./craft-3d').like(run, done.text);
       res.text = done.text;
       const red = shell.redact(res.isError || res.stopped ? require('./craft-3d').plainError(res.text) : res.text);
       const text = red.text.length > 60000 ? red.text.slice(0, 60000) + '\n…(truncated)' : red.text;
@@ -2603,7 +2605,7 @@ class AgentSession {
     const words = craft.measured(numbers, false), told = (run.mcpMeasured ||= new Map());
     const news = words && told.get(server) !== words ? `\n\n${words}` : '';
     told.set(server, words);
-    if (!look || numbers?.parts === 0) return news;
+    if (!look || numbers?.parts === 0 || craft.startCube(numbers)) return news;
     const from = Date.now();
     const usual = craft.aim(look.tool, discipline.mcpLookArgs(look.tool), numbers);
     // The bare form only when the shapes have changed since the last picture.
@@ -2615,7 +2617,7 @@ class AgentSession {
       if (seen.isError || !seen.images?.length || craft.sameAsLast(run, server, seen.images[0], args.shading || '')) return news;
       images.push(...seen.images.slice(0, 1).map(({ media_type, data }) => ({ type: 'image', source: { type: 'base64', media_type, data }, _toolImage: true })));
       run.mcpShown = (run.mcpShown || 0) + 1;
-      return craft.SHOWN + (args.shading === 'solid' && usual.shading !== 'solid' ? craft.PLAIN : '') + news;
+      return craft.SHOWN + (args.shading === 'solid' && discipline.mcpLookArgs(look.tool).shading !== 'solid' ? craft.PLAIN : '') + news;
     } catch (e) {
       if (signal?.aborted) throw e;
       return news;

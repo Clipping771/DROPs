@@ -691,18 +691,18 @@ test('the result card shows each state live and after reopening, with one place 
     return out;
   }, project);
   assert.equal(shown.live.length, 1);
-  assert.match(shown.live[0], /^Not tested \| 1 file changed \| The changed pages were never opened.*Open the page now\?.*Yes \| No$/);
+  assert.match(shown.live[0], /^Done, but nothing has tested it \| Not tested \| 1 file changed \| The changed pages were never opened.*Open the page now\?.*Yes \| No$/);
   assert.equal(shown.liveBoxes, 1, 'only the question, inside the card');
   assert.doesNotMatch(shown.liveText, /Treat the claims|Evidence: 1|Security check/);
   assert.equal(shown.saved.length, 8, 'a plain answer gets no card');
-  assert.match(shown.saved[6], /^Tried in a browser \| 1 file changed \| There is no automatic test for it\./);
-  assert.match(shown.saved[7], /^Not finished \| 9 files changed \| An error ended the work early\. Still to do: Fix sim scripts, and 2 more steps \| 8 checks passed, but not run again after the last change$/, 'one line, no commands');
+  assert.match(shown.saved[6], /^Done, and it worked in the browser \| Tried in a browser\. There is no automatic test for it\. \| 1 file changed/);
+  assert.match(shown.saved[7], /^An error ended the work \| Not finished\. Still to do: Fix sim scripts, and 2 more steps \| 9 files changed \| 8 checks passed, but not run again after the last change \| Continue$/, 'one line, no commands');
   assert.match(shown.opened, /^sim-ai\.mjs \| passed \| exp-pipe\.mjs \| passed \| Tests \| 12 passed \| .*and 2 more in Activity$/);
-  assert.match(shown.saved[0], /^Verified \| 2 files changed \| npm run test.*12 tests passed$/);
-  assert.match(shown.saved[2], /^Failed \| 3 files changed \| npm run build.*TS6133.*npm run lint.*before the last change.*2 possible security/);
-  assert.match(shown.saved[3], /^Not finished/);
-  assert.match(shown.saved[4], /^Stopped/);
-  assert.match(shown.saved[5], /^Not finished \| 4 files changed \| An error ended the work early\. Still to do: Fix the lighting, and 3 more steps \| npx tsc --noEmit.*before the last change.*browser$/);
+  assert.match(shown.saved[0], /^Done and checked \| Verified\. The checks ran after the last change\. \| 2 files changed \| npm run test.*12 tests passed$/);
+  assert.match(shown.saved[2], /^A check still fails \| Failed\. Do not use this yet\. \| 3 files changed \| npm run build.*TS6133.*npm run lint.*before the last change.*2 possible security/);
+  assert.match(shown.saved[3], /^Part of the work is missing \| Not finished/);
+  assert.match(shown.saved[4], /^Stopped before the end \| Stopped\. The work may be half done\./);
+  assert.match(shown.saved[5], /^An error ended the work \| Not finished\. Still to do: Fix the lighting, and 3 more steps \| 4 files changed \| npx tsc --noEmit.*before the last change.*browser$/);
   if (process.env.DROPS_SHOT) { await win.locator('.result-card').last().scrollIntoViewIfNeeded(); await win.screenshot({ path: process.env.DROPS_SHOT }); }
   assert.equal(shown.savedNotes, 1, 'the note is said once');
   assert.equal(shown.wide, false);
@@ -2230,6 +2230,51 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   }
 });
 
+test('the end of a job shows the pictures of the work in order, what is left, why it ended and one button; code alone shows its biggest change', async () => {
+  await playedChat('ui-film');
+  try {
+    await win.evaluate(() => {
+      const shot = (n) => { const c = document.createElement('canvas'); c.width = 1280; c.height = 720; const x = c.getContext('2d'); x.fillStyle = `hsl(${n * 70} 40% 45%)`; x.fillRect(0, 0, 1280, 720); return { type: 'image', source: { type: 'base64', media_type: 'image/png', data: c.toDataURL('image/png').split(',')[1] } }; };
+      const step = (i, t, end) => { ev('block-start', { index: i, blockType: 'tool_use', ...t }); ev('tool-start', { ...t, input: t.input }); ev('tool-end', { id: t.id, ok: true, output: 'ok', ...end }); };
+      ['Before — Road', 'After — Engine', 'Night'].forEach((label, i) => step(i, { id: `f${i}`, name: 'browser', input: { action: 'screenshot', label } }, { screenshotLabel: label, images: [shot(i)] }));
+      step(3, { id: 'f3', name: 'browser', input: { action: 'screenshot', label: 'Broken' } }, { ok: false, images: [shot(4)] });
+      ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text: 'The engine moves in.' }); ev('block-stop', { index: 0 });
+      ev('status', { busy: false }); ev('done', { result: { state: 'unfinished', files: 2, checks: [{ text: 'node a.js', name: 'a.js', ok: true, old: true }], open: [], error: true, why: 'The model server did not answer.', left: { done: 3, total: 5, next: 'Add four places' } } });
+    });
+    const card = win.locator('.result-card:visible'), steps = card.locator('.rc-steps > *');
+    await card.locator('.rc-view img.on').waitFor({ timeout: 8000 });
+    const read = () => card.evaluate((c) => ({ shown: c.querySelector('.rc-view img.on').alt, steps: [...c.querySelectorAll('.rc-steps > *')].map((x) => [x.textContent, x.tagName === 'BUTTON']) }));
+    assert.deepEqual(await read(), { shown: 'Night', steps: [['Road', true], ['Engine', true], ['Night', true], ['Add four places', false], ['', false]] }, 'a failed picture is left out');
+    // A mouse that only rests where the bars appear chooses nothing: the newest picture stays.
+    await steps.first().hover(); assert.equal((await read()).shown, 'Road');
+    await card.evaluate((c) => { c._work = ''; window.Flow.openTurn(currentView(), currentView().data.turns.length - 1); }); await win.waitForTimeout(300);
+    assert.equal((await read()).shown, 'Night', 'the mouse did not move');
+    await steps.nth(1).hover(); assert.equal((await read()).shown, 'Engine');
+    await steps.nth(1).focus(); assert.equal((await read()).shown, 'Engine', 'also by the keyboard');
+    assert.equal(await card.locator('.rc-title').innerText(), 'The model server did not answer.');
+    assert.equal(await card.locator('.rc-action').innerText(), 'Continue');
+    assert.equal(await win.locator('.chat-screenshot-gallery:visible').count(), 0, 'the same pictures are not shown a second time');
+    assert.match(await card.innerText(), /^Engine$/m, 'the name of the picture can be read in a narrow chat too');
+    const box = await card.evaluate((c) => { const v = c.querySelector('.rc-view').getBoundingClientRect(), t = c.querySelector('.rc-title').getBoundingClientRect(); return { view: v.height, width: v.width, wide: c.scrollWidth > c.clientWidth, under: t.top > v.bottom }; });
+    assert.ok(box.view >= 200 && box.width > 400 && !box.wide && box.under, JSON.stringify(box));
+    if (process.env.DROPS_SHOT) await win.screenshot({ path: process.env.DROPS_SHOT });
+    await card.locator('.rc-view').click(); await win.locator('.img-lightbox').waitFor(); await win.keyboard.press('Escape');
+  } finally { await endPlayed(); }
+  await playedChat('ui-film-code');
+  try {
+    await win.evaluate(() => {
+      const diff = (path, n) => ({ path, hunks: [{ header: '@@ -1,2 +1,9 @@', lines: [{ t: ' ', o: 1, n: 1, s: `in ${path}` }, { t: '-', o: 2, s: 'old' }, ...Array.from({ length: n }, (_, i) => ({ t: '+', n: 2 + i, s: `new ${i}` }))] }] });
+      [['small.js', 1], ['big.js', 20]].forEach(([file, n], i) => { const t = { id: `d${i}`, name: 'edit_file', input: { path: file } }; ev('block-start', { index: i, blockType: 'tool_use', ...t }); ev('tool-start', { ...t, diff: diff(file, n) }); ev('tool-end', { id: t.id, ok: true, output: 'ok' }); });
+      ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text: 'Done.' }); ev('block-stop', { index: 0 });
+      ev('status', { busy: false }); ev('done', { result: { state: 'verified', files: 2, checks: [{ text: 'npm test', name: 'Tests', ok: true, tests: 3 }], open: [] } });
+    });
+    const code = win.locator('.result-card:visible .rc-code'); await code.waitFor({ timeout: 8000 });
+    assert.match(await code.innerText(), /big\.js[\s\S]*new 0/); assert.doesNotMatch(await code.innerText(), /small\.js/);
+    assert.ok(await code.locator('.ln').count() <= 8, 'a look, not the whole file');
+    if (process.env.DROPS_SHOT) await win.screenshot({ path: `${process.env.DROPS_SHOT}.code.png` });
+  } finally { await endPlayed(); }
+});
+
 test('the result offers one next move and lists the requirements on a click', async () => {
   const project = path.join(tmp, 'proj-result-next'); fs.mkdirSync(project, { recursive: true });
   const items = [{ text: 'Loads the saved game', status: 'open' }, { text: 'Sound can be muted', status: 'failed' }, { text: 'Pieces move', status: 'verified' }];
@@ -2253,7 +2298,7 @@ test('the result offers one next move and lists the requirements on a click', as
     renderHistory(v); showCurrent();
     return labels;
   }, { dir: project, items });
-  assert.deepEqual(out, ['', 'Test it now', 'Continue', 'Continue', '', '', '', 1, 2]);
+  assert.deepEqual(out, ['', 'Test it now', 'Continue', 'Continue', 'Continue', '', '', 1, 2]);
   try {
     const card = win.locator('.thread:not([hidden]) .result-card').last();
     const toggle = card.getByRole('button', { name: '1 of 3 requirements verified' });
@@ -6115,6 +6160,49 @@ test('many steps of one kind take one line: the one at work, a question always, 
   } finally { await endPlayed(); }
 });
 
+test('the live panel can be dragged wide while work goes on, and the chat keeps its room', async () => {
+  await playedChat('ui-live-wide');
+  try {
+    await resizeWindow(1536, 816);
+    await win.evaluate(() => {
+      const v = currentView(), c = document.createElement('canvas'); c.width = 1280; c.height = 800; const x = c.getContext('2d');
+      const show = (i) => { x.fillStyle = `hsl(${i * 40} 60% 50%)`; x.fillRect(0, 0, 1280, 800); v.browserFrame = { data: c.toDataURL('image/jpeg', 0.6), url: 'http://localhost:1/' }; window.Shell.refresh(); };
+      let i = 0; show(i); window.liveTick = setInterval(() => show(++i), 150);
+    });
+    await win.locator('.live-pic').waitFor();
+    const drag = async (by) => { const g = await win.locator('#liveResize').boundingBox(), y = g.y + 160; await win.mouse.move(g.x + 5, y); await win.mouse.down(); await win.mouse.move(g.x + 5 + by, y, { steps: 8 }); await win.mouse.up(); return win.evaluate(() => [document.querySelector('#livePanel').offsetWidth, document.querySelector('#threadWrap').offsetWidth]); };
+    const [wide, chat] = await drag(-380);
+    assert.ok(wide > 600, `it stopped at ${wide} px: too narrow to see a page in`); assert.ok(chat >= 420, `the chat keeps ${chat} px`);
+    const [most, least] = await drag(-900); assert.ok(most >= wide && least >= 420, `as wide as it goes: panel ${most}, chat ${least}`);
+    assert.equal(await win.locator('.live-pic img').getAttribute('draggable'), 'false', 'the picture itself is not carried away');
+    await resizeWindow(1240, 816); await win.waitForTimeout(200);
+    assert.ok(await win.evaluate(() => document.querySelector('#threadWrap').offsetWidth) >= 420, 'also after the window became smaller');
+    await win.locator('#liveResize').dblclick();
+  } finally { await win.evaluate(() => { clearInterval(window.liveTick); currentView().browserFrame = null; window.Shell.refresh(); }); await endPlayed(); }
+});
+
+test('the thoughts of a step take one line: the newest, and opened it brings the earlier ones', async () => {
+  await playedChat('ui-thoughts');
+  try {
+    const shown = () => win.$$eval('.thinking', (l) => l.filter((x) => /** @type {HTMLElement} */ (x).offsetParent).map((x) => x.querySelector('.think-body').textContent));
+    const count = (n) => win.waitForFunction((n) => [...document.querySelectorAll('.thinking')].filter((x) => /** @type {HTMLElement} */ (x).offsetParent).length === n, n);
+    await win.evaluate(() => {
+      for (let i = 1; i <= 4; i++) {
+        ev('iteration-start');
+        ev('block-start', { index: 0, blockType: 'thinking' }); ev('thinking-delta', { index: 0, text: `thought ${i}` }); ev('block-stop', { index: 0 });
+        const t = { id: `th${i}`, name: 'mcp__blender__execute_blender_code', mcp: true };
+        ev('block-start', { index: 1, blockType: 'tool_use', ...t }); ev('tool-start', { ...t, input: { code: `print(${i})` } }); ev('tool-end', { id: t.id, ok: true, output: 'x' });
+      }
+    });
+    await count(1);
+    assert.deepEqual(await shown(), ['thought 4']);
+    await win.locator('.thinking:visible > summary').click();
+    await count(4);
+    await win.locator('.thinking:visible > summary').last().click();
+    await count(1);
+  } finally { await endPlayed(); }
+});
+
 test('a program over MCP: its code reads as code, its name stands on the line, its picture opens inside the window', async () => {
   await playedChat('ui-mcp');
   try {
@@ -6126,10 +6214,10 @@ test('a program over MCP: its code reads as code, its name stands on the line, i
       ev('tool-end', { id: 'm1', ok: true, output: '{"status":"ok","made":["Desk"]}', images: [{ source: { type: 'base64', media_type: 'image/png', data } }] });
     }, picture);
     const code = win.locator('.tool .cmd-code:visible').first();
-    await win.waitForFunction(() => /import bpy/.test(document.querySelector('.tool .cmd-code')?.textContent || ''));
+    await win.waitForFunction(() => /import bpy/.test(currentView().el.querySelector('.tool .cmd-code')?.textContent || ''));
     // The picture below may have pushed the code out of sight, and lines out of sight are not laid out yet.
     await code.scrollIntoViewIfNeeded();
-    await win.waitForFunction(() => document.querySelector('.tool .cmd-code').innerText.includes('import bpy'));
+    await win.waitForFunction(() => currentView().el.querySelector('.tool .cmd-code').innerText.includes('import bpy'));
     const shown = await code.innerText();
     assert.doesNotMatch(shown, /\\n|\{"code"/, 'not the raw data');
     assert.match(shown, /import bpy[\s\S]*\n[\s\S]*for i in range\(3\):/);
@@ -6201,8 +6289,8 @@ test('the chat uses the width of the window, and the wheel goes through all of i
     });
     const at = () => win.evaluate(() => { const w = document.querySelector('#threadWrap'); return { asked: [...document.querySelectorAll('.flow-head .bubble')].find((e) => e.offsetParent)?.textContent.trim(), top: w.scrollTop, end: w.scrollHeight - w.clientHeight }; });
     await win.waitForFunction(() => { const w = document.querySelector('#threadWrap'); return w.scrollHeight > w.clientHeight + 300 && w.scrollHeight - w.clientHeight - w.scrollTop < 3; });
-    const wide = await win.evaluate(() => { const r = (s) => [...document.querySelectorAll(s)].find((e) => e.offsetParent).getBoundingClientRect(), a = r('.thread .md'), c = r('.composer'), d = r('.flow-deck'); return { share: a.width / d.width, left: Math.abs(a.left - c.left), right: Math.abs(a.right - c.right) }; });
-    assert.ok(wide.share > 0.85, `the answer fills the room: ${wide.share}`);
+    const wide = await win.evaluate(() => { const r = (s) => [...document.querySelectorAll(s)].find((e) => e.offsetParent).getBoundingClientRect(), a = r('.thread .md'), c = r('.composer'), d = r('.flow-deck'); return { page: innerWidth, answer: a.width, deck: d.width, sides: getComputedStyle([...document.querySelectorAll('.thread')].find((e) => e.offsetParent)).padding, list: document.querySelector('.sidebar').offsetWidth, state: document.body.className, share: a.width / d.width, left: Math.abs(a.left - c.left), right: Math.abs(a.right - c.right) }; });
+    assert.ok(wide.share > 0.85, `the answer fills the room: ${JSON.stringify(wide)}`);
     assert.ok(wide.left < 14 && wide.right < 14, `answer and message box stand on the same edges: ${JSON.stringify(wide)}`);
     const box = await win.locator('#threadWrap').boundingBox();
     await win.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

@@ -1965,7 +1965,8 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
       }
       case 'design': {
         // Measured look of the page (contrast, fonts, spacing, broken images…), for DROPs' own page check.
-        const d = await designAudit(page);
+        const d = await designAudit(page), web3d = require('./web-3d'), scene = web3d.findings(await page.evaluate(web3d.probe).catch(() => null));
+        d?.issues?.push(...scene);
         const view = await snapshot(page, s);
         return { ...view, design: d };
       }

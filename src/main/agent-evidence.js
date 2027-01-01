@@ -301,6 +301,8 @@ function recordVerification(data, run, { command, scope = '.', passed, output = 
 function brokenOneLiner(command, output) {
   if (!/^\s*(?:node(?:\.exe)?\s+(?:--?[\w-]+(?:=\S+)?\s+)*(?:-e|-p|-pe|--eval|--print)|(?:python3?|py)\s+-c)\s/i.test(command) || require('./check-verdict').commandParts(command).length !== 1) return false;
   const out = String(output || '').trimStart();
+  // PowerShell did not accept the quotes and never started the program.
+  if (/^[\w.-]+ : ScriptBlock should only be specified/.test(out)) return /IncorrectValueForCommandParameter/.test(out);
   if (/^\[eval[^\]\s]*\]:\d+/.test(out)) return /^SyntaxError:/m.test(out) && !/^\s+at .*\[eval[^\]\s]*\]:\d+:\d+|^\s+at JSON\.parse/m.test(out);
   return /^File "<string>", line \d+/.test(out) && /^SyntaxError:/m.test(out);
 }

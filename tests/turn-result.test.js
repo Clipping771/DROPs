@@ -34,6 +34,8 @@ test('a failure, missing work and a stop are each said plainly', () => {
 
 test('unfinished work names the next open step and how many are left', () => {
   const todos = [{ content: 'Rules', status: 'completed' }, { content: 'Lighting', status: 'pending' }, { content: 'Text sizes', status: 'in_progress' }];
+  assert.equal(turnResult({ turn, run: run(), checks: [pass], error: true, why: 'The model server did not answer.\nat line 3', todos }).why, 'The model server did not answer.', 'the card can say what went wrong');
+  assert.equal(turnResult({ turn, run: run(), checks: [pass], why: 'old', todos }).why, undefined, 'only for work that an error ended');
   const r = turnResult({ turn, run: run(), checks: [pass], error: true, todos });
   assert.deepEqual([r.state, r.left, r.error], ['unfinished', { done: 1, total: 3, next: 'Text sizes' }, true]);
   assert.equal(turnResult({ turn, run: run(), checks: [pass], todos }).left, undefined, 'a verified turn does not list old plan steps');

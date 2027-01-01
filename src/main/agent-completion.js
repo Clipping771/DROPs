@@ -472,6 +472,7 @@ async function playedFindings(session, t, findings, images) {
 async function mcpLookFindings(session, t, findings, images) {
   const { s, run } = t;
   await savedPictureFindings(session, t, findings, images);
+  const further = s.uiCheck === false ? '' : require('./craft-3d').likeNote(run); if (further) findings.push(further);
   if (await playedFindings(session, t, findings, images)) return;
   if (!run.mcpDirty?.size || run.mcpLooked >= 3 || s.uiCheck === false) return;
   const mcp = session.deps?.mcp;
