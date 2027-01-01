@@ -7,7 +7,7 @@ function optInToolNames() {
     'swarm', 'run_workflow', 'mark_chapter', 'generate_wiki', 'install_bit',
     'computer', 'app', 'generate_image', 'schedule', 'ship_check', 'other_chats', 'watch_work', 'user_terminal', 'drops_settings', 'find_breaking_change',
     'impact', 'audit', 'verify_build', 'wrap_up', 'remember', 'show_files',
-    'notebook_edit', 'apply_patch', 'learn_lesson', 'send_process_input',
+    'notebook_edit', 'apply_patch', 'learn_lesson', 'send_process_input', 'free_asset',
   ]);
 }
 

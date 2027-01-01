@@ -1,6 +1,6 @@
 // Building tools that DROPs puts into the open Blender as the module drops_kit: every step small models get wrong by hand
 // (origins, applied scale, parents, UVs, lighter versions, camera distance) is done here once and right. It changes nothing by itself.
-module.exports = String.raw`import bpy, bmesh, math, os
+module.exports = String.raw`import bpy, bmesh, math, os, re
 import numpy as np
 from mathutils import Vector, Matrix, Euler
 
@@ -11,8 +11,10 @@ def _coll(name):
     if c.name not in bpy.context.scene.collection.children and not any(c.name in k.children for k in bpy.data.collections): bpy.context.scene.collection.children.link(c)
     return c
 def _objs(what):
+    name = what
+    if what == 'Ground' and not bpy.data.collections.get(what) and not bpy.data.objects.get(what): what = [o for o in bpy.data.objects if o.get('drops_ground')] or None
     if isinstance(what, str): what = bpy.data.collections.get(what) or bpy.data.objects.get(what)
-    if what is None: raise ValueError('no collection or object of this name')
+    if what is None: raise ValueError(f'There is no collection or object called {name!r}. Collections: {[c.name for c in bpy.data.collections][:20]}')
     if hasattr(what, 'all_objects'): return [o for o in what.all_objects]
     return [what] if hasattr(what, 'matrix_world') else [bpy.data.objects[o] if isinstance(o, str) else o for o in what]
 def _world(o):
@@ -22,10 +24,11 @@ def _world(o):
 
 def wipe(*names):
     """Remove these collections or objects (by name) and everything in them. Other things stay."""
-    n = 0
-    for name in names:
+    n = 0; flat = []
+    for a in names: flat += [a] if isinstance(a, str) or hasattr(a, 'name') else list(a)
+    for name in [a if isinstance(a, str) else a.name for a in flat]:
         c = bpy.data.collections.get(name); one = bpy.data.objects.get(name)
-        for o in (list(c.all_objects) if c else []) + ([one] if one else []):
+        for o in set(c.all_objects if c else []) | ({one} if one else set()):
             d = o.data; bpy.data.objects.remove(o); n += 1
             if isinstance(d, bpy.types.Mesh) and not d.users: bpy.data.meshes.remove(d)
         if c: bpy.data.collections.remove(c)
@@ -44,6 +47,15 @@ def size(what):
     r = lambda x: tuple(round(float(c), 4) for c in x)
     return r(lo), r(hi), r(hi - lo)
 
+HOME = ''
+def _path(p):
+    """A short path counts from the project, not from wherever Blender was started: a picture saved elsewhere leaves the old one to be looked at."""
+    p = bpy.path.abspath(str(p)) if str(p).startswith('//') else str(p); p = os.path.abspath(os.path.join(HOME, p) if HOME and not os.path.isabs(p) else p)
+    return p
+def _lib(folder):
+    """The folder of a download: a full path, a path in the project, or only its name."""
+    f = _path(folder); base = os.path.basename(os.path.normpath(str(folder)))
+    return next((q for q in (f, *[os.path.join(HOME, d, base) for d in ('Assets/FreeAssets', 'assets')]) if HOME and os.path.isdir(q)), f)
 def unwrap(o, scale=1.0):
     """UVs in metres from the side each face looks to: same grain size everywhere, never squeezed. The long axis of the object runs along U."""
     m = o.data; uv = (m.uv_layers.active or m.uv_layers.new(name='UVMap')).data
@@ -95,8 +107,15 @@ def shade(o, angle=30):
     if angle: m.set_sharp_from_angle(angle=math.radians(angle))
     m.update(); return o
 
+def _stuff(m):
+    # A material by its name; the name of a surface that free_asset saved is made into one on the spot.
+    if not isinstance(m, str): return m
+    if bpy.data.materials.get(m): return bpy.data.materials[m]
+    if os.path.isdir(_lib(m)): return photo(m, m)
+    have = [d for q in ('Assets/FreeAssets', 'assets') if HOME and os.path.isdir(os.path.join(HOME, q)) for d in sorted(os.listdir(os.path.join(HOME, q)))]
+    raise ValueError(f"There is no material {m!r} yet. Make it first: kit.photo({m!r}, folder, metres=2, tint=(r, g, b)){' with one of these folders: ' + ', '.join(have[:30]) if have else ', or kit.surface(name, colour)'}. Materials: {[x.name for x in bpy.data.materials][:20]}")
 def paint(o, material):
-    material = bpy.data.materials[material] if isinstance(material, str) else material
+    material = _stuff(material)
     for x in _objs(o) if not hasattr(o, 'data') else [o]: x.data.materials.clear(); x.data.materials.append(material)
     return o
 
@@ -172,6 +191,196 @@ def panel(name, outline, thick, at=(0, 0, 0), axis='Z', bevel=0.002, cells=0, **
             for c in range(1, cells): bmesh.ops.bisect_plane(b, geom=b.verts[:] + b.edges[:] + b.faces[:], dist=1e-6, plane_co=[lo[j] + (hi[j] - lo[j]) * c / cells if j == i else 0 for j in range(3)], plane_no=[float(j == i) for j in range(3)])
         b.to_mesh(o.data); b.free(); shade(o, 30); unwrap(o)
     return o
+
+def _wobble(x, y, z, seed):
+    """A soft unevenness between -1 and 1, the same at the same place."""
+    return sum(math.sin(x * f + y * g + z * h + seed * k) for f, g, h, k in ((1.7, 2.3, 1.1, 1), (3.1, -1.9, 2.7, 2), (-4.3, 3.7, 5.1, 3))) / 3
+def wall(name, length, height, thick=0.3, at=(0, 0, 0), axis='X', openings=(), gable=0, rough=0.0, lean=0, **k):
+    """One solid wall standing on 'at' (the middle of its foot), running along axis 'X' or 'Y', with real holes: openings = [(middle along the wall, bottom, width, height), ...]. gable = height of the triangle on top, lean = how much higher the + end of the wall is (for a roof with one slope). rough = how uneven the faces are in metres (mud .02, plaster .006)."""
+    h2 = length / 2; holes = [(a - w / 2, a + w / 2, b, b + h) for a, b, w, h in openings]
+    for x0, x1, z0, z1 in holes:
+        if x0 < -h2 + 0.01 or x1 > h2 - 0.01 or z1 > height - 0.01 or z0 < -1e-6: raise ValueError(f'{name}: the opening from {round(x0, 2)} to {round(x1, 2)}, {round(z0, 2)} to {round(z1, 2)} high does not lie inside a wall from {-h2} to {h2}, {height} high')
+    step = 0.16 if rough else 1e9; low_ = max([0] + [o[3] for o in holes])
+    def cuts(v):
+        v = sorted({round(c, 5) for c in v}); out = []
+        for a, b in zip(v, v[1:]): n = max(1, round((b - a) / step)); out += [a + (b - a) * i / n for i in range(n)]
+        return out + [v[-1]]
+    xs = cuts([-h2, h2] + ([0] if gable else []) + [c for o in holes for c in o[:2]]); zs = cuts([0, height] + [c for o in holes for c in o[2:]]); flat = len(zs) - 1
+    if gable: zs = zs + [height + gable * (i + 1) / 4 for i in range(4)]
+    full = lambda i, j: 0 <= i < len(xs) - 1 and 0 <= j < len(zs) - 1 and not any(x0 - 1e-4 < (xs[i] + xs[i + 1]) / 2 < x1 + 1e-4 and z0 - 1e-4 < (zs[j] + zs[j + 1]) / 2 < z1 + 1e-4 for x0, x1, z0, z1 in holes)
+    pts, at_i, faces = [], {}, []; seed = sum(map(ord, name)) % 97; along = axis.upper() == 'X'
+    def p(i, j, side):
+        if (i, j, side) not in at_i:
+            x, z = xs[i], zs[j]
+            if j > flat: z = height + (zs[j] - height) * (1 - abs(x) / h2)
+            z += lean * (x / length + 0.5) * max(0, min(1, (z - low_) / max(1e-6, height - low_)))
+            y = side * thick / 2
+            if rough: y += side * rough * _wobble(x, side, z, seed); x += rough * 0.6 * _wobble(z, x, side, seed + 5) * (abs(x) < h2 - 1e-4); z += rough * 0.5 * _wobble(x, z, side, seed + 9) * (0 < j < flat)
+            at_i[(i, j, side)] = len(pts); pts.append((x, y, z) if along else (-y, x, z))
+        return at_i[(i, j, side)]
+    for i in range(len(xs) - 1):
+        for j in range(len(zs) - 1):
+            if not full(i, j): continue
+            q = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+            faces += [[p(*c, -1) for c in q], [p(*c, 1) for c in reversed(q)]]
+            for (c, d), n in zip(zip(q, q[1:] + q[:1]), ((i, j - 1), (i + 1, j), (i, j + 1), (i - 1, j))):
+                if not full(*n): faces.append([p(*d, -1), p(*c, -1), p(*c, 1), p(*d, 1)])
+    return mesh(name, pts, faces, at, **{'bevel': 0 if rough else 0.004, 'smooth': 50 if rough else 30, **k})
+def tin(name, length, run, low, high, at=(0, 0, 0), axis='X', wave=0.018, pitch=0.1, sheets=0.9, both=True, front=False, **k):
+    """A roof of wavy metal sheets that overlap a little unevenly. length = along the ridge, run = level distance from ridge to edge (half the house + overhang), low and high = heights of edge and ridge. both=False makes one slope (a lean-to) that starts high at 'at' and falls to +Y, with front=True to -Y. axis = direction of the ridge."""
+    n = max(1, round(length / sheets)); w = length / n; out = []; along = axis.upper() == 'X'; slope = math.atan2(high - low, run); up = (math.sin(slope), math.cos(slope)); seed = sum(map(ord, name)) % 89; pts, faces = [], []
+    for side in (1, -1) if both else (-1,) if front else (1,):
+        for s in range(n):
+            a = -length / 2 + s * w; m = max(6, round((w + pitch) / pitch * 6)); lift = 0.004 * (s % 2); slip = 0.05 * _wobble(s * 2.1, side, 0, seed); base = len(pts)
+            for j in range(4):
+                for i in range(m + 1):
+                    x = a + (w + pitch * (s < n - 1)) * i / m; t = j / 3 * (1 + slip * (j == 3)); h = wave / 2 * math.sin(2 * math.pi * x / pitch) + lift + 0.006 * _wobble(x, t * 3, side, seed)
+                    y = side * (run * t + up[0] * h); z = high - (high - low) * t + up[1] * h; pts.append((x, y, z) if along else (-y, x, z))
+            for j in range(3):
+                for i in range(m): c = base + j * (m + 1) + i; faces.append([c, c + 1, c + m + 2, c + m + 1])
+    return mesh(name, pts, faces, at, **{'solid': 0.002, 'smooth': 60, **k})
+
+def _boards(name, blocks, at=(0, 0, 0), **k):
+    """Many blocks [(size, middle), ...] as one object."""
+    p, f = [], []
+    for d, c in blocks:
+        z = len(p); p += [tuple(c[i] + s[i] * d[i] / 2 for i in range(3)) for s in ((-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1))]
+        f += [tuple(z + i for i in q) for q in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))]
+    return mesh(name, p, f, at, **{'bevel': 0.004, **k})
+def _usual(given, name, colour, **k):
+    # A part without a material is grey here and bright pink in Unity.
+    return given or bpy.data.materials.get(name) or surface(name, colour, **k)
+def _turned(made, at, turn):
+    # Turns a finished thing around the point it stands on.
+    if not turn: return
+    m = Matrix.Translation(at) @ Matrix.Rotation(math.radians(turn), 4, 'Z') @ Matrix.Translation(-at)
+    for o in made:
+        if o.parent is None: o.matrix_basis = m @ o.matrix_basis
+    bpy.context.view_layer.update()
+def house(name, length, width, height, ridge, at=(0, 0, 0), thick=0.3, doors=(('front', 0, 0.9, 2.0),), windows=(('front', 1.8, 1.0, 0.6, 0.6),), over=0.4, rough=0.02, wall_material=None, roof_material=None, wood_material=None, into='Model', slopes=2, turn=0):
+    """A whole simple house, every part in its right place, standing on 'at': walls with real holes, door with frame, windows with frame and open shutters, rafters, ridge beam, wavy tin roof. length along X (the ridge), width along Y, height = top of the walls, ridge = highest point, turn = degrees the whole house is turned. Sides: 'front' (-Y), 'back', 'left' (-X), 'right'. doors = [(side, middle, width, height)], windows = [(side, middle, bottom, width, height)]; middle is measured along the wall from its centre. slopes=1: one slope, low (height) at the front, high (ridge) at the back. To change anything call it again with other numbers, it replaces the old house: never mend its parts by hand."""
+    sides = {'front': ('X', 0, -1), 'back': ('X', 0, 1), 'left': ('Y', -1, 0), 'right': ('Y', 1, 0)}
+    for o in list(doors) + list(windows):
+        if o[0] not in sides: raise ValueError(f'{name}: side {o[0]!r}, use front, back, left or right')
+    if ridge <= 0: raise ValueError(f'{name}: the ridge ({ridge}) must be higher than the walls ({height})')
+    if ridge <= height: print(f'{name}: ridge {ridge} is lower than the walls ({height}), so it was taken as the height of the roof alone: ridge = {height + ridge:.2f}'); ridge += height
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); wall_material, roof_material, wood_material = _usual(wall_material, 'Mud_wall', (0.42, 0.24, 0.12), roughness=0.95, wear=0.3, bumps=0.5), _usual(roof_material, 'Rusty_tin', (0.30, 0.13, 0.07), metallic=0.3, roughness=0.7, wear=0.4), _usual(wood_material, 'Old_wood', (0.16, 0.11, 0.07), roughness=0.9, wear=0.3, bumps=0.4); base = _v(at); one = slopes == 1; slope = (ridge - height) / (width if one else width / 2); ang = math.atan(slope); made = []; k = dict(into=into)
+    wood = dict(k, material=wood_material)
+    for side, (axis, sx, sy) in sides.items():
+        long = length if axis == 'X' else width - 2 * thick + 0.02; holes = [(m, 0, w, h) for q, m, w, h in doors if q == side] + [(m, b, w, h) for q, m, b, w, h in windows if q == side]
+        mid = Vector((sx * (length - thick) / 2, sy * (width - thick) / 2, 0)); cut_ = slope * thick
+        if one: tall, top_ = (height if side == 'front' else ridge - cut_ if side == 'back' else height + cut_ * 0.5), dict(lean=0 if axis == 'X' else ridge - height - cut_)
+        else: tall, top_ = height + (0 if axis == 'X' else cut_), dict(gable=0 if axis == 'X' else ridge - height - cut_)
+        made.append(wall(f'{name}_Wall_{side}', long, tall, thick, base + mid, axis, holes, rough=rough, material=wall_material, **top_, **k))
+        put = lambda u, v, z: (u, sy * v, z) if axis == 'X' else (sx * v, u, z); dim = lambda u, v, z: (u, v, z) if axis == 'X' else (v, u, z); foot = base + Vector((mid.x, mid.y, 0))
+        for i, (q, m, w, h) in enumerate([d for d in doors if d[0] == side]):
+            j = 0.07; n = max(3, round(w / 0.17)); b = (w - 2 * j) / n; out = thick / 2 - 0.05
+            made.append(_boards(f'{name}_DoorFrame_{side}{i}', [(dim(j, thick + 0.05, h), put(m - w / 2 + j / 2, 0, h / 2)), (dim(j, thick + 0.05, h), put(m + w / 2 - j / 2, 0, h / 2)), (dim(w + 0.24, thick + 0.06, 0.09), put(m, 0, h + 0.02))], foot, **wood))
+            made.append(_boards(f'{name}_Door_{side}{i}', [(dim(b - 0.006, 0.035, h - 0.09), put(m - w / 2 + j + b * (c + 0.5), out, (h - 0.03) / 2)) for c in range(n)] + [(dim(w - 2 * j - 0.02, 0.03, 0.11), put(m, out + 0.03, z)) for z in (0.35, h - 0.4)] + [(dim(0.025, 0.05, 0.16), put(m + w / 2 - j - 0.09, out + 0.04, h * 0.5))], foot, **wood))
+        for i, (q, m, b, w, h) in enumerate([x for x in windows if x[0] == side]):
+            j = 0.05; c = b + h / 2; f = thick / 2 + 0.04
+            made.append(_boards(f'{name}_Window_{side}{i}', [(dim(j, thick + 0.04, h), put(m + e * (w - j) / 2, 0, c)) for e in (-1, 1)] + [(dim(w + 0.14, thick + 0.07, 0.06), put(m, 0, z)) for z in (b - 0.005, b + h + 0.005)] + [(dim(0.022, 0.022, h), put(m - w / 2 + w * e / 4, 0, c)) for e in (1, 2, 3)], foot, **wood))
+            made.append(_boards(f'{name}_Shutter_{side}{i}', [(dim(w / 4 - 0.006, 0.028, h), put(m + e * (w / 2 + w / 4 * (x + 0.5) + 0.01), f - 0.012, c)) for e in (-1, 1) for x in (0, 1)] + [(dim(w / 2 - 0.03, 0.022, 0.06), put(m + e * (w * 0.75 + 0.01), f + 0.012, z)) for e in (-1, 1) for z in (b + h * 0.2, b + h * 0.8)], foot, **wood))
+    run = width + 2 * over if one else width / 2 + over; n = max(3, round((length + over) / 0.8)); L = run / math.cos(ang); deep = 0.08
+    top = (lambda y: ridge - slope * (width / 2 - y)) if one else (lambda y: ridge - slope * abs(y))
+    for side in (-1,) if one else (1, -1):
+        p = [((0.06, L - 0.03, deep), (-(length / 2 + over * 0.7) + (length + over * 1.4) * i / n, 0, 0)) for i in range(n + 1)]; mid = 0 if one else side * run / 2
+        made.append(_boards(f'{name}_Rafters_{"back" if side > 0 else "front"}', p, base + Vector((0, mid, top(mid) + 0.035 - deep / 2 / math.cos(ang))), rot=(-side * math.degrees(ang), 0, 0), **wood))
+    if one:
+        for q, y in (('front', -width / 2 - over + 0.12), ('back', width / 2 + over - 0.12)): made.append(box(f'{name}_Beam_{q}', (length + over * 1.6, 0.09, 0.1), base + Vector((0, y, top(y) - 0.09)), **wood))
+        made.append(tin(f'{name}_Roof', length + 2 * over, run + 0.04, top(-width / 2 - over - 0.04) + 0.038, top(width / 2 + over) + 0.038, base + Vector((0, width / 2 + over, 0)), both=False, front=True, material=roof_material, **k))
+    else:
+        made.append(box(f'{name}_RidgeBeam', (length + over * 1.6, 0.09, 0.11), base + Vector((0, 0, ridge - 0.07)), **wood))
+        made.append(tin(f'{name}_Roof', length + 2 * over, run + 0.04, top(run + 0.04) + 0.05, ridge + 0.05, base, material=roof_material, **k))
+    for o in made[1:]: hang(o, made[0])
+    _turned(made, base, turn)
+    return made
+def hut(name, across=3.5, height=1.8, top=3.4, at=(0, 0, 0), door=(0.8, 1.6), over=0.45, turn=0, wall_material=None, thatch_material=None, wood_material=None, into='Model'):
+    """A round hut: mud wall with a real doorway (width, height) at the front (-Y, turned by 'turn' degrees), posts, and a roof of thatch in ragged layers of single bundles. height = top of the wall, top = tip of the roof. Give each hut its own name and a little other size: the name also changes its unevenness."""
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); R = across / 2; base = _v(at); seed = sum(map(ord, name)) % 97; rng = np.random.default_rng(seed); made = []; k = dict(into=into); turn_ = Matrix.Rotation(math.radians(turn), 3, 'Z')
+    if top <= height: print(f'{name}: top {top} is lower than the wall ({height}), so it was taken as the height of the roof alone: top = {height + top:.2f}'); top += height
+    wall_material, thatch_material, wood_material = _usual(wall_material, 'Mud_wall', (0.42, 0.24, 0.12), roughness=0.95, wear=0.3, bumps=0.5), _usual(thatch_material, 'Thatch', (0.34, 0.25, 0.12), roughness=1.0, wear=0.35, bumps=0.5), _usual(wood_material, 'Old_wood', (0.16, 0.11, 0.07), roughness=0.9, wear=0.3, bumps=0.4)
+    door = (min(door[0], across * 0.5), min(door[1], height - 0.12))
+    w = wall(name + '_Wall', 2 * math.pi * R, height, 0.2, (0, 0, 0), 'X', [(0, 0, door[0], door[1])], rough=0.03, material=wall_material, **k)
+    for v in w.data.vertices: a = v.co.x / R; d = R - 0.1 - v.co.y; v.co = turn_ @ Vector((d * math.sin(a), -d * math.cos(a), v.co.z))
+    w.location = base; w.data.update(); made.append(w); rise = top - height; out = R + over; slope = rise / R; low = height - slope * over
+    posts = []; np_ = max(6, round(across * 2.2))
+    for i in range(np_):
+        a = math.radians(turn - 90) + (i + 0.5) * 2 * math.pi / np_; c = Vector((math.cos(a), math.sin(a), 0)) * (R + over * 0.55); h = height - slope * over * 0.55 - 0.05
+        posts.append(box(f'{name}_Post_{i}', (0.08, 0.08, h), base + Vector((c.x, c.y, h / 2)), rot=(2.5 * _wobble(i, 0, 1, seed), 2.5 * _wobble(i, 0, 2, seed), math.degrees(a)), bevel=0.03, material=wood_material, **k))
+    made += posts; top += 0.11; low += 0.11; layers = max(5, round(math.hypot(rise, out) / 0.34)); pts, faces = [], []; n = 72
+    for i in range(7):
+        for j in range(n): a = 2 * math.pi * j / n; u = i / 6; q = (out - 0.1) * u + 0.02; pts.append((q * math.cos(a), q * math.sin(a), top - 0.06 - (top - low) * u + 0.03 * _wobble(a * 3, u * 4, 0, seed)))
+    faces = [(i * n + j, (i + 1) * n + j, (i + 1) * n + (j + 1) % n, i * n + (j + 1) % n) for i in range(6) for j in range(n)] + [tuple(range(n))[::-1]]
+    made.append(mesh(name + '_Roof', pts, faces, base, smooth=50, solid=0.05, material=thatch_material, **k)); pts, faces = [], []
+    for l in range(layers):
+        u1 = (l + 1.15) / layers; u0 = max(0, u1 - 2.1 / layers); m = max(14, round(2 * math.pi * out * u1 / 0.085))
+        for j in range(m):
+            a = 2 * math.pi * (j + float(rng.uniform(-0.4, 0.4))) / m; e = u1 + float(rng.uniform(-0.045, 0.05)); w_ = float(rng.uniform(0.05, 0.085)); z = len(pts); side = Vector((-math.sin(a), math.cos(a), 0)); twist = float(rng.uniform(-0.25, 0.25))
+            for t_, lift, wide in ((u0, 0.02, 0.5), ((u0 + e) / 2, 0.06, 0.9), (e, 0.075 + float(rng.uniform(0, 0.05)), 0.75)):
+                q = out * t_; c = Vector((q * math.cos(a + twist * 0.1 * (t_ - u0)), q * math.sin(a + twist * 0.1 * (t_ - u0)), top - (top - low) * t_ + lift - 0.25 * max(0, t_ - 1)))
+                for s_, h_ in ((-1, 0), (0, 0.022), (1, 0)): pts.append(tuple(c + side * (w_ * wide * s_ * (0.35 if t_ < 0.06 else 1)) + Vector((0, 0, h_))))
+            faces += [(z + 3 * y + x, z + 3 * y + x + 3, z + 3 * y + x + 4, z + 3 * y + x + 1) for y in (0, 1) for x in (0, 1)]
+    t = mesh(name + '_Roof_Thatch', pts, faces, base, smooth=50, material=thatch_material, **k); made.append(t); uv = t.data.uv_layers.active.data
+    for f in t.data.polygons:  # every bundle shows its own piece of the photo, its length along the straw: no band of the photo runs over the roof
+        for c in f.loop_indices: i = t.data.loops[c].vertex_index; b_, q = divmod(i, 9); uv[c].uv = (0.13 * (b_ * 0.618 % 7) + 0.05 * (q % 3), 0.03 + 0.11 * (q // 3) + 0.05 * (b_ * 0.382 % 1))
+    for o in made[1:]: hang(o, made[0])
+    return made
+def wheel(name, across=1.2, at=(0, 0, 0), spokes=12, thick=0.07, material=None, iron=None, into='Model'):
+    """A wooden cart wheel with spokes, hub and iron tyre, standing upright: it rolls along X, its axle lies along Y. at = its middle."""
+    material, iron = _usual(material, 'Old_wood', (0.16, 0.11, 0.07), roughness=0.9, wear=0.3, bumps=0.4), _usual(iron, 'Old_iron', (0.06, 0.055, 0.05), metallic=0.8, roughness=0.6, wear=0.3); R = across / 2; n = 48
+    def ring(nm, r0, r1, t, m):
+        p = [(r_ * math.cos(2 * math.pi * i / n), y, r_ * math.sin(2 * math.pi * i / n)) for i in range(n) for r_, y in ((r0, -t / 2), (r1, -t / 2), (r1, t / 2), (r0, t / 2))]
+        return mesh(nm, p, [(4 * i + j, 4 * i + (j + 1) % 4, 4 * ((i + 1) % n) + (j + 1) % 4, 4 * ((i + 1) % n) + j) for i in range(n) for j in range(4)], at, bevel=0.005, smooth=40, material=m, into=into)
+    made = [ring(name + '_Rim', R - 0.1, R - 0.012, thick, material), ring(name + '_Tyre', R - 0.014, R, thick * 0.85, iron or material), ring(name + '_Hub', 0.001, 0.095, 0.24, material)]
+    for i in range(spokes):
+        a = 360 * i / spokes; l = R - 0.15; c = Vector((math.cos(math.radians(a)), 0, math.sin(math.radians(a)))) * (0.075 + l / 2)
+        made.append(box(f'{name}_Spoke_{i}', (l, 0.035, 0.05), _v(at) + c, rot=(0, -a, 0), bevel=0.008, material=material, into=into))
+    for o in made[1:]: hang(o, made[0])
+    return made
+def cart(name, at=(0, 0, 0), length=2.2, width=1.2, wheel_size=1.2, material=None, iron=None, into='Model', turn=0):
+    """An old two-wheeled ox cart: plank bed, rails with posts, axle, two spoked wheels, two long shafts to the front (+X) resting on a prop. turn = degrees the whole cart is turned."""
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); material, iron = _usual(material, 'Old_wood', (0.16, 0.11, 0.07), roughness=0.9, wear=0.3, bumps=0.4), _usual(iron, 'Old_iron', (0.06, 0.055, 0.05), metallic=0.8, roughness=0.6, wear=0.3); b = _v(at); z = wheel_size / 2 + 0.14; k = dict(material=material, into=into); n = max(5, round(width / 0.15)); pw = width / n
+    made = [_boards(name + '_Bed', [((length + 0.05 * _wobble(i, 1, 0, 3), pw - 0.008, 0.035), (0.02 * _wobble(i, 0, 0, 5), -width / 2 + pw * (i + 0.5), z + 0.1)) for i in range(n)] + [((0.09, width + 0.04, 0.08), (x, 0, z + 0.045)) for x in (-length * 0.4, 0, length * 0.4)], b, **k),
+            _boards(name + '_Rails', [((0.05, 0.05, 0.42), (x, y, z + 0.31)) for x in (-length * 0.46, -length * 0.15, length * 0.15, length * 0.46) for y in (-width / 2 + 0.03, width / 2 - 0.03)] + [((length, 0.03, 0.09), (0, y, z + h)) for y in (-width / 2 + 0.03, width / 2 - 0.03) for h in (0.28, 0.46)], b, **k),
+            box(name + '_Axle', (0.09, width + 0.5, 0.1), b + Vector((0, 0, z - 0.1)), **k), _boards(name + '_Blocks', [((0.12, 0.07, 0.1), (0, y, z - 0.02)) for y in (-width / 2 + 0.1, width / 2 - 0.1)], b, **k)]
+    made += [box(f'{name}_Shaft_{i}', (length * 0.5 + 1.9, 0.07, 0.08), b + Vector((length * 0.25 + 0.95, y, z - 0.005)), **k) for i, y in enumerate((-width / 2 + 0.14, width / 2 - 0.14))]
+    made += [box(name + '_Yoke', (0.08, width + 0.1, 0.08), b + Vector((length * 0.5 + 1.8, 0, z + 0.06)), **k), box(name + '_Prop', (0.06, 0.06, z + 0.03), b + Vector((length * 0.5 + 1.5, width / 2 - 0.14, (z + 0.03) / 2 - 0.01)), rot=(0, 4, 0), **k)]
+    for q, y in (('L', width / 2 + 0.16), ('R', -width / 2 - 0.16)): made.append(wheel(f'{name}_Wheel{q}', wheel_size, b + Vector((0, y, wheel_size / 2)), material=material, iron=iron, into=into)[0])
+    for o in made[1:]: hang(o, made[0])
+    _turned(made, b, turn)
+    return made
+def palm(name, height=12, at=(0, 0, 0), lean=1.5, turn=0, fronds=25, length=3.6, nuts=6, seed=1, bark=None, leaf=None, nut=None, into='Model'):
+    """A coconut palm: a curved ringed trunk and a crown of feathered leaves that hang. lean = how far the top stands beside the foot, another seed = another tree. Three objects: name, name_Leaves, name_Nuts."""
+    twin_ = _grown(name, f'palm {abs(lean) > 2.2}', height, height, at, turn, into, seed)
+    if twin_: return twin_
+    rng = np.random.default_rng(seed); r = lambda a, b: float(rng.uniform(a, b)); t0 = math.radians(turn); q = lambda t: Vector((lean * t ** 1.7 * math.cos(t0), lean * t ** 1.7 * math.sin(t0), height * t))
+    n = max(24, int(height * 5)); rings = []
+    for i in range(n + 1):
+        t = i / n; w = (0.15 + 0.13 * math.exp(-t * 14) - 0.04 * t) * (1.07 if i % 2 else 0.97); c = q(t); rings.append([(c.x + w * math.cos(a), c.y + w * math.sin(a), c.z) for a in (2 * math.pi * j / 12 for j in range(12))])
+    bark = bark or surface('Palm_bark', (0.16, 0.12, 0.085), roughness=0.95, wear=0.3, bumps=0.6); leaf = leaf or surface('Palm_leaf', (0.07, 0.125, 0.012), roughness=0.8, wear=0.35, bumps=0.1); nut = nut or surface('Palm_nut', (0.13, 0.17, 0.03), roughness=0.5, wear=0.3)
+    trunk = loft(name, rings, at, subdiv=0, smooth=60, into=into, material=bark); top = q(1); pts, faces, dry = [], [], []; old = bpy.data.materials.get('Palm_dry') or surface('Palm_dry', (0.20, 0.12, 0.04), roughness=0.95, wear=0.35, bumps=0.1)
+    for f in range(fronds):
+        k = f / fronds; yaw = f * 2.39996 + r(-0.2, 0.2); rise = math.radians(78 - 105 * k + r(-7, 7)); long = length * r(0.85, 1.1) * (0.7 + 0.3 * min(1, k * 3)); drop = 0.55 + 0.5 * k; d = Vector((math.cos(yaw), math.sin(yaw), 0)); side = Vector((-d.y, d.x, 0)); roll = r(-0.35, 0.35)
+        was = len(faces); spine, c = [], top.copy(); m = 42
+        for i in range(m + 1): spine.append(c.copy()); g = rise - drop * 1.9 * (i / m) ** 1.3; c = c + (d * math.cos(g) + Vector((0, 0, math.sin(g)))) * (long / m)
+        for i in range(m):
+            a, b = spine[i], spine[i + 1]; w = 0.024 * (1 - i / m) + 0.004; z = len(pts); pts += [a - side * w, a + side * w, a - Vector((0, 0, w)), b - side * w, b + side * w, b - Vector((0, 0, w))]; faces += [[z, z + 1, z + 4, z + 3], [z + 1, z + 2, z + 5, z + 4], [z + 2, z, z + 3, z + 5]]
+        for i in range(4, m):
+            t = i / m; a = spine[i]; along = (spine[min(i + 1, m)] - a).normalized(); up = side.cross(along).normalized() * -1; size_ = long * 0.27 * math.sin(math.pi * min(1, 0.16 + t * 0.84)) ** 0.7 + 0.05
+            for h in (-1, 1):
+                out = (side * h + along * 0.75 + up * (0.25 + roll * h)).normalized(); l = size_ * r(0.85, 1.12); w = along * 0.032; sag = Vector((0, 0, -l * (0.28 + 0.35 * k))); z = len(pts)
+                mid = a + out * l * 0.5 + sag * 0.25; end = a + out * l * 0.92 + sag; pts += [a - w * 0.6, a + w * 0.6, mid + w, mid - w, end]; faces += [[z, z + 1, z + 2, z + 3], [z + 3, z + 2, z + 4]]
+        dry += [k > 0.84 and r(0, 1) < 0.9] * (len(faces) - was)
+    m = bpy.data.meshes.new(name + '_Leaves'); wipe(name + '_Leaves', name + '_Nuts'); m.from_pydata(pts, [], faces); m.update(); leaves = bpy.data.objects.new(name + '_Leaves', m); _coll(into).objects.link(leaves); leaves.location = _v(at); shade(leaves, 60); unwrap(leaves); paint(leaves, leaf); m.materials.append(old); m.polygons.foreach_set('material_index', [int(v) for v in dry]); parts = [trunk, leaves]
+    if nuts:
+        w, g = [], []
+        for i in range(nuts):
+            a = 2 * math.pi * i / nuts + r(-0.3, 0.3); c = top + Vector((0.24 * math.cos(a), 0.24 * math.sin(a), -0.2 - r(0, 0.16))); z = len(w); u, v = 10, 6
+            w += [c + Vector((0.11 * math.sin(math.pi * j / v) * math.cos(2 * math.pi * e / u), 0.11 * math.sin(math.pi * j / v) * math.sin(2 * math.pi * e / u), 0.14 * math.cos(math.pi * j / v))) for j in range(v + 1) for e in range(u)]; g += [[z + j * u + e, z + (j + 1) * u + e, z + (j + 1) * u + (e + 1) % u, z + j * u + (e + 1) % u] for j in range(v) for e in range(u)]
+        parts.append(mesh(name + '_Nuts', w, g, at, smooth=80, into=into, material=nut))
+    for o in parts[1:]: hang(o, trunk)
+    trunk['drops_grown'] = [f'palm {abs(lean) > 2.2}', str(height), str(height)]; return parts
 
 def _soft(limb, steps=4):
     # A flowing line through the stations instead of straight pieces with corners.
@@ -285,7 +494,7 @@ def _outline(b, w, line, axis, side):
     return lambda x, y, z, nx, ny, nz: inside((x, y, z)[u], (x, y, z)[v]) and abs((nx, ny, nz)[h]) > 0.05 and (side == 'both' or ((nx, ny, nz)[h] > 0) == (side == '+'))
 def region(o, where, material, sink=0.0, frame=0.0, axis='Y', side='both'):
     """Give a part of ONE skin another material: windows in a cabin, a stripe, a sole. where = outline [(a, b), ...] in world metres seen along axis (Y: (x, z), X: (y, z), Z: (x, y)), cut in with clean edges on side '+', '-' or 'both'; or a function (x, y, z, nx, ny, nz) -> True that picks whole faces. frame leaves a border of the old material, sink pushes the area inwards (0.004 looks like glass set in a frame)."""
-    m = o.data; w = _world(o); r = w.to_3x3(); material = bpy.data.materials[material] if isinstance(material, str) else material
+    m = o.data; w = _world(o); r = w.to_3x3(); material = _stuff(material)
     if material.name not in m.materials: m.materials.append(material)
     k = m.materials.find(material.name); b = bmesh.new(); b.from_mesh(m)
     if not callable(where): where = _outline(b, w, where, axis, side)
@@ -414,8 +623,34 @@ def twin(o, name, axis='Y'):
     return n
 def hang(child, parent):
     """Parent without a jump: the child stays where it is and follows the parent from now on."""
-    for c in _objs(child): w = _world(c); c.parent = parent; c.matrix_parent_inverse = _world(parent).inverted(); c.matrix_basis = w
+    for c in _objs(child): w = _world(c); c.parent = parent; c.matrix_parent_inverse = _world(parent).inverted(); c.matrix_basis = w; _rest(c)
     return child
+def _rest(o):
+    # Where the part belongs on its parent: a script that moves parent and parts pulls them apart, and nobody notices.
+    if o.parent: o['drops_rest'] = [v for row in _world(o.parent).inverted() @ _world(o) for v in row]
+def _named(name):
+    """All parts of one built thing: the object, the collection, or everything called name_..."""
+    if not isinstance(name, str): return _objs(name)
+    obs = [o for o in bpy.data.objects if o.name == name or o.name.startswith(name + '_')]
+    return obs or _objs(name)
+def mend(name):
+    """Puts parts that were pulled off back where they belong on their parent."""
+    n = 0; obs = {o for p in _named(name) for o in [p, *_head(p).children_recursive]}
+    for o in sorted(obs, key=lambda o: len(_up(o))):
+        if not o.parent or 'drops_rest' not in o: continue
+        r = list(o['drops_rest']); m = Matrix([r[i:i + 4] for i in (0, 4, 8, 12)]); n += ((_world(o.parent) @ m).translation - _world(o).translation).length > 0.001
+        o.matrix_basis = o.matrix_parent_inverse.inverted() @ m
+    bpy.context.view_layer.update(); return f'{n} parts of {name} put back' if n else f'Every part of {name} already sits right on its parent'
+def place(name, x, y, turn=None, ground='Ground', sink=0.0):
+    """Moves one whole built thing (a house, hut, cart, palm by its name) so that its foot stands on the ground at x, y; turn = degrees it is turned further. Parts go along: never add to the location of single parts."""
+    obs = _named(name)
+    if not obs: raise ValueError(f'There is nothing called {name}')
+    if all(o.parent for o in obs): top = _head(obs[0]); obs = [top, *top.children_recursive]  # a single part named in a loop: the whole thing goes, never the part alone
+    heads = [o for o in obs if o.parent not in obs]; lo, hi, s = size(obs); main = heads[0]; at = _foot(main); c = Vector((at.x, at.y, lo[2])) if len(heads) == 1 or main.get('drops_foot') else Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
+    mine = {o.name for o in obs}; there = not isinstance(ground, str) or bpy.data.collections.get(ground) or bpy.data.objects.get(ground) or ground == 'Ground' and any(o.get('drops_ground') for o in bpy.data.objects); under = [o for o in (_objs(ground) if there else []) if o.name not in mine]; z = drop(under, x, y, sink) if under else None
+    m = Matrix.Translation((x, y, c.z if z is None else z)) @ Matrix.Rotation(math.radians(turn or 0), 4, 'Z') @ Matrix.Translation(-c)
+    for o in heads: w = m @ _world(o); o.matrix_basis = (_world(o.parent) @ o.matrix_parent_inverse).inverted() @ w if o.parent else w
+    bpy.context.view_layer.update(); return f'{name} stands at {round(x, 2)}, {round(y, 2)}, {round(c.z if z is None else z, 2)}'
 def move(what, by):
     """Move by this much, once. Children go with their parent."""
     obs = _objs(what)
@@ -433,6 +668,7 @@ def fit(what, dims=None, ground=True, centre=True):
         if o.type == 'MESH':
             if o.data.users > 1: o.data = o.data.copy()
             o.data.transform(t.inverted() @ S @ w[o]); o.data.update()
+    for o in obs: _rest(o)
     bpy.context.view_layer.update(); return size(obs)
 def _up(o): return [o] + _up(o.parent) if o.parent else []
 
@@ -445,7 +681,7 @@ def surface(name, colour, metallic=0.0, roughness=0.5, wear=0.08, bumps=0.15, gr
     h = small * bumps; gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 4; gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 4; z = 1 / np.sqrt(gx * gx + gy * gy + 1)
     rgb = np.array([c / 12.92 if c < 0 else (1.055 * c ** (1 / 2.4) - 0.055 if c > 0.0031308 else c * 12.92) for c in colour[:3]])
     pics = {'colour': np.clip(rgb * (1 + wear * mix[..., None]), 0, 1), 'roughness': np.clip(roughness + wear * mix, 0.02, 1)[..., None].repeat(3, 2), 'normal': np.stack([-gx * z, -gy * z, z], 2) * 0.5 + 0.5}
-    m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear()
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear(); m.pop('drops_toned', None)
     out = t.nodes.new('ShaderNodeOutputMaterial'); s = t.nodes.new('ShaderNodeBsdfPrincipled'); t.links.new(s.outputs[0], out.inputs[0]); s.inputs['Metallic'].default_value = metallic
     uv = t.nodes.new('ShaderNodeUVMap'); mp = t.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (1 / metres,) * 3; t.links.new(uv.outputs[0], mp.inputs[0])
     for key, a in pics.items():
@@ -456,6 +692,143 @@ def surface(name, colour, metallic=0.0, roughness=0.5, wear=0.08, bumps=0.15, gr
         if key == 'normal': nm = t.nodes.new('ShaderNodeNormalMap'); t.links.new(x.outputs[0], nm.inputs['Color']); t.links.new(nm.outputs[0], s.inputs['Normal'])
         else: t.links.new(x.outputs[0], s.inputs['Base Color' if key == 'colour' else 'Roughness'])
     m.diffuse_color = (*colour[:3], 1); return m
+def _maps(folder):
+    """Which picture of a downloaded surface is which, by its file name: {colour, normal, arm, rough, metal, clear}."""
+    folder = _lib(folder)
+    if not os.path.isdir(folder): raise ValueError(f'There is no folder {folder}. Give the folder that free_asset saved, as a full path.')
+    files = [os.path.join(d, f) for d, _, fs in os.walk(folder) for f in sorted(fs) if f.lower().endswith(('.jpg', '.jpeg', '.png', '.exr'))]; got = {}
+    for key, marks in (('colour', ('_diff', '_col', '_albedo', '_basecolor')), ('normal', ('_nor_gl', '_normal', '_nor_')), ('arm', ('_arm',)), ('rough', ('_rough',)), ('metal', ('_metal',)), ('clear', ('_opacity', '_alpha'))):
+        hit = [f for f in files if any(q in os.path.basename(f).lower() for q in marks)]
+        if hit: got[key] = hit[0]
+    if 'colour' not in got: raise ValueError(f'No colour picture (..._diff_...) in {folder}. Files: {[os.path.basename(f) for f in files][:12]}')
+    return got
+def photo(name, folder, metres=2.0, tint=None):
+    """A material from a folder of photographed pictures (what free_asset saved): colour, normal, roughness, metal, see-through. metres = how wide one picture is on the wall."""
+    got = _maps(folder); m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear(); m.pop('drops_toned', None)
+    out = t.nodes.new('ShaderNodeOutputMaterial'); s = t.nodes.new('ShaderNodeBsdfPrincipled'); t.links.new(s.outputs[0], out.inputs[0])
+    uv = t.nodes.new('ShaderNodeUVMap'); mp = t.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (1 / metres,) * 3; t.links.new(uv.outputs[0], mp.inputs[0]); pic = {}
+    for key, f in got.items():
+        x = t.nodes.new('ShaderNodeTexImage'); x.image = bpy.data.images.load(f, check_existing=True); x.image.colorspace_settings.name = 'sRGB' if key == 'colour' else 'Non-Color'; t.links.new(mp.outputs[0], x.inputs[0]); pic[key] = x.outputs[0]
+    c = pic['colour']
+    if tint:
+        q = t.nodes.new('ShaderNodeMix'); q.data_type = 'RGBA'; q.blend_type = 'MULTIPLY'; q.inputs[0].default_value = 1; t.links.new(c, q.inputs[6]); q.inputs[7].default_value = (*tint[:3], 1); c = q.outputs[2]
+    t.links.new(c, s.inputs['Base Color'])
+    if 'normal' in pic: nm = t.nodes.new('ShaderNodeNormalMap'); t.links.new(pic['normal'], nm.inputs['Color']); t.links.new(nm.outputs[0], s.inputs['Normal'])
+    if 'arm' in pic: d = t.nodes.new('ShaderNodeSeparateColor'); t.links.new(pic['arm'], d.inputs[0]); t.links.new(d.outputs[1], s.inputs['Roughness']); t.links.new(d.outputs[2], s.inputs['Metallic'])
+    else:
+        for key, to in (('rough', 'Roughness'), ('metal', 'Metallic')):
+            if key in pic: t.links.new(pic[key], s.inputs[to])
+    if 'clear' in pic: t.links.new(pic['clear'], s.inputs['Alpha'])
+    i = bpy.data.images.load(got['colour'], check_existing=True); k = i.copy(); k.scale(1, 1); m.diffuse_color = (*[max(0.0, v) ** 2.2 for v in k.pixels[:3]], 1); bpy.data.images.remove(k)
+    return m
+def _grown(name, sort, height, width, at, turn, into, seed):
+    # A wood of single trees filled the memory and took minutes: after five of a sort the next ones share their meshes, turned and sized differently.
+    wipe(name, *[o.name for o in bpy.data.objects if o.name.startswith(name + '_')])
+    like = [o for o in bpy.data.objects if o.get('drops_grown') and o['drops_grown'][0] == sort and 0.55 < height / float(o['drops_grown'][1]) < 1.8]
+    if len(like) < 5: return None
+    old = like[int(seed) % len(like)]; h, w = float(old['drops_grown'][1]), float(old['drops_grown'][2]); made = []
+    for o in [old, *old.children]:
+        q = o.copy(); q.name = name + o.name[len(old.name):]; _coll(into).objects.link(q); made.append(q)
+        for key in ('drops_grown', 'drops_made'):
+            if key in q: del q[key]
+        if o is not old: q.parent = made[0]; q.matrix_parent_inverse = o.matrix_parent_inverse.copy()
+    made[0].matrix_basis = Matrix.Translation(_v(at)) @ Matrix.Rotation(math.radians(turn + seed * 137.5), 4, 'Z') @ Matrix.Diagonal((width / w, width / w, height / h, 1)); bpy.context.view_layer.update(); return made
+def tree(name, height=6, at=(0, 0, 0), width=None, trunk=0.28, seed=1, colour=(0.035, 0.085, 0.012), bark=None, into='Model'):
+    """A leafy tree with a thick round crown (mango, shade tree, jungle edge). width = of the crown, trunk = share of the height without leaves: trunk=0.02 and height=1.5 makes a bush. Another seed is another tree. Many trees are fine: after five of a sort the next share their meshes. A wood far away: kit.scatter(name, ...). Two objects more: name_Leaves, name_Core."""
+    rng = np.random.default_rng(seed); R = lambda a, b: float(rng.uniform(a, b)); width = width or height * 0.85
+    if height > 2.5 and width < height * 0.25: print(f'{name}: a crown {width} m wide on {height} m would be a pole, so width was taken as a share of the height: {width * height if width > 0.3 else height * 0.85:.1f} m'); width = width * height if width > 0.3 else height * 0.85
+    sort = f"{'bush' if trunk < 0.1 else 'tree'} {tuple(round(c, 3) for c in colour)}"; twin_ = _grown(name, sort, height, width, at, 0, into, seed)
+    if twin_: return twin_
+    low = height * trunk; rx = width / 2; rz = (height - low) / 2; mid = Vector((0, 0, low + rz)); wipe(name + '_Leaves', name + '_Core'); balls = [(mid, min(rx, rz) * 0.8)]
+    for i in range(15):
+        a = i * 2.39996; u = 1 - 1.75 * (i + 0.5) / 15; q = math.sqrt(1 - u * u); b = min(rx, rz) * R(0.34, 0.5); balls.append((mid + Vector((math.cos(a) * q * (rx - b), math.sin(a) * q * (rx - b), u * (rz - b))), b))
+    bark = bark or surface('Tree_bark', (0.10, 0.075, 0.05), roughness=0.95, wear=0.3, bumps=0.7); leaf = bpy.data.materials.get('Leaf_' + '_'.join(str(round(c * 1000)) for c in colour)) or surface('Leaf_' + '_'.join(str(round(c * 1000)) for c in colour), colour, roughness=0.75, wear=0.5, bumps=0.1, px=256); dark = bpy.data.materials.get('Tree_dark_leaf') or surface('Tree_dark_leaf', (0.014, 0.034, 0.006), roughness=1.0, px=64)
+    w = max(0.03, height * 0.028); rings = []
+    for i in range(9): t = i / 8; c = (R(-1, 1) * w * t, R(-1, 1) * w * t, (low + rz) * t); g = w * (1 + 0.9 * math.exp(-t * 9) - 0.45 * t); rings.append([(c[0] + g * math.cos(a), c[1] + g * math.sin(a), c[2]) for a in (2 * math.pi * j / 10 for j in range(10))])
+    limbs = [loft(name, rings, at, subdiv=0, smooth=60, into=into, material=bark)]
+    pts, faces, nor = [], [], []; core = bmesh.new(); size_ = max(0.055, min(0.2, height * 0.024)); each = int(min(9000, 9 * sum(4 * b * b for _, b in balls[1:]) / size_ ** 2) / 15 * 2.2)
+    for c, b in balls:
+        bmesh.ops.create_icosphere(core, subdivisions=2, radius=b * 0.8, matrix=Matrix.Translation(c))
+        if c is mid: continue
+        for _ in range(each):
+            d = Vector((R(-1, 1), R(-1, 1), R(-1, 1)))
+            if not 0.05 < d.length <= 1: continue
+            d.normalize(); p = c + d * b * R(0.78, 1.1)
+            if (p - mid).length < min(rx, rz) * 0.55: continue
+            n = (d + Vector((R(-.7, .7), R(-.7, .7), R(-.3, .8)))).normalized(); t = n.cross(Vector((R(-1, 1), R(-1, 1), R(-1, 1)))).normalized(); v = n.cross(t); l = size_ * R(0.7, 1.25); z = len(pts)
+            pts += [tuple(p - t * l), tuple(p + v * l * 0.42 + n * l * 0.12), tuple(p + t * l), tuple(p - v * l * 0.42 + n * l * 0.12)]; faces.append((z, z + 3, z + 2, z + 1)); o_ = (d * 0.75 + (p - mid).normalized() * 0.5 + Vector((0, 0, 0.25))).normalized(); nor += [tuple(o_)] * 4
+    def add(nm, me, mat): o = bpy.data.objects.new(nm, me); _coll(into).objects.link(o); o.location = _v(at); paint(o, mat); hang(o, limbs[0]); return o
+    m = bpy.data.meshes.new(name + '_Leaves'); m.from_pydata(pts, [], faces); m.update(); o = add(name + '_Leaves', m, leaf); unwrap(o); _soft_light(m, nor)
+    m = bpy.data.meshes.new(name + '_Core'); core.to_mesh(m); core.free(); unwrap(add(name + '_Core', m, dark)); limbs += [bpy.data.objects[name + '_Leaves'], bpy.data.objects[name + '_Core']]; limbs[0]['drops_grown'] = [sort, str(height), str(width)]
+    bpy.context.view_layer.update(); return limbs
+def _soft_light(m, normals):
+    # Leaves and blades take the light of the whole crown or meadow: each by its own flat face they flicker black and white.
+    m.polygons.foreach_set('use_smooth', [True] * len(m.polygons)); m.normals_split_custom_set_from_vertices(normals); m.update()
+def person(name, height=1.75, at=(0, 0, 0), turn=0, stride=0.3, skin=(0.055, 0.028, 0.016), shirt=(0.45, 0.4, 0.32), trousers=(0.06, 0.07, 0.1), load=None, into='Model'):
+    """A dressed grown-up who walks (stride in metres, 0 stands), facing -Y turned by 'turn' degrees: for the middle distance (5 m and more), not for a close portrait. load = material: a bundle carried on the head with one hand up. Parts: name (shirt), name_Trousers, name_Skin, name_Hair, name_Shoes."""
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); h = height / 1.75; s_ = stride / 2; p = lambda *q: tuple(c * h for c in q); k = dict(into=into, faces=2600)
+    m = [surface(f'{name}_{n}', c, roughness=g, wear=w, bumps=b, px=256) for n, c, g, w, b in (('skin', skin, 0.55, 0.15, 0.02), ('shirt', shirt, 0.95, 0.2, 0.05), ('trousers', trousers, 0.95, 0.25, 0.06), ('hair', (0.008, 0.007, 0.006), 0.95, 0.2, 0.8), ('shoes', (0.05, 0.035, 0.025), 0.8, 0.3, 0.3))]
+    up = load is not None; sway = s_ * 0.75
+    arm = [(0.2, 0.0, 1.42), (0.29, 0.01, 1.5), (0.30, -0.02, 1.64)] if up else [(0.2, 0.0, 1.40), (0.25, sway * 0.5, 1.16), (0.25, sway * 0.55 - 0.05, 0.92)]
+    left = [(-0.2, 0.0, 1.40), (-0.25, -sway * 0.5, 1.16), (-0.25, -sway * 0.55 - 0.07, 0.92)]
+    half = lambda a, b, t: tuple(a[i] + (b[i] - a[i]) * t for i in range(3)); hand = lambda e: [p(*half(e[1], e[2], 0.15), 0.036), p(*half(e[1], e[2], 0.6), 0.033), p(*e[2], 0.026), p(e[2][0], e[2][1] - 0.01, e[2][2] + (0.08 if up and e is arm else -0.08), 0.036), p(e[2][0], e[2][1] - 0.02, e[2][2] + (0.15 if up and e is arm else -0.16), 0.02)]
+    top = body(name, [[p(0, 0.01, 0.9, 0.19, 0.14), p(0, 0.01, 0.97, 0.188, 0.14), p(0, 0.0, 1.1, 0.165, 0.118), p(0, 0.0, 1.27, 0.185, 0.12), p(0, 0.01, 1.41, 0.17, 0.095), p(0, 0.012, 1.475, 0.07, 0.06)], *[[p(e[0][0] * 0.55, 0.0, 1.41, 0.075), p(*e[0], 0.072), p(*half(e[0], e[1], 0.55), 0.064), p(*half(e[0], e[1], 0.95), 0.06)] for e in (arm, left)]], at, detail=0.012, material=m[1], **k)
+    legs = [[p(x * 0.5, 0.0, 0.94, 0.1), p(x, -y * 0.25, 0.8, 0.098), p(x, -y * 0.75 - 0.02, 0.5, 0.068), p(x, -y + (0.05 if y < 0 else 0), 0.3, 0.064), p(x, -y + (0.08 if y < 0 else 0), 0.11, 0.06)] for x, y in ((0.09, s_), (-0.09, -s_))]
+    made = [top, body(name + '_Trousers', [[p(-0.07, 0.01, 0.97, 0.11), p(0.07, 0.01, 0.97, 0.11)], *legs], at, detail=0.012, material=m[2], **k)]
+    made.append(body(name + '_Skin', [[p(0, 0.012, 1.45, 0.052), p(0, 0.0, 1.53, 0.05), p(0, -0.012, 1.585, 0.058, 0.07), p(0, -0.01, 1.655, 0.074, 0.092), p(0, 0.0, 1.70, 0.066, 0.082)], [p(0, -0.075, 1.655, 0.018), p(0, -0.1, 1.632, 0.015)], [p(0.06, 0.0, 1.645, 0.016), p(0.082, 0.008, 1.65, 0.014)], [p(-0.06, 0.0, 1.645, 0.016), p(-0.082, 0.008, 1.65, 0.014)]], at, detail=0.006, material=m[0], **k))
+    for q, e in (('R', arm), ('L', left)): made.append(body(f'{name}_Skin_{q}', [hand(e)], at, detail=0.007, material=m[0], **k))
+    made.append(body(name + '_Hair', [[p(0, 0.022, 1.665, 0.078, 0.082), p(0, 0.012, 1.712, 0.072, 0.082)]], at, detail=0.008, material=m[3], **k))
+    for q, (x, y) in (('R', (0.09, s_)), ('L', (-0.09, -s_))): f = -y + (0.08 if y < 0 else 0); made.append(body(f'{name}_Shoes_{q}', [[p(x, f + 0.03, 0.05, 0.042), p(x, f - 0.06, 0.045, 0.043, 0.04), p(x, f - 0.16, 0.034, 0.042, 0.03)]], at, detail=0.008, material=m[4], **k))
+    if up: made.append(body(name + '_Load', [[p(-0.26, 0, 1.86, 0.1), p(-0.1, 0.01, 1.87, 0.15), p(0.1, -0.01, 1.87, 0.15), p(0.27, 0, 1.85, 0.1)]], at, detail=0.02, material=load, **k))
+    for o in made[1:]: hang(o, top)
+    top.matrix_basis = Matrix.Translation(_v(at)) @ Matrix.Rotation(math.radians(turn), 4, 'Z'); bpy.context.view_layer.update(); return made
+def chicken(name, at=(0, 0, 0), turn=0, size_=0.38, pecking=False, colour=(0.22, 0.08, 0.025), into='Model'):
+    """A hen of size_ metres height, looking to -Y turned by 'turn' degrees; pecking=True has its head on the ground. Other colours and sizes make a flock."""
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g = size_ / 0.38; p = lambda *q: tuple(c * g for c in q); k = dict(into=into, faces=2500, detail=0.005 * g)
+    f, red, leg = [surface(n, c, roughness=0.9, wear=w, bumps=0.16, px=256) for n, c, w in ((f'{name}_feathers', colour, 0.55), ('Hen_red', (0.45, 0.02, 0.015), 0.15), ('Hen_legs', (0.45, 0.28, 0.06), 0.2))]
+    head = (-0.235, 0.045) if pecking else (-0.13, 0.335); neck = [p(0, -0.1, 0.2, 0.05), p(0, -0.17, 0.13, 0.034), p(0, head[0], head[1] + 0.01, 0.026)] if pecking else [p(0, -0.08, 0.215, 0.058), p(0, -0.125, 0.28, 0.034), p(0, head[0], head[1], 0.027)]
+    made = [body(name, [[p(0, -0.1, 0.19, 0.055, 0.06), p(0, -0.03, 0.185, 0.085, 0.088), p(0, 0.06, 0.195, 0.07, 0.075), p(0, 0.13, 0.235, 0.03, 0.045)], neck, [p(0, 0.1, 0.22, 0.025, 0.05), p(0, 0.17, 0.3, 0.016, 0.05), p(0, 0.2, 0.37, 0.008, 0.03)], [p(0.07, -0.06, 0.205, 0.03, 0.045), p(0.083, 0.03, 0.195, 0.02, 0.042), p(0.06, 0.12, 0.21, 0.01, 0.02)], [p(-0.07, -0.06, 0.205, 0.03, 0.045), p(-0.083, 0.03, 0.195, 0.02, 0.042), p(-0.06, 0.12, 0.21, 0.01, 0.02)]], at, material=f, **k)]
+    d = (0, -0.03, -0.02) if pecking else (0, -0.04, -0.006); made.append(body(name + '_Beak', [[p(0, head[0] - 0.015, head[1], 0.012), p(0, head[0] + d[1], head[1] + d[2], 0.004)]], at, material=leg, **dict(k, detail=0.003 * g)))
+    made.append(body(name + '_Comb', [[p(0, head[0] - 0.01, head[1] + 0.025, 0.006, 0.01), p(0, head[0] + 0.008, head[1] + 0.036, 0.006, 0.014), p(0, head[0] + 0.03, head[1] + 0.026, 0.005, 0.008)], [p(0, head[0] - 0.02, head[1] - 0.012, 0.007), p(0, head[0] - 0.02, head[1] - 0.034, 0.008)]], at, material=red, **dict(k, detail=0.003 * g)))
+    made.append(body(name + '_Legs', [c for x, y in ((0.035, -0.02), (-0.035, 0.03)) for c in ([p(x, y, 0.13, 0.012), p(x, y + 0.01, 0.07, 0.007), p(x, y, 0.012, 0.007)], [p(x, y, 0.01, 0.006), p(x, y - 0.045, 0.006, 0.004)], [p(x, y, 0.01, 0.006), p(x + 0.022, y - 0.035, 0.006, 0.004)], [p(x, y, 0.01, 0.006), p(x - 0.022, y - 0.035, 0.006, 0.004)], [p(x, y, 0.01, 0.006), p(x, y + 0.025, 0.006, 0.004)])], at, material=leg, **dict(k, detail=0.0035 * g)))
+    for o in made[1:]: hang(o, made[0])
+    made[0].matrix_basis = Matrix.Translation(_v(at)) @ Matrix.Rotation(math.radians(turn), 4, 'Z'); bpy.context.view_layer.update(); return made
+def asset(folder, name, at=(0, 0, 0), turn=0, scale=1.0, into='Model', only=None):
+    """Brings in a downloaded model (the folder free_asset saved) with its pictures, standing on 'at'. Called again for the same folder it only places a copy that shares the mesh. A set of plants or stones has several kinds in one file: only=0, 1, 2 ... takes one of them."""
+    folder = os.path.normpath(_lib(folder)); files = [os.path.join(d, f) for d, _, fs in os.walk(folder) for f in fs]; main = next((f for e in ('.fbx', '.gltf', '.glb') for f in files if f.lower().endswith(e)), None)
+    if not main: raise ValueError(f'No model (.fbx, .gltf) in {folder}. A surface is used with kit.photo(name, folder).')
+    wipe(*[o.name for o in bpy.data.objects if o.name == name or o.name.startswith(name + '__')])
+    old = [o for o in bpy.data.objects if o.get('drops_asset') == folder and o.type == 'MESH' and not o.get('drops_copy')]; c = _coll(into)
+    if not old:
+        was = set(bpy.data.objects); mats = set(bpy.data.materials)
+        if main.lower().endswith('.fbx'): bpy.ops.wm.fbx_import(filepath=main) if hasattr(bpy.ops.wm, 'fbx_import') else bpy.ops.import_scene.fbx(filepath=main)
+        else: bpy.ops.import_scene.gltf(filepath=main)
+        new = [o for o in bpy.data.objects if o not in was]; bpy.context.view_layer.update(); old = [o for o in new if o.type == 'MESH']; lod = [o for o in old if re.search(r'_LOD[1-9]', o.name)]
+        for o in old: w = o.matrix_world.copy(); o.parent = None; o.data.transform(w); o.matrix_world = Matrix.Identity(4); o['drops_asset'] = folder
+        for o in lod + [o for o in new if o.type != 'MESH']: bpy.data.objects.remove(o)
+        old = [o for o in old if o not in lod]
+        if not main.lower().endswith(('.gltf', '.glb')):
+            for m in {x for o in old for x in o.data.materials if x and x not in mats}: photo(m.name, folder, 1.0)
+        bpy.context.view_layer.update(); lo, hi, _ = size(old); mid = Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
+        for o in old: o.data.transform(Matrix.Translation(-mid))
+        for i, o in enumerate(old):
+            o['drops_kind'] = i
+            if len(old) > 1: lo, hi, _ = size([o]); o['drops_mid'] = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]]
+            o.name = f'{os.path.basename(folder)}_source_{i}'; o.data.use_fake_user = True
+        keep = bpy.data.collections.get('Asset_sources') or bpy.data.collections.new('Asset_sources')
+        for o in old:
+            for k in list(o.users_collection): k.objects.unlink(o)
+            keep.objects.link(o)
+        keep.use_fake_user = True
+    old = sorted(old, key=lambda o: o['drops_kind']); put = []; away = Vector((0, 0, 0))
+    if only is not None:
+        if not 0 <= only < len(old): raise ValueError(f'{os.path.basename(folder)} has {len(old)} kinds: only=0 to {len(old) - 1}')
+        old = [old[only]]; away = -Vector(old[0].get('drops_mid', (0, 0, 0))) * scale
+    for o in old: q = o.copy(); q['drops_copy'] = True; put.append(q)
+    for i, o in enumerate(put):
+        for k in list(o.users_collection): k.objects.unlink(o)
+        c.objects.link(o); o.name = name if i == 0 else f'{name}__{i}'; o.location = _v(at) + Matrix.Rotation(math.radians(turn), 3, 'Z') @ away; o.rotation_euler = (0, 0, math.radians(turn)); o.scale = (scale,) * 3
+    bpy.context.view_layer.update(); return put[0] if len(put) == 1 else put
 def glass(name, colour=(0.8, 0.9, 0.95), alpha=0.25, roughness=0.03):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; s = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
     s.inputs['Base Color'].default_value = (*colour[:3], 1); s.inputs['Alpha'].default_value = alpha; s.inputs['Roughness'].default_value = roughness
@@ -607,17 +980,357 @@ def _show():
     return True
 def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), ground=(0.32, 0.31, 0.3)):
     """Camera, three lights, ground and world for this model, then a rendered picture at path. view = direction the camera looks from. Only made once, run again freely."""
-    c, sc = _studio(what, view, fill, res, ground)
+    shot = _shot(path); c, sc = _studio(what, view, fill, res, ground)
     inside = set(_objs(what)); keep = {o: o.hide_render for o in bpy.data.objects}
     for o in bpy.data.objects:
         if o.type in {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META', 'LIGHT'} and o not in inside and o.name not in c.objects: o.hide_render = True
     ids = [e.identifier for e in type(sc.render).bl_rna.properties['engine'].enum_items]; sc.render.engine = next((e for e in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT') if e in ids), sc.render.engine)
-    sc.view_settings.exposure = 0; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = os.path.abspath(path); bpy.context.view_layer.update()
+    sc.view_settings.exposure = 0; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = shot; os.makedirs(os.path.dirname(sc.render.filepath), exist_ok=True); bpy.context.view_layer.update()
     try: bpy.ops.render.render(write_still=True)
     finally:
         for o, h in keep.items(): o.hide_render = h
     return sc.render.filepath
 
+def _near(path, x, y):
+    """Distance from (x, y) to a line of points, and how far along it in metres."""
+    best, along, run = 1e9, 0, 0
+    for (ax, ay), (bx, by) in zip(path, path[1:]):
+        dx, dy = bx - ax, by - ay; l = math.hypot(dx, dy) or 1e-9; t = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / l / l)); d = math.hypot(x - ax - dx * t, y - ay - dy * t)
+        if d < best: best, along = d, run + t * l
+        run += l
+    return best, along
+def _curve(path, step=0.8):
+    """Rounds a line of points and cuts it into short pieces."""
+    p = [Vector((float(a[0]), float(a[1]))) for a in path]; p = [p[0] * 2 - p[1]] + p + [p[-1] * 2 - p[-2]]; out = []
+    for a, b, c, d in zip(p, p[1:], p[2:], p[3:]):
+        n = max(1, round((c - b).length / step))
+        for i in range(n): t = i / n; out.append(tuple(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3)))
+    return out + [tuple(p[-2])]
+def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None, road_material=None, into='Ground', step=None, horizon=True):
+    """Uneven ground of size_ (x, y) metres with roads lying in it. roads = [([(x, y), ...], width), ...]: each becomes name_Road_0, 1 ... with worn wheel tracks and ragged edges. flat = [(x, y, radius), ...] places that stay level, for houses. Called again under the same name it is replaced, and what stands on it goes along. hills = height of the unevenness. horizon: from 40 m on, name_Far carries the same ground on to the horizon, or the sky would show under the trees at its end."""
+    sx, sy = size_; lines = [(_curve(p), w) for p, w in roads]; seed = sum(map(ord, name)) % 83; x0, y0, z0 = _v(at); step = step or max(0.5, max(sx, sy) / 160)
+    def high(x, y):
+        h = hills * (_wobble(x * 0.055, y * 0.055, 0, seed) + 0.25 * _wobble(x * 0.3, y * 0.3, 1, seed)); k = 1
+        for l, w in lines: d = _near(l, x, y)[0]; k = min(k, max(0.25, min(1, (d - w * 0.5) / 3)))
+        for fx, fy, r in flat: k = min(k, max(0, min(1, (math.hypot(x - fx, y - fy) - r) / 3)))
+        return h * k
+    nx, ny = max(2, round(sx / step)), max(2, round(sy / step)); X = [-sx / 2 + sx * i / nx for i in range(nx + 1)]; Y = [-sy / 2 + sy * j / ny for j in range(ny + 1)]
+    def dip(x, y): return min([0] + [-0.07 for l, w in lines if _near(l, x, y)[0] < w * 0.5 - step * 0.75])
+    pts = [(x, y, high(x, y) + dip(x, y)) for y in Y for x in X]; faces = [(j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i) for j in range(ny) for i in range(nx)]
+    old = [o for o in bpy.data.objects if o.get('drops_ground') and (o.name == name or o.name.startswith(name + '_Road_'))]; before = _tops(old) if old else []
+    wipe(name + '_Far', *[o.name for o in bpy.data.objects if o.name == name or o.name.startswith(name + '_Road_')]); made = [_sheet(name, pts, faces, at, material, into)]
+    if horizon and min(sx, sy) >= 40:
+        rim = [(x, Y[0]) for x in X[:-1]] + [(X[-1], y) for y in Y[:-1]] + [(x, Y[-1]) for x in X[:0:-1]] + [(X[0], y) for y in Y[:0:-1]]; n = len(rim); far = []
+        for grow, fall in ((0, 1), (12, 0.6), (60, 0.2), (250, 0), (900, 0)):
+            for x, y in rim: l = math.hypot(x, y); far.append((x * (1 + grow / l), y * (1 + grow / l), (high(x, y) + dip(x, y)) * fall - (0.05 if grow > 200 else 0)))
+        o = _sheet(name + '_Far', far, [(a * n + i, a * n + n + i, a * n + n + (i + 1) % n, a * n + (i + 1) % n) for a in range(4) for i in range(n)], at, material, into); o['drops_far'] = True
+    for r_, (l, w) in enumerate(lines):
+        p, f = [], []; m = 16
+        for i, (x, y) in enumerate(l):
+            a = Vector(l[max(0, i - 1)]); b = Vector(l[min(len(l) - 1, i + 1)]); d = (b - a).normalized(); n = Vector((-d.y, d.x))
+            for j in range(m + 1):
+                u = j / m * 2 - 1; edge = abs(u) > 0.99; v = u * (w / 2) * (1 + 0.07 * _wobble(i * 0.13, math.copysign(2, u), 0, seed + r_) + 0.035 * _wobble(i * 0.41, math.copysign(3, u), 1, seed)); q = Vector((x, y)) + n * v
+                track = -0.045 * (math.exp(-((abs(v) - 0.75) / 0.2) ** 2)) * (1 + 0.5 * _wobble(i * 0.5, v, 1, seed)); p.append((q.x, q.y, high(q.x, q.y) + (-0.03 if edge else 0.025 * (1 - abs(u) ** 6) + 0.012 + track + 0.012 * _wobble(q.x * 2.1, q.y * 2.3, 0, seed))))
+        k = m + 1; f = [(i * k + j, (i + 1) * k + j, (i + 1) * k + j + 1, i * k + j + 1) for i in range(len(l) - 1) for j in range(m)]
+        o = _sheet(f'{name}_Road_{r_}', p, f, at, road_material or material, into); made.append(o)
+    for o in made: o['drops_ground'] = True  # found as 'Ground' by kit.drop, place, scatter and grass, whatever collection it is in
+    if before:  # made anew under things that stand on it: each goes up or down with the ground below it
+        now = _tops(made); n = 0
+        for o in bpy.context.scene.objects:
+            if o.parent or o.type not in {'MESH', 'EMPTY'} or o.get('drops_ground'): continue
+            p = _foot(o); a, b = drop(before, p.x, p.y), drop(now, p.x, p.y)
+            if a is not None and b is not None: o.location.z += b - a; n += 1
+        bpy.context.view_layer.update(); print(f'{n} things went along with the new ground')
+    return made
+def _sheet(name, pts, faces, at, material, into):
+    """An open surface that looks up."""
+    m = bpy.data.meshes.new(name); m.from_pydata(pts, [], faces); m.update()
+    if sum(f.normal.z for f in m.polygons) < 0: m.flip_normals()
+    o = bpy.data.objects.new(name, m); _coll(into).objects.link(o); o.location = _v(at); shade(o, 80); unwrap(o)
+    if material: paint(o, material)
+    bpy.context.view_layer.update(); return o
+def _tops(what):
+    """Search trees of the ground, built once: a ray at the object itself makes Blender work out the whole scene again every time."""
+    from mathutils.bvhtree import BVHTree
+    out = []
+    for o in _objs(what):
+        if o.type == 'MESH' and o.data.polygons: w = _world(o); out.append(BVHTree.FromPolygons([w @ v.co for v in o.data.vertices], [tuple(p.vertices) for p in o.data.polygons]))
+    return out
+def drop(what, x, y, sink=0.0):
+    """The height of the ground (everything in the collection or list 'what') at x, y; None beside it."""
+    trees = what if isinstance(what, list) and what and type(what[0]).__name__ == 'BVHTree' else _tops(what)
+    hits = [h[0].z for h in (t.ray_cast(Vector((x, y, 1000)), Vector((0, 0, -1))) for t in trees) if h[0] is not None]
+    return max(hits) - sink if hits else None
+def scatter(folder, name, count, area, ground='Ground', size_=(0.8, 1.25), seed=1, avoid=(), near=None, sink=0.02, into=None, only=None):
+    """Strews copies of a downloaded model over the ground: every copy on the ground, turned and sized differently, sharing one mesh. area = (x0, y0, x1, y1). avoid = [([(x, y), ...], width), (x, y, radius), ...] roads and places to leave free. near = ([(x, y), ...], from, to): only so far from that line, for plants along a road. folder = a folder of free_asset, or the name of an object or list of objects already built (kit.palm)."""
+    rng = np.random.default_rng(seed); x0, y0, x1, y1 = area; into = into or name; done = 0; tries = 0; wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); kinds = None
+    roads = [(_curve(a[0]), a[1]) for a in avoid if hasattr(a[0], '__len__')]; spots = [a for a in avoid if not hasattr(a[0], '__len__')]; line = _curve(near[0]) if near else None; c = _coll(into)
+    if isinstance(folder, str) and folder not in bpy.data.objects and not bpy.data.collections.get(folder) and os.path.isdir(_lib(folder)):
+        folder = _lib(folder); probe = asset(folder, name + '_probe', (0, 0, -500), into=into); probe = probe if isinstance(probe, list) else [probe]; wipe(*[o.name for o in probe]); key = os.path.normpath(folder)
+        kinds = [[o] for o in sorted([o for o in bpy.data.objects if o.get('drops_asset') == key and not o.get('drops_copy')], key=lambda o: o['drops_kind'])]; kinds = [kinds[only]] if only is not None else kinds
+    else:
+        kinds = [[o for o in _objs(folder)]] if not isinstance(folder, str) or folder not in bpy.data.objects else [[bpy.data.objects[folder]] + list(bpy.data.objects[folder].children)]
+    lo, hi, _ = size(ground); off = 0; ground = _tops(ground)
+    if not ground: raise ValueError(f'{name}: there is no ground to stand on, build it with kit.land first or name its collection')
+    while done < count and tries < count * 30:
+        tries += 1; x, y = float(rng.uniform(x0, x1)), float(rng.uniform(y0, y1))
+        if any(_near(l, x, y)[0] < w / 2 for l, w in roads) or any(math.hypot(x - a, y - b) < r for a, b, r in spots): continue
+        if line and not near[1] <= _near(line, x, y)[0] <= near[2]: continue
+        z = drop(ground, x, y, sink)
+        if z is None: off += 1; continue
+        k = float(rng.uniform(*size_)); t = Matrix.Translation((x, y, z)) @ Matrix.Rotation(float(rng.uniform(0, 2 * math.pi)), 4, 'Z') @ Matrix.Diagonal((k, k, k, 1)); part = kinds[int(rng.integers(len(kinds)))]; foot = part[0]
+        mid = Matrix.Translation(-Vector(foot['drops_mid'])) if foot.get('drops_mid') else Matrix.Identity(4); home = Matrix.Identity(4) if foot.get('drops_asset') else Matrix.Translation(_world(foot).translation).inverted()
+        for i, o in enumerate(part):
+            q = o.copy(); q.parent = None; q['drops_copy'] = True; q.name = f'{name}_{done}' + (f'_{i}' if i else ''); c.objects.link(q); q.matrix_world = t @ mid @ home @ (Matrix.Identity(4) if foot.get('drops_asset') else _world(o))
+        done += 1
+    heads = [] if kinds and kinds[0][0].get('drops_asset') else [o for o in kinds[0] if o.parent not in kinds[0]]
+    if done and heads and abs(_world(heads[0]).translation.x) + abs(_world(heads[0]).translation.y) < 0.01 and not name.startswith(heads[0].name.split('_Tuft')[0]):
+        # The one they were copied from still stands where it was made, in the middle of everything: it takes the last copy's place.
+        last = [o for o in bpy.data.objects if re.fullmatch(re.escape(f'{name}_{done - 1}') + r'(_\d+)?', o.name)]; spot = bpy.data.objects[f'{name}_{done - 1}'].matrix_world.copy(); home = Matrix.Translation(_world(heads[0]).translation).inverted(); wipe(*[o.name for o in last])
+        for o in heads: w = spot @ home @ _world(o) if o is not heads[0] else spot; o.matrix_basis = (_world(o.parent) @ o.matrix_parent_inverse).inverted() @ w if o.parent else w
+    bpy.context.view_layer.update(); room = max(1, abs((x1 - x0) * (y1 - y0)))
+    if near: room = min(room, sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(line, line[1:])) * 2 * (near[2] - near[1]))
+    thin = done / room < 0.05 and re.search(r'grass|weed|plant|ghash|flower|straw', name + str(folder), re.I)
+    why = ''
+    if done < count: why = f'. No ground at {off} of {tries} tries: the ground goes from x {lo[0]:.0f} to {hi[0]:.0f} and y {lo[1]:.0f} to {hi[1]:.0f}, you asked for {tuple(area)}. Take an area on it, or make kit.land larger' if off > tries / 3 else f'. The rest found no free place: avoid and near leave too little of {tuple(area)}'
+    return f'{done} of {count} {name} placed, {done / room:.2f} for each square metre{why}' + (f'. That looks empty: for ground that is grown over take about {int(room * 0.6)}, or kit.grass' if thin else '')
+def grass(name, area, density=5, height=0.45, dry=0.5, ground='Ground', avoid=(), near=None, seed=1, into='Plants'):
+    """Thick natural grass over an area (x0, y0, x1, y1): tufts of curved blades on the ground, density = tufts for each square metre (2 thin, 5 a meadow, 9 thick). dry = 0 green to 1 straw. Tall and dry (height=1.2) makes a field. avoid and near as in kit.scatter. Take it where the eye stands near; 6000 tufts at most."""
+    rng = np.random.default_rng(seed); wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g, d = np.array((0.06, 0.155, 0.012)), np.array((0.34, 0.25, 0.10)); tufts = []; x0, y0, x1, y1 = area
+    for v in range(4):
+        was = (bpy.data.materials.get(f'{name}_Blades_{v % 2}') or {}).get('drops_toned')
+        mat = surface(f'{name}_Blades_{v % 2}', tuple(float(c) for c in g + (d - g) * min(1, max(0, dry + (0.18 if v % 2 else -0.12)))), roughness=0.95, wear=0.35, bumps=0.05, px=128); pts, faces = [], []
+        if was: import json; tone(mat, **json.loads(was))  # made again after its colours were corrected: they stay
+        for b in range(34):
+            a = float(rng.uniform(0, 2 * math.pi)); q = 0.17 * math.sqrt(float(rng.uniform(0, 1))); h = height * float(rng.uniform(0.45, 1.1)); out = float(rng.uniform(0.1, 0.55)) * h; w = float(rng.uniform(0.005, 0.011)) * (1 + height); dirn = a + float(rng.uniform(-0.8, 0.8)); e = Vector((math.cos(dirn), math.sin(dirn), 0)); c = Vector((q * math.cos(a), q * math.sin(a), 0)); side = Vector((-e.y, e.x, 0)) * w; z = len(pts)
+            for t in (0, 0.45, 0.8): m = c + e * out * t * t + Vector((0, 0, h * (t - 0.18 * t * t))); pts += [tuple(m - side * (1 - 0.6 * t)), tuple(m + side * (1 - 0.6 * t))]
+            pts.append(tuple(c + e * out + Vector((0, 0, h * 0.82)))); faces += [(z, z + 1, z + 3, z + 2), (z + 2, z + 3, z + 5, z + 4), (z + 4, z + 5, z + 6)]
+        tufts.append(mesh(f'{name}_Tuft_{v}', pts, faces, (0, 0, 0), smooth=180, material=mat, into=into)); _soft_light(tufts[-1].data, [tuple(Vector((c.co.x * 1.2, c.co.y * 1.2, 1)).normalized()) for c in tufts[-1].data.vertices])
+    want = (x1 - x0) * (y1 - y0) * density
+    if near: l = _curve(near[0]); want = min(want, sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(l, l[1:])) * 2 * (near[2] - near[1]) * density)
+    n = int(min(6000, want)); said = []
+    for v, t in enumerate(tufts): said.append(scatter(t.name, f'{name}_{"ABCD"[v]}', n // 4, area, ground, (0.7, 1.35), seed * 10 + v, avoid, near, 0.01, into))
+    wipe(*[t.name for t in tufts]); return f'{sum(int(x.split(" ", 1)[0]) for x in said)} tufts of {name}' + (f' (it would take {int(want)} for density {density}: make the area smaller, near the eye)' if want > 6000 else '')
+def tone(what, saturation=1.0, bright=1.0, tint=None, hue=0.0):
+    """Makes the colours of a material (by name; 'Grass' takes every material whose name starts so) or of the 'sky' stronger, lighter or shifted, without making it again: saturation=1.4, bright=1.3, tint=(1, .7, .4) towards orange, hue from -0.5 to 0.5. Called again it replaces the last toning. Unity gets the same colours."""
+    if what == 'sky':
+        trees = [(bpy.context.scene.world.node_tree, next((n for n in bpy.context.scene.world.node_tree.nodes if n.type == 'BACKGROUND'), None), 'Color')] if bpy.context.scene.world and bpy.context.scene.world.node_tree else []
+    else:
+        mats = [m for m in bpy.data.materials if m.name == what or m.name.startswith(str(what))] if isinstance(what, str) else [what]
+        trees = [(m.node_tree, next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None), 'Base Color') for m in mats if m.node_tree]
+    if what != 'sky':
+        import json
+        for m in mats: m['drops_toned'] = json.dumps(dict(saturation=saturation, bright=bright, tint=list(tint) if tint else None, hue=hue))
+    if not trees: raise ValueError(f'There is no material called {what!r}. Materials: {[m.name for m in bpy.data.materials][:30]}, or "sky"')
+    for t, s_, k in trees:
+        if not s_: continue
+        for old in [n for n in t.nodes if n.get('drops_tone')]:
+            src = next((i.links[0].from_socket for i in old.inputs if i.type == 'RGBA' and i.is_linked), None); ends = [l.to_socket for o in old.outputs for l in o.links]; t.nodes.remove(old)
+            for e in ends:
+                if src: t.links.new(src, e)
+        sock = s_.inputs[k]
+        if not sock.is_linked and 'drops_plain' in s_: sock.default_value = list(s_['drops_plain'])
+        if not sock.is_linked: s_['drops_plain'] = list(sock.default_value); import colorsys; h, q, v = colorsys.rgb_to_hsv(*sock.default_value[:3]); c = colorsys.hsv_to_rgb((h + hue) % 1, min(1, q * saturation), v * bright); sock.default_value = [*(a * b for a, b in zip(c, tint or (1, 1, 1))), 1]; continue
+        src = sock.links[0].from_socket; n = t.nodes.new('ShaderNodeHueSaturation'); n['drops_tone'] = True; n.inputs['Hue'].default_value = 0.5 + hue; n.inputs['Saturation'].default_value = saturation; n.inputs['Value'].default_value = bright; t.links.new(src, n.inputs['Color']); end = n.outputs[0]
+        if tint: x = t.nodes.new('ShaderNodeMix'); x['drops_tone'] = True; x.data_type = 'RGBA'; x.blend_type = 'MULTIPLY'; x.inputs[0].default_value = 1; t.links.new(end, x.inputs[6]); x.inputs[7].default_value = (*tint[:3], 1); end = x.outputs[2]
+        t.links.new(end, sock)
+    return f'{len(trees)} toned'
+def daylight(sky=None, height=28, turn=-50, strength=5.0, warm=0.45, sky_strength=0.8):
+    """Daylight for a place outdoors: the photographed sky of a free_asset folder around everything and a sun with soft shadows. height = degrees over the horizon (low is a golden evening, 60 is noon), turn = where it shines from (0 = from +Y), warm = 0 white to 1 orange."""
+    wipe('Studio'); sc = bpy.context.scene; old = bpy.data.objects.get('Sun_Daylight')
+    if old: bpy.data.objects.remove(old)
+    for o in bpy.data.objects:
+        if o.type == 'LIGHT' and o.name.startswith('Light'): o.hide_render = True
+    l = bpy.data.lights.new('Sun_Daylight', 'SUN'); l.energy = strength; l.angle = math.radians(0.8); l.color = (1, 1 - 0.28 * warm, 1 - 0.62 * warm); o = bpy.data.objects.new('Sun_Daylight', l); _coll('Light').objects.link(o)
+    a, b = math.radians(turn), math.radians(height); d = Vector((math.sin(a) * math.cos(b), math.cos(a) * math.cos(b), math.sin(b))); o.location = d * 50; o.rotation_euler = d.to_track_quat('Z', 'Y').to_euler()
+    w = bpy.data.worlds.get('Daylight') or bpy.data.worlds.new('Daylight'); sc.world = w; w.use_nodes = True; t = w.node_tree; t.nodes.clear(); out = t.nodes.new('ShaderNodeOutputWorld'); g = t.nodes.new('ShaderNodeBackground'); g.inputs[1].default_value = sky_strength; t.links.new(g.outputs[0], out.inputs[0]); g.inputs[0].default_value = (0.35, 0.55, 0.9, 1)
+    if sky:
+        sky = _lib(sky); f = next((os.path.join(r, x) for r, _, fs in os.walk(sky) for x in fs if x.lower().endswith(('.hdr', '.exr'))), None) if os.path.isdir(sky) else sky
+        if not f or not os.path.isfile(f): raise ValueError(f'No sky (.hdr) in {sky}')
+        e = t.nodes.new('ShaderNodeTexEnvironment'); e.image = bpy.data.images.load(f, check_existing=True); t.links.new(e.outputs[0], g.inputs[0])
+    sc.view_settings.view_transform = 'AgX' if 'AgX' in [i.identifier for i in type(sc.view_settings).bl_rna.properties['view_transform'].enum_items] else sc.view_settings.view_transform
+    try: sc.view_settings.look = 'AgX - Medium High Contrast'
+    except TypeError: pass
+    return o
+def view(path, eye, target, lens=35, res=(1920, 1080), exposure=0.0, samples=48, like=None):
+    """Renders the whole place as somebody standing there sees it: eye and target are points in metres (1.6 over the ground for a person). The camera stays as Scene_Camera. like = a picture to come close to (reference.jpg): the colours of both are compared place by place and the biggest differences are named."""
+    shot = _shot(path, like); wipe('Studio'); sc = bpy.context.scene; cam = bpy.data.objects.get('Scene_Camera')
+    if not cam: cam = bpy.data.objects.new('Scene_Camera', bpy.data.cameras.new('Scene_Camera')); _coll('Light').objects.link(cam)
+    cam.data.lens = lens; cam.data.clip_start = 0.05; cam.data.clip_end = 2000; cam.location = _v(eye); cam.rotation_euler = (_v(target) - _v(eye)).to_track_quat('-Z', 'Y').to_euler(); sc.camera = cam
+    sc.render.resolution_x, sc.render.resolution_y = res; sc.render.resolution_percentage = 100; ids = [e.identifier for e in type(sc.render).bl_rna.properties['engine'].enum_items]; sc.render.engine = next((e for e in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT') if e in ids), sc.render.engine)
+    if hasattr(sc, 'eevee'):
+        for k, v in (('taa_render_samples', samples), ('use_raytracing', True), ('use_shadows', True)):
+            if hasattr(sc.eevee, k): setattr(sc.eevee, k, v)
+    sc.view_settings.exposure = exposure; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = shot; os.makedirs(os.path.dirname(sc.render.filepath), exist_ok=True); bpy.context.view_layer.update(); bpy.ops.render.render(write_still=True)
+    said = f'{sc.render.filepath}\n{_shares(cam, res)}' + (_unlike(sc.render.filepath, _path(like), exposure) if like else ''); print(said)
+    try: print('DROPS_VIEW ' + _beside(sc.render.filepath, _path(like) if like else None))
+    except (RuntimeError, OSError, ValueError): pass
+    return said
+def _beside(mine, wanted=None, tall=620):
+    # What DROPs shows the model: the finished picture itself, with the wanted one to its left.
+    row = []
+    for f in [q for q in (wanted, mine) if q]:
+        im = bpy.data.images.load(f, check_existing=False); w = max(1, round(im.size[0] * tall / im.size[1])); im.scale(w, tall); a = np.empty(w * tall * 4, np.float32); im.pixels.foreach_get(a); bpy.data.images.remove(im); row += [a.reshape(tall, w, 4), np.ones((tall, 12, 4), np.float32)]
+    a = np.concatenate(row[:-1], 1); a[..., 3] = 1; im = bpy.data.images.new('drops_view', a.shape[1], tall); im.pixels.foreach_set(np.ascontiguousarray(a).ravel()); out = os.path.join(bpy.app.tempdir, 'drops_view.jpg'); im.filepath_raw = out; im.file_format = 'JPEG'; im.save(); bpy.data.images.remove(im); return out
+def _shot(path, like=None):
+    # Where a picture may be written: always a .png, never over the picture that is to be matched.
+    stem = os.path.splitext(path)[0] if os.path.splitext(path)[1].lower() in ('.png', '.jpg', '.jpeg', '.webp') else path; out = _path(stem + '.png')
+    if re.match(r'ref(?:erence)?(?:[_\s-]|\d|$)', os.path.basename(stem), re.I) or like and os.path.normcase(os.path.splitext(_path(like))[0]) == os.path.normcase(os.path.splitext(out)[0]): raise ValueError(f"{path} is the picture to come close to and is never written over. The first argument is the new picture: kit.view('Art/scene.png', eye, target, like='reference.jpg')")
+    return out
+def _unlike(mine, other, exposure=0.0):
+    """Where the picture differs from the wanted one: both as 3 x 4 fields, in words and numbers."""
+    import colorsys
+    def fields(f):
+        im = bpy.data.images.load(f, check_existing=False); im.scale(48, 48); a = np.empty(48 * 48 * 4, np.float32); im.pixels.foreach_get(a); bpy.data.images.remove(im); a = a.reshape(48, 48, 4)[::-1, :, :3]
+        return [[a[j * 12:j * 12 + 12, i * 16:i * 16 + 16].reshape(-1, 3) for i in range(3)] for j in range(4)]
+    def word(c):
+        h, s_, v = colorsys.rgb_to_hsv(*c); light = 'dark ' if v < 0.3 else 'light ' if v > 0.75 else ''
+        return light + ('grey' if s_ < 0.13 else 'red' if h < 0.03 or h > 0.95 else 'orange-brown' if h < 0.095 else 'sand-yellow' if h < 0.155 else 'yellow-green' if h < 0.22 else 'green' if h < 0.45 else 'blue' if h < 0.72 else 'violet')
+    a, b = fields(mine), fields(other); out = []
+    for j, row in enumerate(('top', 'upper middle', 'lower middle', 'bottom')):
+        for i, col in enumerate(('left', 'centre', 'right')):
+            x, y = a[j][i].mean(0), b[j][i].mean(0); d = float(np.abs(x - y).sum()) + 0.5 * abs(float(a[j][i].std() - b[j][i].std())); out.append((d, f'{row} {col}: wanted {word(y)} {tuple(int(v * 255) for v in y)}, yours {word(x)} {tuple(int(v * 255) for v in x)}'))
+    lin = lambda q: np.median(np.concatenate([(np.maximum(c, 0) ** 2.2) @ np.array((.21, .72, .07), np.float32) for line in q for c in line])) + 1e-4
+    step = math.log2(float(lin(b) / lin(a))); sat = lambda q: float(np.mean([c.max(1) - c.min(1) for line in q for c in line])); help_ = ''
+    if abs(step) > 0.25: help_ += f' It is too {"dark" if step > 0 else "light"}: kit.view(..., exposure={exposure + max(-2, min(2, step)):.1f}).'
+    if sat(b) > sat(a) * 1.25: help_ += ' The wanted colours are stronger: kit.tone(material, saturation=1.5, bright=1.2, tint=(r, g, b)) for the large surfaces, kit.tone("sky", saturation=1.4) for the sky, and the sun warmer with kit.daylight(warm=).'
+    out.sort(reverse=True); far = [t for d, t in out if d > 0.22][:5]
+    return f'\n{max(0, round(100 - 100 * sum(d for d, _ in out) / 12 / 0.8))} of 100 like the wanted picture in colour and light.' + help_ + (' Biggest differences: ' + '; '.join(far) + '. Change what stands there (ground, plants, tint of the material, sky) before anything small.' if far else '')
+def _shares(cam, res):
+    """How much of the picture each thing fills, by looking through a grid of 36 x 20 points."""
+    dg = bpy.context.evaluated_depsgraph_get(); sc = bpy.context.scene; w = cam.matrix_world; tx = cam.data.sensor_width / 2 / cam.data.lens; ty = tx * res[1] / res[0]; got = {}; first = {}
+    for i in range(36):
+        for j in range(20):
+            d = (w.to_3x3() @ Vector(((i + 0.5) / 18 * tx - tx, (j + 0.5) / 10 * ty - ty, -1))).normalized(); hit, p, _, _, o, _ = sc.ray_cast(dg, w.translation, d)
+            n = re.sub(r'(?<=[a-z])[A-D]$', '', re.split(r'_(?=\d|[A-D]_\d|Wall|Roof|Door|Window|Shutter|Rafter|Ridge|Beam|Wheel|Post|Nuts|Leaves|Fronds)', o.name)[0]) if hit and 'Road' not in o.name else o.name if hit else 'sky'
+            got[n] = got.get(n, 0) + 1
+            if hit: first[n] = min(first.get(n, 1e9), (p - w.translation).length)
+    ground = {o.name for o in bpy.data.objects if o.get('drops_ground')}; bare = sum(v for k, v in got.items() if k in ground or re.search(r'land|ground|road|terrain', k, re.I)); sky = got.get('sky', 0); things = 720 - bare - sky
+    text = 'In the picture: ' + ', '.join(f'{k} {round(v / 7.2)}%' + (f' (from {first[k]:.0f} m)' if k in first else '') for k, v in sorted(got.items(), key=lambda x: -x[1])[:12])
+    if bare + sky > 720 * 0.72: text += f'. Bare ground and sky fill {round((bare + sky) / 7.2)}%, everything you built only {round(things / 7.2)}%: bring the buildings and plants nearer (3 to 12 m from the eye), cover the ground (kit.grass), or go nearer with the eye and take a longer lens'
+    return text
+
+_SCENE_CS = r'''@@DROPS_CS@@'''
+def unity(project, name='Scene', leave=('Studio', 'Collision')):
+    """The whole scene into a Unity project: every mesh once in an .fbx, and every object, photographed material, sun, sky and camera, rebuilt there by Assets/Editor/DropsScene.cs (menu DROPs > Build scenes). Needs kit.daylight and kit.view before. Leaves out the collections in 'leave'."""
+    import json, shutil
+    root = _path(project); home = os.path.join(root, 'Assets', name); tex = os.path.join(home, 'Textures')
+    if not os.path.isdir(os.path.join(root, 'ProjectSettings')): raise ValueError(f'{root} is no Unity project (no ProjectSettings folder)')
+    os.makedirs(tex, exist_ok=True); os.makedirs(os.path.join(root, 'Assets', 'Editor'), exist_ok=True); rel = lambda f: os.path.relpath(f, root).replace(os.sep, '/'); bpy.context.view_layer.update(); sc = bpy.context.scene
+    out = {o for c in leave if bpy.data.collections.get(c) for o in bpy.data.collections[c].all_objects}
+    obs = [o for o in sc.objects if o.type == 'MESH' and o not in out and not o.hide_render and o.data.polygons]
+    if not obs: raise ValueError('There is nothing in the scene to take to Unity')
+    def grey(im, size=1024):
+        k = im.copy(); w, h = im.size
+        if max(w, h) > size: k.scale(max(1, int(w * size / max(w, h))), max(1, int(h * size / max(w, h))))
+        a = np.empty(k.size[0] * k.size[1] * 4, np.float32); k.pixels.foreach_get(a); q = a.reshape(k.size[1], k.size[0], 4); bpy.data.images.remove(k); return q
+    def write(file, a, srgb):
+        im = bpy.data.images.new('drops_tmp', a.shape[1], a.shape[0], alpha=True, float_buffer=False); im.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'; im.alpha_mode = 'CHANNEL_PACKED'; im.pixels.foreach_set(np.ascontiguousarray(a, np.float32).ravel()); im.filepath_raw = file; im.file_format = 'PNG'; im.save(); bpy.data.images.remove(im); return rel(file)
+    tones = []
+    def toned(a, how, light=False):
+        # The colour nodes between picture and shader, worked into the picture itself: Unity has no such nodes. light: a sky, whose numbers are light already and may be above 1.
+        q = np.maximum(a[..., :3], 0) if light else np.clip(a[..., :3], 0, 1) ** 2.2
+        for kind, f, c in reversed(how):
+            if kind == 'multiply': q = q * (1 - f + f * np.array(c, np.float32)); continue
+            if kind == 'mix': q = q * (1 - f) + f * np.array(c, np.float32); continue
+            h, s_, v = c; hi = q.max(-1); lo = q.min(-1); d = hi - lo; k = np.where(d > 1e-6, d, 1)
+            H = np.where(hi == q[..., 0], ((q[..., 1] - q[..., 2]) / k) % 6, np.where(hi == q[..., 1], (q[..., 2] - q[..., 0]) / k + 2, (q[..., 0] - q[..., 1]) / k + 4)) / 6
+            H = (H + h + 0.5) % 1.0; S = np.clip(np.where(hi > 1e-6, d / np.where(hi > 1e-6, hi, 1), 0) * s_, 0, 1); V = hi * v
+            g = lambda n: V * (1 - S * np.clip(np.minimum((n + H * 6) % 6, 4 - (n + H * 6) % 6), 0, 1)); q = np.stack([g(5), g(3), g(1)], -1)
+        a = a.copy(); a[..., :3] = q if light else np.clip(q, 0, 1) ** (1 / 2.2); return a
+    def origin(sock, colour=False):
+        # The picture behind an input, through tint, normal map and split colour; and which channel of it.
+        ch = None; tint = (1, 1, 1); tones.clear()
+        while sock and sock.is_linked:
+            l = sock.links[0]; n = l.from_node
+            if n.type in ('TEX_IMAGE', 'TEX_ENVIRONMENT'): return n, ch, tint
+            if n.type == 'MIX_RGB' or (n.type == 'MIX' and n.data_type == 'RGBA'):
+                x, y = (n.inputs[1], n.inputs[2]) if n.type == 'MIX_RGB' else (n.inputs[6], n.inputs[7]); f = 0.5 if n.inputs[0].is_linked else n.inputs[0].default_value; kind = n.blend_type.lower()
+                if not x.is_linked: x, y = y, x; f = f if kind != 'mix' else 1 - f
+                c = y.default_value[:3]; sock = x
+                if y.is_linked or kind not in ('multiply', 'mix'): continue
+                if kind == 'multiply' and not tones: tint = tuple(a * (1 - f + f * b) for a, b in zip(tint, c))
+                else: tones.append((kind, f, tuple(c)))
+            elif n.type == 'NORMAL_MAP': sock = n.inputs['Color']
+            elif n.type == 'HUE_SAT': tones.append(('tone', 1, [float(n.inputs[k].default_value) for k in ('Hue', 'Saturation', 'Value')])); sock = n.inputs['Color']
+            elif n.type in ('GAMMA', 'BRIGHTCONTRAST'): sock = n.inputs['Color']
+            elif n.type == 'SEPARATE_COLOR': ch = list(n.outputs).index(l.from_socket); sock = n.inputs[0]
+            else:  # a node Unity does not know: its colour change is lost, the picture is not
+                sock = next((i for i in n.inputs if i.type == 'RGBA' and i.is_linked), None) if colour else None
+        return None, None, tint
+    for o in obs:
+        if not any(q.material for q in o.material_slots): paint(o, _usual(None, 'Plain_grey', (0.35, 0.33, 0.3), px=256))
+    mats = []; clean = lambda n: re.sub(r'[^\w-]', '_', n)
+    for m in {s.material for o in obs for s in o.material_slots if s.material}:
+        p = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if m.node_tree else None; e = dict(n=m.name, colour='', normal='', mask='', tint=[1, 1, 1], tile=1.0, metal=0.0, smooth=0.2, cut=False); mats.append(e)
+        if not p: e['tint'] = list(m.diffuse_color[:3]); continue
+        c, _, t = origin(p.inputs['Base Color'], True); how = list(tones); a, ach, _ = origin(p.inputs['Alpha']); e['tint'] = list(t) if c else list(p.inputs['Base Color'].default_value[:3]); e['metal'] = p.inputs['Metallic'].default_value; e['smooth'] = 1 - p.inputs['Roughness'].default_value
+        if c:
+            v = c.inputs['Vector'].links[0].from_node if c.inputs['Vector'].is_linked else None; e['tile'] = v.inputs['Scale'].default_value[0] if v and v.type == 'MAPPING' else 1.0
+            if a and a.image:
+                q = toned(grey(c.image, 2048), how); k = grey(a.image, 2048); q[..., 3] = (k[..., 3] if a.image == c.image and ach is None else k[..., ach or 0]) if k.shape == q.shape else 1; e['cut'] = True; e['colour'] = write(os.path.join(tex, clean(m.name) + '_colour.png'), q, True)
+            elif how: e['colour'] = write(os.path.join(tex, clean(m.name) + '_colour.png'), toned(grey(c.image, 2048), how), True)
+            else: e['colour'] = _keep(c.image, os.path.join(tex, clean(m.name) + '_colour'), rel, write, grey, True)
+        n, _, _ = origin(p.inputs['Normal'])
+        if n: e['normal'] = _keep(n.image, os.path.join(tex, clean(m.name) + '_normal'), rel, write, grey, False)
+        r, rc, _ = origin(p.inputs['Roughness']); mt, mc, _ = origin(p.inputs['Metallic'])
+        if r:
+            q = grey(r.image); k = np.ones_like(q); k[..., 3] = 1 - q[..., rc or 0]; k[..., 1] = q[..., 0] if rc == 1 else 1; k[..., 0] = e['metal']; k[..., 2] = 0
+            if mt: g = grey(mt.image); k[..., 0] = g[..., mc or 0] if g.shape == q.shape else 0
+            e['mask'] = write(os.path.join(tex, clean(m.name) + '_mask.png'), k, False)
+    C = Matrix(((-1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1))); Ci = C.inverted(); dg = bpy.context.evaluated_depsgraph_get(); tmp = bpy.data.collections.new('drops_unity'); sc.collection.children.link(tmp); seen = {}; objs = []
+    for o in obs:
+        key = (o.data.name, any(m.show_render for m in o.modifiers) and o.name)
+        if key not in seen:
+            me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); nm = f'M{len(seen):04d}'; me.name = nm; q = bpy.data.objects.new(nm, me); tmp.objects.link(q); seen[key] = nm
+        top = o
+        while top.parent: top = top.parent
+        col = next((c.name for c in o.users_collection), 'Scene'); w = C @ _world(o) @ Ci; big = max(o.dimensions)
+        objs.append(dict(n=o.name, mesh=seen[key], group=col, part='' if top is o and not o.children else re.sub(r'_(Wall.*|Bed|Rim)$', '', top.name), mats=[s.material.name if s.material else '' for s in o.material_slots] or [''], m=[round(v, 6) for r_ in w for v in r_], solid=bool(big > 0.5 and not o.get('drops_copy') and not re.search(r'Thatch|Blades|Tuft|Core|Leaves|Frond|Nuts|Shutter', o.name))))
+    was = [o for o in bpy.context.selected_objects]; act = bpy.context.view_layer.objects.active
+    for o in was: o.select_set(False)
+    try:
+        bpy.context.view_layer.update()
+        for q in tmp.objects: q.select_set(True)
+        bpy.context.view_layer.objects.active = tmp.objects[0]
+        bpy.ops.export_scene.fbx(filepath=os.path.join(home, name + '.fbx'), use_selection=True, object_types={'MESH'}, axis_forward='-Z', axis_up='Y', bake_space_transform=True, apply_scale_options='FBX_SCALE_ALL', mesh_smooth_type='OFF', use_mesh_modifiers=False, path_mode='STRIP', bake_anim=False, use_tspace=False)
+    finally:
+        for q in list(tmp.objects): d = q.data; bpy.data.objects.remove(q); bpy.data.meshes.remove(d)
+        bpy.data.collections.remove(tmp)
+        for o in was: o.select_set(True)
+        bpy.context.view_layer.objects.active = act
+    u = lambda v: [round(c, 5) for c in C.to_3x3() @ Vector(v)]; data = dict(name=name, fbx=name + '.fbx', mats=mats, objs=objs, sky='', skyPower=1.0, skyTurn=0.0); cam = sc.camera; cm = _world(cam) if cam else Matrix.Translation((0, -10, 1.6)) @ Matrix.Rotation(math.pi / 2, 4, 'X')
+    data.update(eye=u(cm.translation), look=u(cm.to_3x3() @ Vector((0, 0, -1))), up=u(cm.to_3x3() @ Vector((0, 1, 0))), fov=math.degrees(2 * math.atan(math.tan(cam.data.angle / 2) * 9 / 16)) if cam else 45)
+    sun = next((o for o in sc.objects if o.type == 'LIGHT' and o.data.type == 'SUN'), None); data.update(sun=u(_world(sun).to_3x3() @ Vector((0, 0, 1))) if sun else [0.5, 0.6, -0.4], sunColour=list(sun.data.color) if sun else [1, 0.93, 0.8], sunPower=min(3.0, sun.data.energy * 0.45) if sun else 1.6)
+    env = next((n for n in sc.world.node_tree.nodes if n.type == 'TEX_ENVIRONMENT' and n.image), None) if sc.world and sc.world.node_tree else None
+    if env:
+        f = bpy.path.abspath(env.image.filepath); to = os.path.join(tex, 'Sky' + os.path.splitext(f)[1])
+        back = next((n for n in sc.world.node_tree.nodes if n.type == 'BACKGROUND'), None); q, _, t = origin(back.inputs['Color'], True) if back else (None, None, (1, 1, 1)); how = ([('multiply', 1, t)] if min(t) < 0.999 or max(t) > 1.001 else []) + tones if q else []
+        if how:
+            a = toned(grey(env.image, 4096), how, True); to = os.path.join(tex, 'Sky.hdr'); im = bpy.data.images.new('drops_tmp', a.shape[1], a.shape[0], float_buffer=True); im.colorspace_settings.name = 'Non-Color'; im.pixels.foreach_set(np.ascontiguousarray(a, np.float32).ravel()); im.filepath_raw = to; im.file_format = 'HDR'; im.save(); bpy.data.images.remove(im); data['sky'] = rel(to)
+        elif os.path.isfile(f): shutil.copyfile(f, to); data['sky'] = rel(to)
+    lit = 2 ** sc.view_settings.exposure; data['skyPower'] *= lit; data['sunPower'] *= lit  # Unity has no exposure of its own: less or more light is the same
+    with open(os.path.join(home, name + '.drops.json'), 'w', encoding='utf-8') as f: json.dump(data, f)
+    with open(os.path.join(root, 'Assets', 'Editor', 'DropsScene.cs'), 'w', encoding='utf-8') as f: f.write(_SCENE_CS)
+    import glob
+    pack = os.path.join(root, 'Packages', 'manifest.json'); ver = ''
+    try: ver = re.search(r'm_EditorVersion:\s*(\S+)', open(os.path.join(root, 'ProjectSettings', 'ProjectVersion.txt'), encoding='utf-8').read())[1]
+    except (OSError, TypeError): pass
+    exe = next(iter(glob.glob(f'C:/Program Files/Unity/Hub/Editor/{ver}/Editor/Unity.exe') + glob.glob(f'/Applications/Unity/Hub/Editor/{ver}/Unity.app/Contents/MacOS/Unity')), '') if ver else ''
+    if not os.path.exists(pack):  # a folder without packages opens without physics, pictures and a modern renderer
+        urp = next(iter(glob.glob(os.path.join(os.path.dirname(exe), 'Data', 'Resources', 'PackageManager', 'BuiltInPackages', 'com.unity.render-pipelines.universal', 'package.json')) + glob.glob(os.path.join(os.path.dirname(os.path.dirname(exe)), 'Resources', 'PackageManager', 'BuiltInPackages', 'com.unity.render-pipelines.universal', 'package.json'))), '') if exe else ''
+        need = {f'com.unity.modules.{m}': '1.0.0' for m in ('physics', 'audio', 'imageconversion', 'animation')}
+        if urp: need['com.unity.render-pipelines.universal'] = json.load(open(urp, encoding='utf-8'))['version']
+        os.makedirs(os.path.dirname(pack), exist_ok=True)
+        with open(pack, 'w', encoding='utf-8') as f: json.dump({'dependencies': need}, f, indent=1)
+    how = f'& "{exe}" -batchmode -quit -projectPath "{root}" -executeMethod DropsScene.BuildAll -logFile "{os.path.join(root, "Logs", "drops-build.log")}"' + (' | Out-Null' if exe.endswith('.exe') else '') if exe else 'menu DROPs > Build scenes in Unity'
+    said = f'{len(objs)} objects, {len(seen)} meshes, {len(mats)} materials are in Assets/{name}. Next step: ' + ('this project is open in Unity now, so use the menu DROPs > Build scenes there' if os.path.exists(os.path.join(root, 'Temp', 'UnityLockfile')) else f'let Unity build it with start_process, and wait for its end before anything else (the first time takes 3 to 10 minutes): {how}') + f'. Then look at Art/{name}-unity.png: Assets/Scenes/{name}.unity is done when that picture is there.'
+    print(said); return said  # a small model calls it without print() and then does not know how to go on
+def _keep(im, to, rel, write, grey, srgb):
+    import shutil
+    f = bpy.path.abspath(im.filepath) if im.filepath else ''
+    if f and os.path.isfile(f) and f.lower().endswith(('.jpg', '.jpeg', '.png')): to += os.path.splitext(f)[1].lower(); shutil.copyfile(f, to); return rel(to)
+    return write(to + '.png', grey(im, 2048), srgb)
 def collision(what, name=None, into='Collision'):
     """Simplified box collision mesh (UCX_<name>) for game engines; hidden from renders, kept in its own collection."""
     lo, hi, s = size(what)
@@ -630,7 +1343,7 @@ def collision(what, name=None, into='Collision'):
 
 def save(blend=None, glb=None, collection=None, fbx=None):
     """Pack the pictures and save the .blend; write only this collection to .glb/.fbx. Lights, camera, ground and LODs never get into the export: leave them in the scene."""
-    out = {}; notes = []; name = collection if isinstance(collection, str) else getattr(collection, 'name', None)
+    blend, glb, fbx = [q and _path(q) for q in (blend, glb, fbx)]; [os.makedirs(os.path.dirname(q), exist_ok=True) for q in (blend, glb, fbx) if q]; out = {}; notes = []; name = collection if isinstance(collection, str) else getattr(collection, 'name', None)
     if blend and not bpy.context.scene.camera: notes.append('the scene has no camera any more: run kit.picture again and leave Studio in place, it is not written to the .glb')
     if name:
         now = tris(_objs(collection))
@@ -642,16 +1355,81 @@ def save(blend=None, glb=None, collection=None, fbx=None):
         for o in vl.objects: o.select_set(o in obs)
         try:
             if glb:
-                bpy.ops.export_scene.gltf(filepath=os.path.abspath(glb), export_format='GLB', use_selection=True, export_apply=True)
+                bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', use_selection=True, export_apply=True)
                 out['glb'] = os.path.getsize(glb)
             if fbx:
-                bpy.ops.export_scene.fbx(filepath=os.path.abspath(fbx), use_selection=True, apply_unit_scale=True, axis_forward='-Z', axis_up='Y', bake_space_transform=True)
+                bpy.ops.export_scene.fbx(filepath=fbx, use_selection=True, apply_unit_scale=True, axis_forward='-Z', axis_up='Y', bake_space_transform=True)
                 out['fbx'] = os.path.getsize(fbx)
         finally:
             for o in vl.objects: o.select_set(o in was)
     if blend:
         for i in bpy.data.images:
             if i.source == 'FILE' and not i.packed_file and i.users and os.path.exists(bpy.path.abspath(i.filepath)): i.pack()
-        bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(blend)); out['blend'] = os.path.getsize(blend)
+        bpy.ops.wm.save_as_mainfile(filepath=blend); out['blend'] = os.path.getsize(blend)
     return out
-`;
+
+def _head(o):
+    while o.parent: o = o.parent
+    return o
+def _foot(o):
+    # The 'at' a thing was made with: a house hangs on its front wall, whose own origin is not the middle of the house.
+    return _world(o) @ Vector(o['drops_foot']) if o.get('drops_foot') else _world(o).translation
+def _thing(o):
+    """The built thing a part belongs to: what the kit made in one call, or the top of its parents."""
+    t = _head(o); return o.get('drops_made') or t.get('drops_made') or t.name
+def scene():
+    """What stands in the open scene, one line for each built thing: name, sort, place, size, and how far it is off the ground. DROPs shows this by itself after a step."""
+    print('\n'.join(t for _, t in _stands())); return None
+def _stands():
+    dg = bpy.context.evaluated_depsgraph_get(); bpy.context.view_layer.update(); things = {}; same = {}
+    for o in bpy.context.scene.objects:
+        if o.type not in {'MESH', 'CURVE'} or o.name.startswith('Studio') or o.get('drops_far'): continue
+        q = things.setdefault(_thing(o), dict(n=0, lo=[1e9] * 3, hi=[-1e9] * 3, kind=o.get('drops_sort', ''), where='', ground=False, at=_foot(_head(o)))); w = _world(o); q['n'] += 1; q['ground'] |= bool(o.get('drops_ground'))
+        q['where'] = q['where'] or next((c.name for c in o.users_collection), '')
+        for c in o.bound_box:
+            v = w @ Vector(c)
+            for i in range(3): q['lo'][i] = min(q['lo'][i], v[i]); q['hi'][i] = max(q['hi'][i], v[i])
+    land = _floor()
+    for n, q in things.items():
+        lo, hi = q['lo'], q['hi']; q['off'] = None
+        if land and not q['ground'] and q['kind'] not in ('grass', 'scatter'):
+            z = drop(land, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2); q['off'] = None if z is None else round(lo[2] - z, 2)
+        stem = re.sub(r'[_\s.]*(?:\d+|[A-Z])$', '', n) if q['kind'] not in ('grass', 'scatter', 'land') else n; same.setdefault((q['where'], stem, q['kind']), []).append((n, q))
+    out = []; f = lambda v: f'{v:.1f}'.replace('-0.0', '0.0')
+    for (where, stem, kind), l in sorted(same.items()):
+        say = f'{where}: '; head = f' ({kind})' if kind else ''
+        if kind in ('grass', 'scatter') or len(l) > 14:
+            lo = [min(q['lo'][i] for _, q in l) for i in range(3)]; hi = [max(q['hi'][i] for _, q in l) for i in range(3)]
+            say += f"{stem}{head}: {sum(q['n'] for _, q in l) if kind in ('grass', 'scatter') else len(l)} pieces from ({f(lo[0])}, {f(lo[1])}) to ({f(hi[0])}, {f(hi[1])})"
+        else:
+            say += '; '.join(f"{n} at ({f(q['at'].x)}, {f(q['at'].y)}), {' x '.join(f(q['hi'][i] - q['lo'][i]) for i in range(3))} m" for n, q in l[:14]) + head
+        wrong = [(n, q['off']) for n, q in l if q['off'] is not None and (q['off'] > 0.12 or q['off'] < -0.6)]
+        if wrong and land: say += '. NOT ON THE GROUND: ' + ', '.join(f"{n} {abs(d)} m {'above' if d > 0 else 'under'} it" for n, d in wrong[:6]) + '. kit.place(name, x, y) stands a whole thing on it (fine when it hangs or lies on something)'
+        out.append((f'{where}/{stem}/{kind}', say))
+    sc = bpy.context.scene; cam = sc.camera; w = sc.world; sky = next((n.image.name for n in w.node_tree.nodes if n.type == 'TEX_ENVIRONMENT' and n.image), '') if w and w.node_tree else ''
+    out.append(('~light', f"Light: {'sky ' + sky if sky else 'no photographed sky (kit.daylight)'}, {', '.join(o.name for o in sc.objects if o.type == 'LIGHT') or 'no lamp'}. Camera: {f'{cam.name} at ({f(cam.location.x)}, {f(cam.location.y)}, {f(cam.location.z)})' if cam else 'none (kit.view makes it)'}"))
+    used = sorted({s_.material.name for o in sc.objects if o.type == 'MESH' for s_ in o.material_slots if s_.material}); out.append(('~materials', f"Materials in use: {', '.join(used[:40])}"))
+    return out
+_GROUND = {}
+def _floor():
+    # The ground made by kit.land as search trees, worked out again only when it has changed.
+    land = [o for o in bpy.context.scene.objects if o.get('drops_ground')]; key = tuple((o.name, o.as_pointer(), len(o.data.vertices), tuple(o.matrix_basis.translation)) for o in land)
+    if _GROUND.get('key') != key: _GROUND.update(key=key, trees=_tops(land) if land else [])
+    return _GROUND['trees']
+def _marks(fn, sort):
+    import functools, inspect
+    @functools.wraps(fn)
+    def call(*a, **k):
+        given = inspect.signature(fn).bind(*a, **k); given.apply_defaults(); name, at = given.arguments.get('name'), given.arguments.get('at'); before = {o.as_pointer() for o in bpy.data.objects}; out = fn(*a, **k)
+        for o in bpy.data.objects:
+            if o.as_pointer() not in before or isinstance(name, str) and (o.name == name or o.name.startswith(name + '_') and o.get('drops_made') is None): o['drops_made'] = str(name); o['drops_sort'] = sort
+            if o.get('drops_made') == str(name) and not o.parent and at is not None: o['drops_foot'] = list(_world(o).inverted() @ _v(at))
+        if sort in ('house', 'hut', 'cart', 'palm', 'tree', 'person', 'hen', 'model') and at is not None and _v(at).z == 0 and _floor():
+            z = drop(_floor(), _v(at).x, _v(at).y)  # a height of 0 means: on the ground there
+            for o in bpy.data.objects if z else ():
+                if o.get('drops_made') == str(name) and not o.parent: o.location.z += z - (0.04 if sort in ('palm', 'tree') else 0)
+            bpy.context.view_layer.update()
+        return out
+    return call
+for _n, _s in dict(house='house', hut='hut', cart='cart', wheel='wheel', palm='palm', tree='tree', person='person', chicken='hen', land='land', grass='grass', scatter='scatter', asset='model').items(): globals()[_n] = _marks(globals()[_n], _s)
+`.replace('@@DROPS_CS@@', () => require('./craft-unity-scene'));

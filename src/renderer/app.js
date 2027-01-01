@@ -415,7 +415,7 @@ function renderMd(el, text, final, project = S.project, skipReconcile = false) {
 const TOOL_INFO = {
   read_file: ['Read', 'fileCode'], browser: ['Browser', 'globe'], write_file: ['Write', 'filePlus'], edit_file: ['Edit', 'pencil'], multi_edit: ['Edit', 'pencil'],
   list_dir: ['List', 'folder'], glob: ['Find', 'search'], grep: ['Search', 'textSearch'], powershell: ['Run', 'terminal'], shell: ['Run', 'terminal'],
-  todo_write: ['Plan', 'list'], check_requirement: ['Verify', 'shield'], web_search: ['Web search', 'globe'], web_fetch: ['Fetch', 'globe'], fetch_url: ['Fetch', 'globe'],
+  todo_write: ['Plan', 'list'], check_requirement: ['Verify', 'shield'], web_search: ['Web search', 'globe'], web_fetch: ['Fetch', 'globe'], fetch_url: ['Fetch', 'globe'], free_asset: ['Free asset', 'globe'],
   start_process: ['Start process', 'play'], process_output: ['Process output', 'terminal'], stop_process: ['Stop process', 'square'],
   task: ['Sub-agent', 'bot'], app: ['App', 'monitor'], computer: ['Computer', 'monitor'], skill: ['Skill', 'bookmark'], schedule: ['Schedule', 'clock'], impact: ['Impact', 'branch'], find_breaking_change: ['Find the breaking change', 'search'], audit: ['Audit', 'shield'], remember: ['Remember', 'bookmark'], delete_file: ['Delete', 'trash'], ask_user: ['Question', 'info'],
 };
@@ -436,6 +436,7 @@ function summarize(name, input = {}) {
   if (name === 'web_search') return input.query;
   if (name === 'ask_user') return input.question;
   if (name === 'web_fetch' || name === 'fetch_url') return input.url;
+  if (name === 'free_asset') return input.action === 'get' ? `save ${input.id || ''}` : input.action === 'remove' ? `remove ${[].concat(input.ids || []).length}` : `search ${input.query || ''}`;
   if (name === 'start_process') return input.name || input.command;
   if (name === 'process_output' || name === 'stop_process') return input.id;
   if (name === 'task') return input.description;

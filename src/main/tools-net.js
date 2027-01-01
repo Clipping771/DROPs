@@ -58,7 +58,7 @@ function guardedLookup(hostname, options, cb) {
   }, cb);
 }
 
-function pinnedGet(url, { signal = undefined, headers = {}, timeoutMs = 30000 } = {}) {
+function pinnedGet(url, { signal = undefined, headers = {}, timeoutMs = 30000, maxBytes = MAX_BODY } = {}) {
   const u = new URL(url);
   if (u.protocol !== 'https:' && u.protocol !== 'http:') {
     return Promise.reject(new Error('Only http(s) URLs are supported.'));
@@ -85,8 +85,8 @@ function pinnedGet(url, { signal = undefined, headers = {}, timeoutMs = 30000 } 
       const chunks = []; let size = 0;
       body.on('data', (c) => {
         size += c.length;
-        if (size > MAX_BODY) {
-          const err = new Error(`fetch_url blocked: response body exceeds ${MAX_BODY} bytes limit.`);
+        if (size > maxBytes) {
+          const err = new Error(`fetch_url blocked: response body exceeds ${maxBytes} bytes limit.`);
           req.destroy();
           if (body !== res) res.destroy();
           body.destroy();

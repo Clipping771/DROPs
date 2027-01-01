@@ -71,7 +71,7 @@ window.Flow = (() => {
     const name = nameOf(tool);
     if (['edit_file', 'multi_edit', 'write_file', 'apply_patch'].includes(name)) return tool.dataset.isNew === '1' ? 'create' : 'edit';
     if (name === 'verify_build' || (isShellTool(name) && TEST_COMMAND.test(tool.querySelector('.cmd')?.textContent || tool.dataset.sum || ''))) return 'test';
-    return { read: 'look', list: 'list', search: 'search', run: 'run', proc: 'run', fetch: 'web', web: 'web', browser: 'browser', app: 'browser', computer: 'browser',
+    return { read: 'look', list: 'list', search: 'search', run: 'run', proc: 'run', fetch: 'web', asset: 'web', web: 'web', browser: 'browser', app: 'browser', computer: 'browser',
       agent: 'agent', ask: 'ask', verify: 'verify', audit: 'verify' }[STEP_KIND(name)] || 'other';
   }
   const INSTALL = /^(?:npm|pnpm|yarn|bun)\s+(?:i|install|ci|add)\b|^(?:pip3?|uv pip|python -m pip)\s+install\b/i;
@@ -270,6 +270,28 @@ window.Flow = (() => {
     const answer = body.querySelector(':scope > .chat-answer');
     if (answer) answer.before(box); else body.append(box);
   }
+  /** Many steps of one kind in a row (24 searches) filled the whole screen with the same line. Only the one at work stays, with a button for all. */
+  const ALIKE = 4;
+  function foldAlike(tools, visible, opened) {
+    const runs = [];
+    for (const tool of tools) { const last = runs.at(-1); if (last && last[0].dataset.name === tool.dataset.name && last[0].parentElement === tool.parentElement) last.push(tool); else runs.push([tool]); }
+    for (const run of runs) {
+      if (run.length < ALIKE) continue;
+      const first = run[0], open = opened.has(first), newest = run.find((t) => t.classList.contains('running')) || run.at(-1);
+      if (!open) for (const t of run) if (t !== newest && !t.classList.contains('waiting')) visible.delete(t);
+      let more = /** @type {HTMLButtonElement | null} */ (first._more || null);
+      if (!more) {
+        more = first._more = h('button', 'flow-alike'); more.type = 'button';
+        more.onclick = () => { if (!opened.delete(first)) opened.add(first); refresh(); };
+      }
+      const bad = run.filter((t) => t.classList.contains('error') && !t.classList.contains('recovered')).length;
+      const words = open ? window.uiText('Show less') : window.uiText('Show all {n}').replace('{n}', String(run.length)) + (bad ? `, ${window.uiText('{n} failed').replace('{n}', String(bad))}` : '');
+      if (more.textContent !== words) more.textContent = words;
+      if (more.getAttribute('aria-expanded') !== String(open)) more.setAttribute('aria-expanded', String(open));
+      if (run.at(-1).nextElementSibling !== more) run.at(-1).after(more);
+      visible.add(more);
+    }
+  }
   function drawStage(v, turns, i) {
     const at = spot(v), turn = turns[i], stops = stopsOf(turn), last = i === turns.length - 1, busy = v.busy && last;
     if (typeof at.stop === 'number' && at.stop >= stops.length) at.stop = null;
@@ -282,6 +304,7 @@ window.Flow = (() => {
     const visible = new Set(stop ? [...stop.tools, ...stop.notes]
       // Work that ended without an answer: what DROPs said on the way is all there is to read.
       : !busy && !answer ? stops.flatMap((s) => s.notes.filter((n) => n.classList.contains('step-note'))) : []);
+    if (stop) foldAlike(stop.tools, visible, (at.opened ||= new Set()));
     // A helper shows no work of its own on the card, so the line that says what it does now stands under it.
     const helping = live && !answer && stop?.kind === 'agent';
     for (const el of v.el.children) {

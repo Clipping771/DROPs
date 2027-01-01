@@ -246,6 +246,7 @@ const TOOL_DEFS = [
     description: 'Stop a background process started with start_process.',
     input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
+  require('./free-assets').DEF,
   {
     name: 'fetch_url',
     description: 'Fetch a web page or raw file over HTTP(S) and return it as readable text (HTML is converted to text). Use for docs, changelogs, API references, raw GitHub files.',
@@ -1012,7 +1013,7 @@ async function prepare(ctx, name, input) {
           if (media.imageType(real)) {
             const { bytes, ...block } = await media.readImage(real);
             ctx.readFiles.set(abs, st.mtimeMs);
-            return { text: `[image ${relOf(root, abs)}, ${(bytes / 1024).toFixed(0)} KB: shown below]`, images: [{ ...block, _toolImage: true }] };
+            return { text: `[image ${relOf(root, abs)}, ${(bytes / 1024).toFixed(0)} KB: shown below]${Date.now() - st.mtimeMs > 300000 ? ` It was last saved ${Math.round((Date.now() - st.mtimeMs) / 60000)} minutes ago: if you have just made it, it was written somewhere else.` : ''}`, images: [{ ...block, _toolImage: true }] };
           }
           if (media.isPdf(real)) { ctx.readFiles.set(abs, st.mtimeMs); return trunc(await media.readPdf(real, input.pages), 120000); }
           if (media.isAudioOrVideo(real)) {
@@ -1485,7 +1486,21 @@ async function prepare(ctx, name, input) {
       }
       if (st.isDirectory()) {
         const files = await scratchFolderFiles(abs, ctx.turn?.at);
-        if (!files) throw new Error(`${rel} is a directory that was not made in this task (or is too large); delete_file only deletes files and small folders of this task.`);
+        if (!files) {
+          const inside = await fsp.readdir(abs, { withFileTypes: true, recursive: true });
+          if (abs !== path.resolve(root) && !(await fsp.lstat(abs)).isSymbolicLink() && inside.every((d) => d.isDirectory() && !d.isSymbolicLink())) {
+            // No file in it: nothing can be lost. rmdir refuses by itself when something came in meanwhile.
+            return { kind: 'edit', summary: `delete ${rel}/ (empty)`, abs, scratchFolder: true, run: async () => {
+              for (const d of inside.map((x) => path.join(x.parentPath, x.name)).sort((x, y) => y.length - x.length)) await fsp.rmdir(d);
+              await fsp.rmdir(abs);
+              return `Deleted ${rel}/ (it was empty).`;
+            } };
+          }
+          const library = require('./free-assets');
+          if (!library.fetched(abs)) throw new Error(`${rel} is a directory that was not made in this task (or is too large); delete_file only deletes files and small folders of this task.`);
+          const q = await library.planRemove(root, { ids: [path.basename(abs)], folder: path.posix.dirname(rel) }, { signal: ctx.signal, resolve: (/** @type {string} */ r) => resolveInRoot(root, r) });
+          return { kind: 'edit', summary: `delete ${rel}/ (downloaded, can be fetched again)`, abs, scratchFolder: true, run: () => library.remove(q, { signal: ctx.signal }) };
+        }
         return {
           kind: 'edit', summary: `delete ${rel}/ (${files.length} files made in this task)`, abs, scratchFolder: true,
           run: async () => {
@@ -1822,7 +1837,7 @@ async function prepare(ctx, name, input) {
       let host = browser.activeHost(root) || browserHosts.get(root) || 'page';
       let frameHostUsed = '';
       if ((input.action === 'open' || (input.action === 'new_tab' && input.url))) {
-        try { const u = new URL(input.url); if (!/^https?:$/.test(u.protocol)) throw new Error(); host = u.host.toLowerCase(); } catch { throw new Error(`${input.action} needs a valid http(s) url.`); }
+        try { const u = new URL(input.url); if (!/^https?:$/.test(u.protocol)) throw new Error(); host = u.host.toLowerCase(); } catch { throw new Error(`${input.action} needs a valid http(s) url.${/\.(?:png|jpe?g|webp|gif|bmp)$/i.test(String(input.url || '')) ? ' read_file shows you a picture of the project.' : /^file:|\.html?$/i.test(String(input.url || '')) ? ' Start a small server for the folder with start_process and open its http://localhost address.' : ''}`); }
       } else if (input.target && ['click', 'hover', 'drag', 'fill', 'select', 'check', 'press'].includes(input.action)) {
         const frameTarget = await browser.inspectActionTarget(root, input.target).catch(() => null);
         if (frameTarget?.frameHost && frameTarget.frameHost !== host) {
@@ -1848,6 +1863,21 @@ async function prepare(ctx, name, input) {
           const siteHost = browser.activeHost(root) || browserHosts.get(root) || host;
           return { text: untrustedWeb(r.text, `the page on ${siteHost}`), uiIssue: r.issue || null, url: r.url, ...(r.film ? { film: r.film } : {}), ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
         },
+      };
+    }
+    case 'free_asset': {
+      const assets = require('./free-assets');
+      if (input.action === 'search') return { kind: 'fetch', summary: `polyhaven.com: ${input.query || ''}`, permKey: 'fetch:api.polyhaven.com', run: async () => untrustedWeb(await assets.search(input, { signal: ctx.signal }), 'polyhaven.com') };
+      const resolve = (/** @type {string} */ rel) => resolveInRoot(root, rel);
+      if (input.action === 'remove') {
+        const q = await assets.planRemove(root, input, { signal: ctx.signal, resolve });
+        return { kind: 'edit', scratchFolder: true, abs: q.go[0].dir, files: q.go.map((g) => relOf(root, g.dir)), summary: `Remove ${q.go.length} downloaded assets: ${q.go.map((g) => g.id).join(', ')}`, run: () => assets.remove(q, { signal: ctx.signal }) };
+      }
+      const p = await assets.plan(root, input, { signal: ctx.signal, resolve });
+      return {
+        kind: 'edit', files: p.need.map((f) => relOf(root, resolve(`${p.folder}/${f.rel}`))), abs: resolve(`${p.folder}/${p.need[0].rel}`),
+        summary: `Save ${p.id} from polyhaven.com to ${p.folder} (${p.need.length} files, ${(p.bytes / 1e6).toFixed(1)} MB)`,
+        run: () => assets.save(p, { signal: ctx.signal, resolve, snapshot: ctx.snapshot }),
       };
     }
     case 'fetch_url': {

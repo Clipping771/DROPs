@@ -321,7 +321,7 @@ function escalateModel(session, t, reason) {
 }
 
 /** The per-run guard state, plus Auto & Fusion routing of the starting model. */
-/** Refusals of a repeated failing call, in one run, after which the run stops as stuck. */
+/** Answers with a refused repeat of a failing call, in one run, after which the run stops as stuck. */
 const LOOP_BLOCK_STOP = 8;
 
 function createRunState(session, t) {
@@ -471,8 +471,12 @@ async function stepPreamble(session, t) {
   }
   // The loop guard refuses a repeated failing call, and each refusal already escalates the model. When the agent
   // keeps hitting it anyway it is stuck: stop and say so instead of burning the rest of the step budget.
-  if ((run.guard.metrics?.loopBlocks || 0) >= LOOP_BLOCK_STOP) {
-    return stopWithError(session, t, { message: `Stopped: the agent repeated a failing approach ${run.guard.metrics.loopBlocks} times and did not change course. Say what to try differently, or send "continue" to let it try again.` });
+  // Counted by answer: 20 calls in one answer that all fail the same way are one mistake, and the model has not seen it yet.
+  const blocks = run.guard.metrics?.loopBlocks || 0;
+  if (blocks > (run.blocksSeen || 0)) run.blockedAnswers = (run.blockedAnswers || 0) + 1;
+  run.blocksSeen = blocks;
+  if ((run.blockedAnswers || 0) >= LOOP_BLOCK_STOP) {
+    return stopWithError(session, t, { message: `Stopped: the agent repeated a failing approach ${blocks} times and did not change course. Say what to try differently, or send "continue" to let it try again.` });
   }
   if (t.maxSteps > 0 && run.steps > t.maxSteps) {
     return stopWithError(session, t, { message: `Stopped after ${t.maxSteps} steps (limit in Settings). Send "continue" to keep going.` });

@@ -1,6 +1,8 @@
 // Know-how for work in a 3D program reached over MCP (Blender, Unity, Unreal, Maya, ...), and DROPs' eyes during it.
 // A small model can write the code but builds blind for many steps and forgets the craft that makes a model look finished.
 
+const path = require('node:path');
+
 const PROGRAM = /blender|unity|unreal|ue5|maya|houdini|cinema.?4d|3ds.?max|godot/i;
 
 const NOTES = `Good 3D work, in this order:
@@ -24,11 +26,17 @@ const KIT = `Ready building tools (tested, use them instead of writing these ste
 - kit.hull(name, stations, wheels=[(x, z, opening_radius)], windows=[(x0, x1), ...], screens=[(x0, x1), ...], doors=[(x0, x1), ...], material=) the whole body of a car, van, bus, truck cab or train as one skin along X, with wheel openings, real windows and pillars; stations = 7 or more of (x, half_width, bottom, belt, top, roof_half_width) from the real side view. Do not cut or stack a vehicle body yourself. Example, a small van 4 m long, front at +x: stations [(-2,.8,.4,1.05,1.7,.7),(-1.9,.86,.3,1.05,1.85,.74),(-1,.88,.24,1.05,1.9,.76),(.3,.88,.24,1.03,1.88,.74),(.8,.88,.24,1,1.7,.7),(1.4,.87,.25,.95,1.08,.7),(1.9,.82,.3,.85,.92,.66),(2,.76,.36,.78,.84,.6)], wheels [(1.3,.32,.38),(-1.25,.32,.38)], windows [(-1.7,-.6),(-.5,.35),(.43,1)], screens [(.55,1.3)], doors [(-.55,.4)]
 - kit.tube(name, points, radius) | kit.strip(name, points, across, width, thick, out) band lying on a surface | kit.mesh(name, points, faces, at) free shape
 - kit.cut(obj, tool_objects) takes shapes out: wheel arches, openings, and the thin joints between panels, doors, lids | kit.region(obj, outline2D, material, sink=.004, axis='Y', side='both') cuts an outline into a skin and gives it another material: windows in a cabin so that roof and pillars stay, stripes, soles | kit.wrap(part, onto, axis) bends a flat panel(..., cells=8) onto a curved skin: lamps, badges, plates
+- Buildings and nature: kit.house(name, length, width, height, ridge, at, doors=[('front', middle, width, height)], windows=[('front', middle, bottom, width, height)], over=.4, wall_material=, roof_material=, wood_material=, slopes=2, turn=0) a whole simple house with door, shutters, rafters and tin roof, all in place: start every house with it, slopes=1 for a roof with one slope, and change it by calling it again | kit.wall(name, length, height, thick, at, axis, openings=[(middle, bottom, width, height)], gable=0, rough=.02, material=) one solid wall with real door and window holes, 'at' is the middle of its foot (z = 0 on the ground), axis is the direction it runs, rough for mud; kit.tin(name, length, run, low, high, at, axis, both=True, material=) a roof of wavy metal sheets; kit.palm(name, height, at, lean, turn, seed=) a coconut palm, another seed for another tree; kit.tree(name, height, at, width=, trunk=.28, seed=, colour=) a leafy tree with a thick crown, trunk=.02 height=1.4 a bush; kit.hut(name, across, height, top, at, door=(width, height), turn=, wall_material=, thatch_material=, wood_material=) a round hut with a thatched roof; kit.cart(name, at, length, width, wheel_size, material=, iron=) an ox cart; kit.wheel(name, across, at, spokes, material=, iron=) one wooden wheel; kit.person(name, height, at, turn, stride=.3, shirt=, trousers=, load=) a walking person and kit.chicken(name, at, turn, pecking=, colour=) a hen, both for the middle distance
+- A whole place outdoors, in this order: kit.land(name, (x, y) metres, roads=[([(x, y), ...], width)], flat=[(x, y, radius)], hills=.25, material=, road_material=, into='Ground') uneven ground with roads in it, flat where houses stand | the houses, each with at=(x, y, 0) inside a flat place (height 0 puts houses, trees, carts and people on the ground there) | kit.scatter(folder or object, name, count, (x0, y0, x1, y1), avoid=[(road points, width), (x, y, radius)], near=(road points, from, to), size_=(.8, 1.25), seed=) strews plants, stones or trees over the ground, hundreds at once | kit.place(name, x, y, turn=) moves one whole house, hut, cart or palm onto the ground there, kit.mend(name) puts pulled-off parts back | kit.scene() prints what stands where (DROPs tells you the changes by itself) | kit.drop('Ground', x, y) height of the ground there, for one thing you place yourself | kit.grass(name, (x0, y0, x1, y1), density=5, height=.45, dry=.5, avoid=, near=) thick grass where the eye stands near, height=1.2 dry=.8 for a field | kit.daylight(sky folder, height=28, turn=-50, warm=.45) photographed sky and sun | kit.view(path, eye, target, lens=35, like='reference.jpg') the picture from a standing person's eyes (1.6 m), compared with the wanted one in numbers: repair its biggest differences first. Short paths count from the project, kit.photo and kit.asset also take only the folder's name. Near the eye the eye sees most: put more plants and things there than far away
+- Into Unity: kit.unity(project folder, 'Village') takes the whole scene over with materials, sun, sky, camera, colliders and distances for small things; its answer names the next command, with which Unity builds the scene (DropsScene.BuildAll, or menu DROPs > Build scenes) and saves Assets/Scenes/Village.unity and a picture of it in Art/. Never an .fbx by hand: it arrives without its materials
 - End wall of a curved cover: kit.panel with the cover's own side outline (points along the curve, then straight back)
 - kit.around(obj, count, axis, centre) spokes, bolts | kit.copies(obj, places) rivets | kit.twin(obj, new_name, axis='Y') other side | kit.hang(child, parent) | kit.move(what, (dx,dy,dz)) | kit.wipe(names)
-- kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.glass(name) | kit.paint(obj, material)
+- kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.photo(name, folder, metres=2) a real photographed material from a folder that free_asset saved: take it before kit.surface for walls, roofs, wood, ground | kit.tone(material or 'sky', saturation=, bright=, tint=) changes its colours | kit.asset(folder, name, at, turn, scale) brings in a downloaded model with its pictures; call it again for more copies, only=0, 1 .. for one kind out of a set of plants | kit.glass(name) | kit.paint(obj, material)
 - At the end, in this order: kit.fit(collection, (x,y,z)) exact size, on the ground, centred; kit.lods(collection); kit.collision(collection) for game engines; kit.picture(collection, 'file.png', view=(1,-1.3,.55)) lights, camera, render; kit.save('file.blend', 'file.glb', collection, fbx='file.fbx'); the Studio stays in the scene, it is never in the .glb/.fbx. kit.size(what) gives (low, high, size).
 kit.help('name') prints how a tool is called. A complicated body needs 8 or more rings of different width, height and centre, taken from the real outline.`;
+
+/** True when a 3D program or a game engine is connected. */
+const connected = (mcp) => [...(mcp?.servers || [])].some(([name, s]) => (!s?.status || s.status === 'connected') && (PROGRAM.test(name) || (s?.tools || []).some((/** @type {any} */ t) => PROGRAM.test(t.name))));
 
 /** The craft notes for a server that drives a 3D program; '' for any other. */
 function notesFor(server, tools = [], unity = null) {
@@ -36,7 +44,23 @@ function notesFor(server, tools = [], unity = null) {
   if (engine.isEngine(server)) return `\n\n[DROPs: how to make a good game]\n${engine.NOTES}${engine.factsNote(unity)}`;
   if (!PROGRAM.test(server) && !tools.some((t) => PROGRAM.test(t.name))) return '';
   const library = tools.filter((t) => /(?:search|import|download|browse|get)\w*_(?:assets?|textures?|materials?|models?|hdris?)\b/i.test(t.name) && !/generat/i.test(t.name)).map((t) => `mcp__${server}__${t.name}`).slice(0, 6);
-  return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself. Things around the main object (plants, rocks, furniture, small props) can be ready models from there; build yourself what the user asked for.` : ''}${codeTool(tools, server) ? `\n\n${KIT}` : ''}`;
+  return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself. Things around the main object (plants, rocks, furniture, small props) can be ready models from there; build yourself what the user asked for.` : '\nReady surfaces, plants, rocks, furniture, small props and skies: the tool free_asset. Search there before you make one of these yourself; build yourself what the user asked for.'}${codeTool(tools, server) ? `\n\n${KIT}` : ''}`;
+}
+
+/**
+ * The finished picture of kit.view goes to the model with the same answer, beside the wanted one: before, it saw the rough
+ * view of the program and had to open the file. Only the small copy the kit itself writes is taken.
+ */
+function rendered(text) {
+  const found = /^DROPS_VIEW (.+[\\/]drops_view\.jpg)\s*$/m.exec(String(text || ''));
+  if (!found) return { text, image: null };
+  const rest = text.replace(found[0], '').trimEnd();
+  try {
+    const fs = require('node:fs'), data = fs.readFileSync(found[1]);
+    if (data.length > 4e6 || data[0] !== 0xff || data[1] !== 0xd8) return { text: rest, image: null };
+    return { image: { media_type: 'image/jpeg', data: data.toString('base64') },
+      text: `${rest}\n\n[DROPs] The finished picture is attached${/like the wanted picture/.test(rest) ? ', right; the wanted one is beside it, left. Name the two or three biggest differences you see (place and size of things, colours, light, what is missing), change those, then take it again' : ': look at it as a stranger would'}.` };
+  } catch { return { text: rest, image: null }; }
 }
 
 const EVERY = 2;
@@ -85,7 +109,7 @@ function took(run, server, ms) {
 }
 
 const PLAIN = ' It is shown without its materials on purpose: judge only the shape. Does the outline read as the real thing from every side, and does every part sit where it is fastened?';
-const SHOWN = '\n\n[DROPs shows you the scene after your last steps] The picture is attached. Before the next step, name what is wrong in it: missing, floating, sunk, inside-out or doubled parts, wrong proportions, stretched or equal-looking materials. Repair that first. If the object is small in the picture, look at it alone (its names as the target).';
+const SHOWN = '\n\n[DROPs shows you the scene after your last steps] The picture is attached. Before the next step, name what is wrong in it: missing, floating, sunk, inside-out or doubled parts, wrong proportions, stretched or equal-looking materials. Repair that first, and only that: what is right stays as it is. If nothing is wrong, save and go on to what is still missing. If the object is small in the picture, look at it alone (its names as the target).';
 
 /**
  * A step that starts a second, hidden copy of the program a connected server already drives. Said once per run:
@@ -140,11 +164,13 @@ function measured(m, last = true, projectDir = '') {
   // Small things only at the end: named in the middle of the work they draw a small model away from a shape that is still bad.
   if (last && m.lod?.length) say.push(`lighter versions that no longer match the full one (build them again from it, as the last step): ${m.lod.slice(0, 6).map((l) => `${l.name} is ${l.size.join(' x ')} m, ${l.full} is ${l.should.join(' x ')} m`).join('; ')}`);
   if (last && m.flat_uv?.length) say.push(`texture squeezed to a line, because the UVs of these faces have no area (unwrap them again): ${m.flat_uv.slice(0, 8).map((f) => `${f.part} (${f.faces} of ${f.of} faces)`).join(', ')}`);
+  if (m.split?.length) say.push(`pulled apart, because a script moved the parent and its parts too: ${m.split.map((t) => `${t.parts} part${t.parts > 1 ? 's' : ''} of ${t.of} ${t.far} m off`).join(', ')}. kit.mend(name) puts them back, kit.place(name, x, y) moves the whole thing`);
+  if (m.through?.length) say.push(`comes out through the roof: ${m.through.slice(0, 8).map((t) => `${t.part} stands ${t.up} m above ${t.roof}`).join(', ')}. Shorten, lower or turn it until it ends under the roof`);
   if (m.inside_out?.length) say.push(`faces point inwards: ${list(m.inside_out)}`);
   if (m.displaced?.length) say.push(`real displacement is on (thin parts vanish, edges tear; set displacement_method to 'BUMP'): ${list(m.displaced)}`);
   if (m.no_material?.length) say.push(`no material: ${list(m.no_material)}`);
   if (m.no_uv?.length) say.push(`no UV map: ${list(m.no_uv)}`);
-  return say.length ? `[DROPs measured the open scene (${m.parts} parts${m.size ? `, ${m.size.join(' x ')} m without the ground` : ''})]\n- ${say.join('\n- ')}\nRepair what is not meant to be so: move or lengthen a loose part until it goes 1 to 2 mm into its neighbour.` : '';
+  return say.length ? `[DROPs measured the open scene (${m.parts} parts${m.size ? `, ${m.size.join(' x ')} m without the ground` : ''})]\n- ${say.join('\n- ')}${say.length === 1 && m.unsaved ? '\nEverything else it can measure is right: no loose, sunk or inside-out part. Leave these parts as they are.' : '\nRepair what is not meant to be so: move or lengthen a loose part until it goes 1 to 2 mm into its neighbour.'}` : '';
 }
 
 /**
@@ -192,20 +218,76 @@ async function sceneList(mcp, server, signal, fullAuto = false) {
   } catch (e) { if (signal?.aborted) throw e; return []; }
 }
 
+const STILL = 3;
+/**
+ * What stands in the open scene, told by the program instead of asked by the model: 20 of 34 steps of a small model only
+ * looked around. The whole list at the first step and after the chat was shortened, then only the lines that changed.
+ * @param {any} run
+ * @returns {Promise<string>}
+ */
+async function standing(run, mcp, server, signal, { fullAuto = false, todos = /** @type {any[]} */ ([]), home = '', code: ran = '' } = {}) {
+  const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
+  if (!run || !tool || (tool.annotations?.destructiveHint && !fullAuto)) return '';
+  const name = `mcp__${server}__${tool.name}`, code = "import json, drops_kit as kit\nprint('DROPS_STANDS ' + json.dumps(kit._stands()))";
+  let now;
+  try {
+    if (!run.mcpKit?.has(server)) await giveKit(run, mcp, server, name, signal, false, run.designSheet, home);
+    const text = String((await mcp.call(name, { code }, signal))?.text || ''), at = text.lastIndexOf('DROPS_STANDS ');
+    if (at < 0) return '';
+    now = new Map(JSON.parse(text.slice(at + 13).split(/\r?\n/)[0]));
+  } catch (e) { if (signal?.aborted) throw e; return ''; }
+  const was = run.mcpStands; run.mcpStands = now;
+  const things = [...now.keys()].filter((k) => !k.startsWith('~')).length;
+  const lines = [...now].filter(([k, line]) => !was || was.get(k) !== line).map(([, line]) => line);
+  const lost = was ? [...was].filter(([k]) => !now.has(k)).map(([, line]) => `gone: ${line.slice(0, 80)}`) : [];
+  const change = [...lines, ...lost];
+  if (change.length) {
+    run.mcpStill = 0;
+    if (!was && !things) return '';
+    return `\n\n[DROPs: ${was ? 'what changed in the scene' : 'what stands in the scene now. DROPs tells you after every step what changed, so do not write code to list objects, places, sizes or materials'}]\n- ${change.slice(0, 40).join('\n- ')}${change.length > 40 ? `\n- and ${change.length - 40} more: kit.scene()` : ''}`;
+  }
+  // Colours, light, a picture and saving are work too, though nothing moves.
+  if (/\bkit\.(?:tone|paint|photo|surface|daylight|view|picture|save|unity|lods|collision)\(|save_as_mainfile|save_mainfile|\.default_value\s*=|render\.render/.test(ran)) { run.mcpStill = 0; return ''; }
+  run.mcpStill = (run.mcpStill || 0) + 1;
+  const next = todos.find((t) => t.status === 'in_progress') || todos.find((t) => t.status === 'pending');
+  if (run.mcpStill % STILL) return '';
+  return `\n\n[DROPs] The last ${run.mcpStill} steps changed nothing in the scene.${next ? ` Open in your plan: ${next.content}.` : ''} Build or repair something with the next step. What stands:\n- ${[...now.values()].slice(0, 40).join('\n- ')}`;
+}
+/** The list for the shortened chat, '' without one. */
+const standsNote = (run) => (run?.mcpStands?.size ? `<open_scene>\nRead from the open program itself, true now:\n- ${[...run.mcpStands.values()].slice(0, 40).join('\n- ')}\n</open_scene>` : '');
+
 /** The tool that runs Python in the open Blender, when this server has one. */
 function codeTool(tools, server) {
   const tool = (tools || []).find((t) => /^execute_(?:blender_)?code$/.test(t.name) && t.inputSchema?.properties?.code);
   return tool && /blender/i.test(server + ' ' + tool.name) ? tool : null;
 }
 
+let packed = '';
+/** Packed: a call to a server may carry 64 KB, and the kit alone is more. */
+const packedKit = () => (packed ||= require('node:zlib').deflateSync(require('./craft-3d-kit'), { level: 9 }).toString('base64'));
 /** Puts the building tools into the open program before the model's first code, and again when the program was started anew. */
-async function giveKit(run, mcp, server, name, signal, again = false, sheet = null) {
+const PART = 30000;
+/** A model that "cleans up" takes the module out of sys.modules: the next import finds it again, and find_spec too. */
+const FINDER = `import importlib.machinery as _mm, importlib.util as _mu
+class _DropsKit:
+    drops_kit = _m
+    def find_spec(self, name, path=None, target=None): return _mm.ModuleSpec('drops_kit', self, origin='drops_kit') if name == 'drops_kit' else None
+    def create_module(self, spec): return self.drops_kit
+    def exec_module(self, module): pass
+sys.meta_path[:] = [f for f in sys.meta_path if not hasattr(f, 'drops_kit')] + [_DropsKit()]
+_m.__spec__ = sys.meta_path[-1].find_spec('drops_kit')
+`;
+async function giveKit(run, mcp, server, name, signal, again = false, sheet = null, home = '') {
   const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
   if (!tool || !run || name !== `mcp__${server}__${tool.name}` || (!again && run.mcpKit?.has(server))) return false;
   (run.mcpKit ||= new Set()).add(server);
-  const code = `import sys, types, json as _json, linecache as _lc\n_src = ${JSON.stringify(require('./craft-3d-kit'))}\n_lc.cache['drops_kit'] = (len(_src), None, _src.splitlines(True), 'drops_kit')\n_m = types.ModuleType('drops_kit'); _m.__file__ = 'drops_kit'\nexec(compile(_src, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}sys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
-  try { return /DROPS_KIT ready/.test((await mcp.call(name, { code }, signal))?.text || ''); }
-  catch (e) { if (signal?.aborted) throw e; return false; }
+  // A call carries 64 KB at most: what does not fit goes ahead in parts.
+  const pack = packedKit(), parts = pack.match(new RegExp(`.{1,${PART}}`, 'g')) || [], last = parts.pop();
+  const code = `import sys, types, zlib, base64, json as _json, linecache as _lc\n_src = zlib.decompress(base64.b64decode(${parts.length ? "''.join(sys.drops_kit_parts) + " : ''}'${last}')).decode('utf-8')\n_lc.cache['drops_kit'] = (len(_src), None, _src.splitlines(True), 'drops_kit')\n_m = types.ModuleType('drops_kit'); _m.__file__ = 'drops_kit'\nexec(compile(_src, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}${home ? `_m.HOME = ${JSON.stringify(home.replace(/\\/g, '/'))}\n` : ''}sys.modules['drops_kit'] = _m\n${FINDER}print('DROPS_KIT ready')`;
+  try {
+    for (const [i, part] of parts.entries()) await mcp.call(name, { code: `import sys\nsys.drops_kit_parts = ${i ? 'sys.drops_kit_parts + ' : ''}['${part}']\nprint('DROPS_KIT part')` }, signal);
+    return /DROPS_KIT ready/.test((await mcp.call(name, { code }, signal))?.text || '');
+  } catch (e) { if (signal?.aborted) throw e; return false; }
 }
 const noKit = (text) => /No module named ['"]drops_kit/.test(text);
 
@@ -269,4 +351,76 @@ const busy = (server, message) => (PROGRAM.test(server) && /timed out|timeout/i.
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+/** @type {[RegExp, RegExp, string, boolean?][]} The fourth: said although the code uses the kit already. */
+const BY_HAND = [
+  [/\bfor \w+ in\b/, /\.location(?:\.[xyz])?\s*\+=/, 'kit.place(name, x, y) moves a whole built thing onto the ground at that place. A part with a parent already goes along: added to the location of both, it lands twice as far away', true],
+  [/camera|\bcam\b/i, /\b(?:cam\w*|camera\w*)\.rotation_euler\s*=/, 'kit.view(path, eye, target, lens) stands the camera at the eye point, turns it to the target, renders, and says how much of the picture each thing fills', true],
+  [/ShaderNode(?:HueSaturation|BrightContrast|RGBCurve)/, /nodes\.new\(/, "kit.tone(material or 'sky', saturation=1.4, bright=1.2, tint=(r, g, b)) changes the colours of a material or the sky in one line, and a second call replaces the first"],
+  [/ShaderNodeTexImage/, /FreeAssets|_diff|_nor_gl|_arm/i, 'kit.photo(name, folder, metres) makes the whole material from that folder in one line'],
+  [/house|ghor|\bhut\b|building/i, /from_pydata|primitive_cube_add|bmesh\.ops\.create_cube/, 'kit.house(name, length, width, height, ridge, at, doors, windows, over, wall_material, roof_material, wood_material) makes a whole simple house with every part in place'],
+  [/ground|terrain|\bland\b|road|rasta/i, /from_pydata|primitive_plane_add|primitive_grid_add/, 'kit.land(name, (x, y), roads, flat, hills, material, road_material) makes uneven ground with roads lying in it'],
+  [/grass|plant|bush|stone|rock|ghash/i, /for \w+ in range\([^)]*\)[\s\S]*random\.(?:uniform|random)/, 'kit.scatter(folder, name, count, area, avoid, near) strews hundreds of plants or stones on the ground in one call'],
+  [/thatch|\bhut\b|khor/i, /from_pydata|primitive_(?:cone|cylinder)_add/, 'kit.hut(name, across, height, top, at, door) makes a round hut with a thatched roof'],
+  [/wheel|cart|chaka/i, /from_pydata|primitive_(?:torus|cylinder)_add/, 'kit.wheel(name, across, at, spokes) and kit.cart(name, at) make wooden wheels and an ox cart'],
+  [/wall|deyal/i, /from_pydata|primitive_cube_add|bmesh\.ops\.create_cube/, 'kit.wall(name, length, height, thick, at, axis, openings=[(middle, bottom, width, height)], gable, rough, material) makes one solid wall with real holes and UVs'],
+  [/roof|corrugat|\btin\b/i, /from_pydata|primitive_(?:cube|plane)_add|primitive_grid_add/, 'kit.tin(name, length, run, low, high, at, axis, material) makes the wavy metal roof'],
+  [/palm|coconut/i, /from_pydata|primitive_cylinder_add|bevel_depth/, 'kit.palm(name, height, at, lean, turn, seed) makes the tree'],
+  [/import_scene|fbx_import/, /FreeAssets/, 'kit.asset(folder, name, at, turn, scale) brings the model in with its pictures'],
+];
+/** What the kit surely makes better than a script: held before the first try, and run when the model sends it again. */
+const FIRST = /^kit\.(?:house|land|hut|palm|asset|view|tone)\(/;
+function byHand(run, code) {
+  const text = String(code || '');
+  if (!run || !text || /\bkit\.(?!help|size|drop|scene)\w+\(/.test(text)) return '';
+  const held = (run.kitHeld ||= new Set());
+  const hits = BY_HAND.filter(([a, b, say]) => FIRST.test(say) && a.test(text) && b.test(text) && !held.has(say));
+  for (const h of hits) { held.add(h[2]); (run.kitTold ||= new Set()).add(h[2]); }
+  return hits.length ? `Not run, nothing has changed. A ready tool makes this whole and right in one line (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nWrite the step again with it. If it cannot make what the user wants, send your own code once more: then it runs.` : '';
+}
+/** An error out of Blender is a page of paths and ^^^^ signs: what counts is its last line and the line of the own script. */
+function plainError(text) {
+  const at = String(text || '').indexOf('{"exception_type"');
+  if (at < 0) return text;
+  try {
+    const e = JSON.parse(text.slice(at, text.lastIndexOf('}') + 1)), line = [...String(e.traceback || '').matchAll(/File "<string>", line (\d+)/g)].pop()?.[1];
+    return `${text.slice(0, at).replace(/Communication error with Blender:\s*$/, '')}${e.exception_type}: ${e.message}${line ? ` (line ${line} of your script)` : ''}${text.slice(text.lastIndexOf('}') + 1)}`;
+  } catch { return text; }
+}
+/** A small model names the code argument 'command' or 'script', as in other tools: the refusal cost it a step. */
+function codeName(tool, input) {
+  const has = Object.keys(input || {}), other = has.filter((k) => /^(?:command|script|source|python|python_code|text)$/.test(k) && typeof input[k] === 'string');
+  if (!tool?.inputSchema?.properties?.code || 'code' in (input || {}) || other.length !== 1 || other[0] in tool.inputSchema.properties) return input;
+  const { [other[0]]: code, ...rest } = input;
+  return { ...rest, code };
+}
+/** Every call starts a new script: the model forgets the import line, and the whole step fails for it. */
+function withKit(input) {
+  const key = Object.keys(input || {}).find((k) => typeof input[k] === 'string' && /\bkit\.\w+\(/.test(input[k]) && !/\bdrops_kit\b|^\s*kit\s*=/m.test(input[k]));
+  return key ? { ...input, [key]: `import drops_kit as kit\n${input[key]}` } : input;
+}
+/** The surfaces free_asset has saved in the project. */
+function photoFolders(projectDir) {
+  const fs = require('fs'), found = [];
+  for (const base of ['Assets/FreeAssets', 'assets']) {
+    try {
+      for (const d of fs.readdirSync(path.join(projectDir, base), { withFileTypes: true })) {
+        if (d.isDirectory() && fs.readdirSync(path.join(projectDir, base, d.name)).some((f) => /_diff_[124]k\.\w+$/.test(f))) found.push(`${base}/${d.name}`);
+      }
+    } catch { /* there is none */ }
+  }
+  return found;
+}
+/** A small model wrote 60 lines by hand for what one line of the kit does, without UVs: told after the step, each tool once. */
+function kitNote(run, code, projectDir = '') {
+  const text = String(code || '');
+  if (!run || !text) return '';
+  const told = (run.kitTold ||= new Set());
+  const photos = projectDir && /\bkit\.surface\(/.test(text) && !/\bkit\.photo\(/.test(text) && !told.has('photo') ? photoFolders(projectDir) : [];
+  if (photos.length) { told.add('photo'); return `\n\n[DROPs] kit.surface paints a made-up surface. This project has real photographed ones: ${photos.slice(0, 12).join(', ')}. Take kit.photo(name, ${JSON.stringify(path.join(projectDir, path.dirname(photos[0])).replace(/\\/g, '/'))} + '/<folder>', metres) for what they show, under the same material name: everything that has the material changes with it.`; }
+  const kitUsed = /\bkit\.\w+\(/.test(text);
+  const hits = BY_HAND.filter(([a, b, say, always]) => (always || !kitUsed) && a.test(text) && b.test(text) && !told.has(say));
+  for (const h of hits) told.add(h[2]);
+  return hits.length ? `\n\n[DROPs] You wrote this by hand. The ready tools do it better and shorter (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nUse them from the next step on, and to repair these parts: the same name replaces the old object.` : '';
+}
+
+module.exports = { rendered, kitNote, codeName, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };

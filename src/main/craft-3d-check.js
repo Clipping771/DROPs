@@ -13,7 +13,7 @@ def _drops_check():
         pts = [o.matrix_world @ Vector(c) for c in o.bound_box]
         lo = Vector([min(p[i] for p in pts) for i in range(3)]); hi = Vector([max(p[i] for p in pts) for i in range(3)])
         parts.append({'o': o, 'lo': lo, 'hi': hi, 'n': o.name})
-    out = {'parts': len(parts), 'ground': [], 'loose': [], 'inside_out': [], 'no_uv': [], 'no_material': [], 'displaced': [], 'buried': [], 'flat_uv': [], 'lod': [], 'plain': [], 'file': bpy.data.filepath}
+    out = {'parts': len(parts), 'ground': [], 'loose': [], 'inside_out': [], 'no_uv': [], 'no_material': [], 'displaced': [], 'buried': [], 'flat_uv': [], 'lod': [], 'plain': [], 'through': [], 'file': bpy.data.filepath}
     # A ground or wall: flat, and far wider than all the rest together.
     for p in sorted(parts, key=lambda q: -max(q['hi'] - q['lo'])):
         rest = [q for q in parts if q is not p and q['n'] not in out['ground']]
@@ -65,6 +65,14 @@ def _drops_check():
         x, y = box(a), box(b)
         if x and y and any(abs(x[i] - y[i]) > max(0.03 * max(y), 0.002) for i in range(3)):
             out['lod'].append({'name': name, 'size': [round(v, 3) for v in x], 'full': base, 'should': [round(v, 3) for v in y]})
+    # Parts pulled off their parent, usually by a loop that moved both.
+    from mathutils import Matrix
+    split = {}
+    for o in bpy.data.objects:
+        if not o.parent or 'drops_rest' not in o: continue
+        r = list(o['drops_rest']); off = (o.parent.matrix_world @ Matrix([r[i:i + 4] for i in (0, 4, 8, 12)])).translation - o.matrix_world.translation
+        if off.length > max(0.3, 0.15 * max(o.parent.dimensions)): split.setdefault(o.parent.name, []).append(round(off.length, 2))
+    out['split'] = [{'of': k, 'parts': len(v), 'far': max(v)} for k, v in split.items()][:12]
     if len(parts) > 250 or sum(len(p['o'].data.polygons) for p in parts) > 400000:
         out['skipped'] = 'too many parts to measure the gaps'; return out
     for p in parts:
@@ -120,6 +128,17 @@ def _drops_check():
             elif not inside: seen += size
         if covered and covered / (covered + seen) > 0.35:
             out['buried'].append({'part': p['n'], 'share': round(100 * covered / (covered + seen)), 'by': max(by, key=by.get)})
+    # A wall, beam or joist that comes out on top of the roof. Chimneys and the like are meant to.
+    for q in parts:
+        if not re.search(r'roof|thatch|chal(?![a-z])', q['n'], re.I) or min(q['hi'].x - q['lo'].x, q['hi'].y - q['lo'].y) < 0.25 * whole: continue
+        for p in parts:
+            if p is q or re.search(r'chimney|pipe|vent|antenna|stack|ridge|roof|thatch|stone|palm|tree', p['n'], re.I) or time.time() > end: continue
+            if p['hi'].z < q['lo'].z or p['lo'].x > q['hi'].x or p['hi'].x < q['lo'].x or p['lo'].y > q['hi'].y or p['hi'].y < q['lo'].y: continue
+            best = 0
+            for v in p['s']:
+                hit = q['t'].ray_cast(v, Vector((0, 0, -1)))[0]
+                if hit is not None and q['t'].ray_cast(v, Vector((0, 0, 1)))[0] is None: best = max(best, v.z - hit.z)
+            if best > max(0.03, whole * 0.004): out['through'].append({'part': p['n'], 'roof': q['n'], 'up': round(best, 2)})
     group = {p['n']: p['n'] for p in parts}
     def root(n):
         while group[n] != n: n = group[n]
@@ -141,6 +160,8 @@ def _drops_check():
                 if b in g or time.time() > end: continue
                 d, f, t = gap(a, b)
                 if d < best: best, who, frm, to, mine = d, b['n'], f, t, a['n']
+        # A second thing that stands on the same ground by itself (a cart beside a house) is no loose part.
+        if best > 0.5 and min(p['lo'].z for p in g) < out['lowest'] + 0.3: continue
         out['loose'].append({'parts': [p['n'] for p in g][:5], 'more': max(0, len(g) - 5), 'gap_mm': round(best * 1000, 1) if who else None, 'to': who, 'part': mine,
             'at': [round(c, 3) for c in frm] if frm else None, 'move': [round(c, 3) for c in (to - frm)] if frm else None})
     return out

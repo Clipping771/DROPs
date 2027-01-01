@@ -7,7 +7,7 @@
 // by itself while a step waits for the user (approval or a question) and closes again afterwards.
 const STEP_KIND = (n) => (n === 'read_file' ? 'read' : n === 'list_dir' ? 'list' : ['glob', 'grep'].includes(n) ? 'search'
   : ['edit_file', 'multi_edit', 'write_file'].includes(n) ? 'edit' : isShellTool(n) || n === 'start_process' ? 'run'
-    : n === 'fetch_url' || n === 'web_fetch' ? 'fetch' : n === 'web_search' ? 'web' : n === 'task' ? 'agent'
+    : n === 'fetch_url' || n === 'web_fetch' ? 'fetch' : n === 'free_asset' ? 'asset' : n === 'web_search' ? 'web' : n === 'task' ? 'agent'
       : n === 'browser' ? 'browser' : n === 'app' ? 'app' : n === 'computer' ? 'computer'
         : n === 'check_requirement' ? 'verify' : ['impact', 'find_breaking_change', 'audit'].includes(n) ? 'audit'
           : n === 'skill' ? 'skill' : n === 'schedule' ? 'schedule'
@@ -30,6 +30,7 @@ function stepsPhrase(cards, thought) {
     parts.push(f.length === 1 ? `${created ? 'created' : 'edited'} ${baseName(f[0])}` : `${created ? 'created' : 'edited'} ${f.length || by.edit.length} files`);
   }
   if (by.run) parts.push(plural(by.run.length, 'ran a command', 'commands').replace(/^(\d+)/, 'ran $1'));
+  if (by.asset) parts.push('looked for free assets');
   if (by.fetch) parts.push(plural(by.fetch.length, 'fetched a page', 'pages').replace(/^(\d+)/, 'fetched $1'));
   if (by.web) parts.push('searched the web');
   if (by.agent) parts.push(plural(by.agent.length, 'ran a sub-agent', 'sub-agents').replace(/^(\d+)/, 'ran $1'));
@@ -637,7 +638,9 @@ function onEvent(ev) {
         }
       }
       if (cur) {
-        if (ev.name === 'browser') Panels.switchTab('browser', { auto: true });
+        // A file address is refused, so there is no page to show: the empty panel covered the chat.
+        const noPage = ev.name === 'browser' && ev.input?.action === 'open' && !/^https?:/i.test(String(ev.input.url || ''));
+        if (ev.name === 'browser') { if (!noPage) Panels.switchTab('browser', { auto: true }); }
         else if ($('#browserBody').hidden || (!v.browserFrame?.data && !v.previewStatus)) {
           if (isShellTool(ev.name) || ev.name === 'start_process') Panels.switchTab('terminal', { auto: true });
           else if (['edit_file', 'write_file', 'multi_edit', 'apply_patch'].includes(ev.name)) Panels.switchTab('changes', { auto: true });
