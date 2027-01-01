@@ -42,6 +42,25 @@ test('a page that names the kit gets the file, a strange file of that name stays
   fs.writeFileSync(path.join(dir, 'f.html'), '<p>hello</p>'); assert.equal(web.deliver(dir, 'f.html'), '');
 });
 
+test('the kit is no advice for a game, for a page with its own three.js, or for the word in a text, and it is said once', (t) => {
+  const dir = place(t), put = (html, session) => { fs.writeFileSync(path.join(dir, 'index.html'), html); return web.deliver(dir, 'index.html', session); };
+  const cdn = '<script type="importmap">{"imports":{"three":"https://unpkg.com/three/build/three.module.js"}}</script>';
+  assert.equal(put('<p>Credits: made with Three.js</p><script type="module" src="js/main.js"></script>'), '');
+  assert.equal(put('<script type="module">import * as T from "./vendor/three.module.js"</script>'), '');
+  const game = { data: { lastUserGoal: { text: 'Create a 3D open-world game' } } }; assert.equal(put(cdn, game), '');
+  const site = { data: { lastUserGoal: { text: 'A 3D page about our tank' } } }; assert.match(put(cdn, site), /ready 3D kit/); assert.equal(put(cdn, site), '', 'said once');
+});
+
+test('people that cannot move are noticed when the code wants to play their animations', (t) => {
+  const dir = place(t), { stillModels } = require('../src/main/model-files');
+  const glb = (name, more) => { const j = Buffer.from(JSON.stringify({ asset: { version: '2.0' }, ...more })), b = Buffer.alloc(20 + j.length); b.write('glTF', 0); b.writeUInt32LE(2, 4); b.writeUInt32LE(b.length, 8); b.writeUInt32LE(j.length, 12); b.write('JSON', 16); j.copy(b, 20); fs.mkdirSync(path.join(dir, 'assets/models'), { recursive: true }); fs.writeFileSync(path.join(dir, 'assets/models', name), b); };
+  const code = (text) => { fs.writeFileSync(path.join(dir, 'actors.js'), text); return stillModels({ data: { projectDir: dir } }, 'actors.js'); };
+  glb('man.glb', { meshes: [{}] }); glb('car.glb', { meshes: [{}] }); fs.writeFileSync(path.join(dir, 'assets/models/cut.glb'), 'glTF');
+  const said = code('const m = new THREE.AnimationMixer(root);'); assert.match(said, /None of the 2 \.glb/); assert.match(said, /man/);
+  assert.equal(code('const a = 1;'), '');
+  glb('woman.glb', { skins: [{}], animations: [{ name: 'Walk' }] }); assert.equal(code('new THREE.AnimationMixer(root)'), '', 'one of them can walk');
+});
+
 const browser = require('../src/main/browser');
 test('in a real browser: a good scene has no findings, a hidden part, a floating part and a far camera are named, and words in the code are told plainly', { skip: browser.available() ? false : 'needs a browser', timeout: 120000 }, async (t) => {
   const dir = place(t); const http = require('node:http');

@@ -146,7 +146,6 @@ contextBridge.exposeInMainWorld('drops', {
   skillsOff: invoke('skills:off'),
   approveSpec: invoke('session:approveSpec'),
   revokeSpec: invoke('session:revokeSpec'),
-  clearActiveRun: invoke('session:clearActiveRun'),
   lessonsList: invoke('lessons:list'),
   lessonsAdd: invoke('lessons:add'),
   lessonsRemove: invoke('lessons:remove'),

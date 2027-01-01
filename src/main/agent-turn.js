@@ -61,12 +61,12 @@ function noteUserRequest(session, t) {
   // "Thik ache" or "yes please" answers a question: it is no request of its own.
   if (!continuation && !continuationKind(text) && String(text || '').trim().length > 4) {
     // The text is cut for prompts; what it lists is kept whole, so a plan can be held to all of it.
-    const { requestAsks, requestLimits, inlineParts } = require('./plan-quality');
+    const { requestAsks, requestLimits, requestSections, inlineParts } = require('./plan-quality');
     // A document of plain bullet points is a list like one in the message itself.
     const points = session.data.projectDir ? readSpec(session.data.projectDir, text)?.points || [] : [];
-    const asks = [...new Set([...requestAsks(text), ...points])].slice(0, 40), limits = requestLimits(text), parts = inlineParts(text);
+    const asks = [...new Set([...requestAsks(text), ...points])].slice(0, 250), limits = requestLimits(text), parts = inlineParts(text), sections = asks.length > 30 ? requestSections(text) : [];
     session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}),
-      ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}),
+      ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}), ...(sections.length ? { sections } : {}),
       ...(wantsPlanOnly(text) ? { planOnly: true } : {}), ...(wantsTestsKept(text) ? { keepTests: true } : {}) };
     t.noChange = wantsNoChange(text);
   } else if (session.data.lastUserGoal?.planOnly) {
@@ -358,7 +358,7 @@ function createRunState(session, t) {
   run.light = session.light = session.data.lightWork = require('./light-mode').lightTurn(session, t);
   if (run.planOnly || run.noChange || run.light) run.planRequired = false;
   t.run = run;
-  t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
+  t.maxSteps = stepLimit(s, session.data.lastUserGoal?.asks?.length);
   t.compactAtFor = (m) => providers.compactFrom(m, s);
   t.jsonRetries = 0;
   // Auto & Fusion routing: start on the optimal historical/phase model, route explore vs work phases,
@@ -449,11 +449,24 @@ async function drivePlan(session, t) {
   return session.applyPlanOutcome(planOutcome);
 }
 
+/**
+ * Most steps for one request. 250 is enough for a usual one, but an order of 208 points ended at step 250, in the middle of
+ * good work. The normal limit grows with the points of the order; a limit the user chose stays as it is.
+ */
+function stepLimit(s, points = 0) {
+  if (s.maxSteps === 0) return 0;
+  const base = s.maxSteps || (s.autonomousMode ? 2500 : 250);
+  return base === 250 ? Math.min(1000, 250 + 4 * Math.max(0, points - 30)) : base;
+}
+
 /** Stops the loop with an error the user sees (step limit, budget). */
 function stopWithError(session, t, runError, shown = runError) {
   t.runError = runError;
+  // The reason is kept like that of any other error: the card said only "An error ended the work", and the chat "interrupted by user".
+  const reason = String(runError.message || runError).split('\n')[0];
+  session.data.lastError = { message: reason.slice(0, 500), at: Date.now(), model: t.opts.model };
   session.emit('error', shown);
-  session.sealTranscript();
+  session.sealTranscript(`${STOPPED_BY_ERROR} ${reason.slice(0, 300)}`);
   return BREAK;
 }
 
@@ -983,13 +996,14 @@ async function toolBatchStep(session, t, uses) {
   // results first): two user turns in a row are refused by some model APIs.
   const readingNote = run.light ? null : discipline.endlessReadingNote(session.data, run, uses);
   if (readingNote) session.emit('notice', { internal: true, message: 'Several steps in a row only read files; reminding the agent to make the change.' });
+  const drift = signal.aborted ? null : [discipline.driftNote(session.data, run, uses), discipline.sameFailNote(session.data, run, uses, results)].filter(Boolean).join('\n\n');
   const servers = session.deps.mcp?.servers || new Map(), craft = require('./craft-3d');
   const hidden = craft.hiddenCopy(run, uses, servers) || craft.scriptBeside(run, uses, servers, t.text);
   const ticked = signal.aborted ? '' : discipline.tickPassedCheck(session, run, uses);
   const told = ticked ? results.findLast((r) => typeof r?.content === 'string') : null;
   if (told) told.content += ticked;
   const lastCheck = signal.aborted ? null : require('./agent-completion').earlyLastCheck(session, t, uses, !!ticked);
-  session.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...[readingNote, hidden, lastCheck].filter(Boolean).map((text) => ({ type: 'text', text }))] });
+  session.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...[readingNote, drift, hidden, lastCheck].filter(Boolean).map((text) => ({ type: 'text', text }))] });
   if (signal.aborted) throw new Error('aborted');
   const loopStop = run.guard?.exactStopReason?.();
   if (loopStop && !session.steerQueue.length) {
@@ -1138,4 +1152,4 @@ async function runTurn(session, t, text, images, extra) {
   return concludeTurn(session, t);
 }
 
-module.exports = { recordModelOutcome, asksAboutMotion, runTurn, CONTINUE, BREAK };
+module.exports = { stepLimit, stopWithError, recordModelOutcome, asksAboutMotion, runTurn, CONTINUE, BREAK };

@@ -1,0 +1,79 @@
+'use strict';
+// A game whose camera looks away from the player was "looked at" a dozen times in a real run, and nobody noticed.
+const { test, after } = require('node:test'), assert = require('node:assert/strict'), http = require('node:http');
+const browser = require('../src/main/browser'), { inWords } = require('../src/main/scene-eye');
+after(() => browser.closeAll());
+
+/** A page with the parts of three.js that the eye uses, announced as three.js does it. `turn`: 1 looks at the player, -1 away. */
+const page = (turn, follow = true) => `<!DOCTYPE html><meta name="viewport" content="width=device-width"><title>g</title><canvas></canvas><script>
+const thing = (x, z, mesh = true) => ({ isMesh: mesh, children: [], name: '', parent: {}, matrixWorld: { elements: [1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,z,1] }, traverseVisible(f) { f(this); } });
+const scene = { isScene: true, children: [] }, player = thing(0, 0), camera = { ...thing(0, 5, false), isPerspectiveCamera: true, fov: 60, aspect: 1.6 };
+player.name = 'Hero'; for (let i = 0; i < 700; i++) scene.children.push(thing(i % 30 - 15, -3 - i / 9)); scene.children.push(player);
+camera.matrixWorld.elements[10] = ${turn};
+class Renderer { constructor() { this.domElement = 1; this.info = { render: { calls: 7, triangles: 1234 } }; this.render = () => { this.drawn = true; }; if (typeof __THREE_DEVTOOLS__ !== 'undefined') __THREE_DEVTOOLS__.dispatchEvent(new CustomEvent('observe', { detail: this })); } }
+const r = new Renderer(); let z = 0; onkeydown = (e) => { if (e.key === 'w') z -= 2; };
+let at = 0; setInterval(() => { at += (z - at) * .1; player.matrixWorld.elements[14] = ${follow ? 'at' : '0'}; camera.matrixWorld.elements[14] = at + 5; r.render(scene, camera); }, 16);
+</script>`;
+
+test('the page of a 3D game says when its camera looks away from what the player controls', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const pages = { '/away': page(-1), '/right': page(1), '/alone': page(-1, false), '/flat': '<!DOCTYPE html><title>f</title><p>text</p>' };
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(pages[q.url] || ''); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const see = async (path) => { await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}${path}` }); if (path !== '/flat') await browser.act('eye', { action: 'play', steps: ['press w', 'wait 1', 'press w', 'wait 1'] }); return (await browser.act('eye', { action: 'read' })).text; };
+  assert.match(await see('/away'), /3D scene: 7 draw calls, 1,234 triangles.*follows an object "Hero" 5 units away, but looks away from it \(180 degrees\)/);
+  const right = await see('/right'); assert.match(right, /3D scene: 7 draw calls/); assert.doesNotMatch(right, /looks away/);
+  assert.doesNotMatch(await see('/alone'), /looks away/); assert.doesNotMatch(await see('/flat'), /3D scene/);
+});
+
+test('a page without a scene says nothing, and a player who was in the picture most of the time is no mistake', () => {
+  assert.equal(inWords(null).line, '');
+  assert.equal(inWords({ calls: 1, triangles: 2, follows: { name: '', meters: 5, degrees: 170, away: 0.4 } }).issue, '');
+});
+
+test('a long wait says how long it was, and a wait for words ends when they appear', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const timers = require('node:timers/promises'), real = timers.setTimeout, asked = [];
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end('<!DOCTYPE html><title>w</title><p id="p">running</p><script>setTimeout(() => { p.textContent = "ALL TESTS FINISHED"; }, 1500)</script>'); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}/` });
+  const begun = Date.now(); assert.match((await browser.act('eye', { action: 'wait', target: 'ALL TESTS FINISHED', seconds: 60 })).text, /ALL TESTS FINISHED/); assert.ok(Date.now() - begun < 20_000);
+  /** @type {any} */ (timers).setTimeout = (ms, ...rest) => (ms >= 15_000 ? (asked.push(ms), Promise.resolve()) : real(ms, ...rest)); t.after(() => { timers.setTimeout = real; });
+  const long = (await browser.act('eye', { action: 'wait', seconds: 90 })).text; assert.match(long, /Waited 60 seconds \(the most for one call, not 90\)/); assert.match(long, /`target`/); assert.deepEqual(asked, [60_000]);
+  assert.doesNotMatch((await browser.act('eye', { action: 'wait', seconds: 1 })).text, /Waited/);
+});
+
+// A player was moved by nothing with "press w", and the model wrote a key helper of its own instead of playing.
+test('a key in a 3D scene is held, says how far it went, and may be pressed again and again', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const html = page(1).replace("onkeydown = (e) => { if (e.key === 'w') z -= 2; };", "let down = false; onkeydown = (e) => { if (e.key === 'w') down = true; }; onkeyup = () => { down = false; }; setInterval(() => { if (down) z -= .1; }, 16);");
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(q.url === '/flat' ? '<!DOCTYPE html><title>f</title><p>x</p>' : html); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const at = `http://localhost:${/** @type {any} */ (srv.address()).port}`;
+  await browser.act('eye', { action: 'open', url: `${at}/` }); await browser.act('eye', { action: 'wait', seconds: 0.3 });
+  assert.match((await browser.act('eye', { action: 'press', key: 'w' })).text, /"w" was held for 0\.25 seconds; the camera of the 3D scene moved [\d.]+ units\. Give `seconds`/);
+  const far = Number(/moved ([\d.]+) units/.exec((await browser.act('eye', { action: 'press', key: 'w', seconds: 1 })).text)?.[1]); assert.ok(far > 1, `moved ${far}`);
+  await browser.act('eye', { action: 'open', url: `${at}/flat` }); assert.doesNotMatch((await browser.act('eye', { action: 'press', key: 'w' })).text, /was held/);
+  const { LoopGuard } = require('../src/main/guards'), guard = new LoopGuard(); for (let i = 0; i < 8; i++) assert.equal(guard.check('browser', { action: 'press', key: 'w' }), null);
+});
+
+test('steps written like calls of their own are read, as a real run sent them', () => {
+  const { validate } = require('../src/main/tools'), put = (x) => validate('browser', x);
+  const input = /** @type {any} */ ({ action: 'play', steps: [{ action: 'wait', seconds: 2 }, { action: 'press', key: 'w', seconds: 1.5 }, { action: 'press', key: 'e' }, { action: 'read', read: ['game.state'] }, { action: 'fill', target: 'Name', value: 'Ana' }, 'click Save'], width: 900 });
+  assert.ok(!put(input)); assert.deepEqual(input.steps, ['wait 2', 'hold w 1.5', 'press e', 'fill Name = Ana', 'click Save']); assert.deepEqual(input.read, ['game.state']);
+  const odd = /** @type {any} */ ({ action: 'play', steps: [{ action: 'dance' }] }); assert.match(String(put(odd)), /steps/);
+});
+
+// In a real run a player began between two houses, and after 44 looks nobody had been told that the picture was only wall.
+// The game also ran in a frame of its own test page, where the scene was not measured at all.
+test('a picture that is only wall is named, also in a frame, and an open place is not', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  // A wall of two triangles across the whole view, `far` units before the camera; lying flat it is a ground.
+  const wall = (far, flat = false) => page(1).replace('const r = new Renderer();', `
+    const c = [[-90,-90],[90,-90],[90,90],[-90,90]], i = [0,1,2,0,2,3], side = thing(0, ${5 - far});
+    side.material = { side: 0 }; side.geometry = { index: { count: 6, getX: (n) => i[n] }, boundingSphere: { center: { x: 0, y: 0, z: 0 }, radius: 128 },
+      attributes: { position: { count: 4, getX: (n) => c[n][0], getY: (n) => ${flat ? '-2' : 'c[n][1]'}, getZ: (n) => ${flat ? 'c[n][1]' : '0'} } } };
+    scene.traverseVisible = (f) => { f(side); }; const r = new Renderer();`);
+  const pages = { '/wall': wall(6), '/far': wall(60), '/ground': wall(6, true), '/frame': '<!DOCTYPE html><title>t</title><p>test page</p><iframe src="/wall"></iframe>' };
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(pages[q.url] || ''); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const see = async (path) => { await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}${path}` }); return (await browser.act('eye', { action: 'wait', seconds: 0.5 })).text; };
+  for (const path of ['/wall', '/frame']) assert.match(await see(path), /3D scene: 7 draw calls.*100% of the upper half of the picture is a wall less than 15 units away/, path);
+  for (const path of ['/far', '/ground']) { const said = await see(path); assert.match(said, /3D scene/, path); assert.doesNotMatch(said, /is a wall/, path); }
+});

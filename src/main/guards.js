@@ -69,7 +69,8 @@ function failureKey(name, input = {}) {
     case 'shell': case 'powershell': case 'start_process': {
       // Command family: first two meaningful words, ignoring quotes, flags, numbers and paths.
       // Changing into the folder first is no part of what is done, and another test file is another check.
-      const line = norm(input.command || '').replace(/^cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*(?:&&|;)\s*/, '');
+      const line = norm(input.command || '').replace(/^cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*(?:&&|;)\s*/, '')
+        .replace(/^(?:\$\w+\s*=\s*(?:'[^']*'|"[^"]*"|\$?\w+)\s*;\s*)+/, ''); // "$ProgressPreference='SilentlyContinue';" is a setting, not what is done
       const tests = [...new Set(line.match(/[\w./*-]*(?:test|spec)[\w./*-]*\.(?:[cm]?[jt]sx?|py|rb|go)\b/g) || [])].slice(0, 3);
       const words = line.replace(/["'`]/g, ' ').split(/[\s;|&]+/)
         .filter((w) => w && !w.startsWith('-') && !/^\d+$/.test(w) && !w.includes('/') && !w.includes('.'));
@@ -152,7 +153,9 @@ class LoopGuard {
     if (this.calls.length > 200) this.calls.splice(0, this.calls.length - 200);
     let n = 0;
     for (let i = this.calls.length - 1; i >= 0 && this.calls[i] === sig; i--) n++;
-    if (n >= this.limit) {
+    // The same key again and again is how a game is played.
+    const limit = name === 'browser' && input?.action === 'press' ? this.limit * 4 : this.limit;
+    if (n >= limit) {
       this.metrics.loopBlocks++;
       const ef = this.exactFails.get(sig) || 0;
       if (ef >= this.limit - 1) {

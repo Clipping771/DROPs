@@ -85,3 +85,47 @@ test('browser and start_process before any edit count toward endlessReadingNote'
   const postEdit = browseSteps.map((u, i) => (endlessReadingNote({ todos }, afterEditRun, u, 1e6 + i * 40_000) ? i + 1 : 0)).filter(Boolean);
   assert.deepEqual(postEdit, [], 'browser verification after an edit is normal');
 });
+
+// One real run of a game: nine files of 2,000 lines before the first start, and "3 of 10" in the plan when steps 4 to 8 were written.
+test('a plan that stays behind the work is asked for, and much new code is started before more is written', () => {
+  const { driftNote } = require('../src/main/harness-discipline');
+  const write = (n, size = 9000) => [{ name: 'write_file', input: { path: `js/part${n}.js`, content: 'x'.repeat(size) } }], look = [{ name: 'read_file', input: { path: 'a.js' } }];
+  const data = { mode: 'yolo', todos: [{ content: 'Build the city', status: 'in_progress' }, { content: 'Cars', status: 'pending' }] }, run = {}, said = [];
+  for (let i = 1; i <= 14; i++) { const note = driftNote(data, run, write(i)); if (note) said.push([i, note]); assert.equal(driftNote(data, run, look), null, 'reading is no progress'); }
+  assert.deepEqual(said.map(([i]) => i), [4, 13]);
+  assert.match(said[0][1], /4 files are written and nothing was started/); assert.match(said[1][1], /12 steps changed files, but the plan still says "Build the city"/);
+  // A plan kept in step, work that is tried, and small work hear nothing.
+  const kept = {}; for (let i = 1; i <= 30; i++) { data.todos[0].content = `part ${Math.floor(i / 8)}`; assert.equal(driftNote(data, kept, i % 3 ? write(1, 50) : [{ name: 'browser', input: {} }]), null); }
+  assert.equal(driftNote({ mode: 'plan', todos: data.todos }, {}, write(1)), null);
+  const none = {}; for (let i = 1; i <= 14; i++) assert.equal(driftNote({ mode: 'yolo', todos: [] }, none, write(1, 50)), null);
+});
+
+// The second run of the same game: ten minutes and 64 web pages in search of models, most of them already on the disk.
+test('a long search for files ends in building, with the list of what is there', (t) => {
+  const fs = require('node:fs'), path = require('node:path'), dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'drops-hunt-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { driftNote } = require('../src/main/harness-discipline'), { assetsOutline } = require('../src/main/code-outline');
+  const put = (n) => { fs.mkdirSync(path.dirname(path.join(dir, n)), { recursive: true }); fs.writeFileSync(path.join(dir, n), 'x'); };
+  const data = { projectDir: dir, mode: 'yolo', lastUserGoal: { at: Date.now() - 1000 }, turns: [], todos: [{ content: 'Build the city', status: 'in_progress' }] }, page = [{ name: 'fetch_url', input: { url: 'x' } }], run = { planRequired: true };
+  assert.equal(assetsOutline(data), ''); put('assets/models/taxi.glb'); put('assets/models/bus.glb'); put('node_modules/a/b.png'); put('notes.txt');
+  const said = []; for (let i = 1; i <= 90; i++) { const n = driftNote(data, run, page); if (n) said.push([i, n]); }
+  assert.deepEqual(said.map(([i]) => i), [20, 40, 60]); assert.match(said[0][1], /assets\/models\/ \(2\): bus\.glb, taxi\.glb/); assert.doesNotMatch(said[0][1], /node_modules|notes/);
+  // Research without a build, and searches between which something is built, are left alone; files from before the request are no news.
+  const free = {}; for (let i = 0; i < 50; i++) assert.equal(driftNote(data, free, page), null);
+  const builds = { planRequired: true }; for (let i = 1; i <= 50; i++) { data.todos[0].content = `s${i}`; assert.equal(driftNote(data, builds, i % 15 ? page : [{ name: 'write_file', input: { path: 'a.js', content: 'x' } }]), null); }
+  assert.equal(assetsOutline({ ...data, lastUserGoal: { at: Date.now() + 60_000 } }), '');
+});
+
+// The words of a real run: the same checks failed for 20 minutes while the test page was rewritten, never the game.
+test('the same failed checks again and again are named, with what was changed meanwhile', () => {
+  const { sameFailNote, failedChecks } = require('../src/main/harness-discipline');
+  const out = (n, more = '') => `Visible text:\nbooting\nFAIL walk moves player \u2014 moved ${n}m\nPASS jump arcs \u2014 peak 1.0${n}\nFAIL F enters vehicle \u2014 near=sedan at ${n},1${more}`;
+  const edit = [{ name: 'edit_file', input: { path: 'tools/qatest.html' } }], look = [{ name: 'browser', input: { action: 'wait' } }];
+  const data = { mode: 'yolo' }, run = {}, said = [];
+  for (let i = 1; i <= 9; i++) { assert.equal(sameFailNote(data, run, edit, [{ content: 'Edited' }]), null); const n = sameFailNote(data, run, look, [{ content: out(i) }]); if (n) said.push([i, n]); }
+  assert.deepEqual(said.map(([i]) => i), [4, 8]);
+  assert.match(said[0][1], /4 checks in a row.*"walk moves player", "F enters vehicle"\. Changed in between: tools\/qatest\.html/);
+  const same = {}; sameFailNote(data, same, edit, [{}]); for (let i = 0; i < 9; i++) assert.equal(sameFailNote(data, same, look, [{ content: out(1) }]), null, 'nothing was changed in between');
+  const better = {}; for (let i = 1; i <= 9; i++) { sameFailNote(data, better, edit, [{}]); assert.equal(sameFailNote(data, better, look, [{ content: i % 3 ? out(i) : 'PASS walk\nPASS car' }]), null, 'it passed in between'); }
+  assert.equal(failedChecks('The build failed to start.\nno list here'), null);
+  for (const n of [3, 9]) assert.deepEqual([...(failedChecks(`not ok ${n} - a car drives\nok 4 - b`) || [])], ['a car drives']);
+});

@@ -29,6 +29,22 @@ function asWords(item) {
   return typeof item.description === 'string' && item.description.trim() ? `${name.trim()}: ${item.description.trim()}` : name.trim();
 }
 
+/** A step of a path written like a call of its own ({ action: 'press', key: 'w', seconds: 2 }), in the words the tool reads. */
+function asStep(step) {
+  if (!step || typeof step !== 'object' || Array.isArray(step) || typeof step.action !== 'string') return step;
+  const { action, target = step.selector, key, seconds, url } = step, value = step.value ?? step.text;
+  switch (action.toLowerCase()) {
+    case 'press': return key ? (Number(seconds) > 0 ? `hold ${key} ${seconds}` : `press ${key}`) : step;
+    case 'hold': return key ? `hold ${key} ${Number(seconds) > 0 ? seconds : 1}` : step;
+    case 'wait': return `wait ${Number(seconds) > 0 ? seconds : 1}`;
+    case 'click': case 'check': return target ? `${action.toLowerCase()} ${target}` : step;
+    case 'fill': case 'select': return target && value != null ? `${action.toLowerCase()} ${target} = ${value}` : step;
+    case 'open': return url ? `open ${url}` : step;
+    case 'reload': return 'reload';
+    default: return step;
+  }
+}
+
 function repairValue(value, schema) {
   if (schema.type === 'integer' && typeof value === 'string' && /^\s*-?\d+(?:\.0+)?\s*$/.test(value)) return parseInt(value, 10);
   if (schema.type === 'boolean' && typeof value === 'string' && /^\s*(?:true|false)\s*$/i.test(value)) return value.trim().toLowerCase() === 'true';
@@ -58,6 +74,17 @@ function repairInput(input, schema) {
     if (given.length !== 1) continue; // two candidates: nobody knows which one is meant
     input[name] = input[given[0]];
     delete input[given[0]];
+  }
+  // One edit sent to the tool for several, in the shape of edit_file.
+  if (props.edits && !props.old_string && input.edits == null && typeof input.old_string === 'string' && typeof input.new_string === 'string') {
+    input.edits = [{ old_string: input.old_string, new_string: input.new_string, ...(typeof input.replace_all === 'boolean' ? { replace_all: input.replace_all } : {}) }];
+    delete input.old_string; delete input.new_string; delete input.replace_all;
+  }
+  if (props.steps && props.read && Array.isArray(input.steps)) {
+    // What a step only wants to read belongs to `read`, which is answered after every step.
+    const reads = input.steps.filter((x) => x && typeof x === 'object' && x.action === 'read'), wanted = reads.flatMap((x) => x.read || x.target || []).filter((x) => typeof x === 'string');
+    if (reads.length && reads.length < input.steps.length) { input.steps = input.steps.filter((x) => !reads.includes(x)); if (wanted.length && (input.read == null || Array.isArray(input.read))) input.read = [...new Set([...(input.read || []), ...wanted])]; }
+    input.steps = input.steps.map(asStep);
   }
   // A new plan whose steps all come without a status: nothing of it is done yet.
   if (props.todos && Array.isArray(input.todos) && input.todos.length && input.todos.every((t) => t && typeof t === 'object' && typeof t.content === 'string' && t.status == null)) {

@@ -180,10 +180,11 @@ const REPAIR = /^make\b[^.!?\n]*\b(?:work|pass)\b/i;
 function inferTaskCategory(prompt = '') {
   const p = String(prompt || '').replace(NOT_WANTED, '$1 ').replace(/\b(?:not|isn['’]t) an? (?:bug|error)\b/gi, 'fine').replace(TROUBLE_NAMES, 'item')
     .replace(/\bno (?:errors?|bugs?|crash(?:es)?)\b(?=[^.!?\n]*\b(?:should|must|may)\b)/gi, 'nothing').replace(/^[\s,.;:!]+/, '').trim();
-  const asks = p.replace(POLITE, '');
+  // "MASTER PROMPT: CREATE ...": a title before the order. "Bug: create account fails" keeps its word.
+  const asks = p.replace(/^(?![^\n:]*\b(?:bugs?|errors?|issues?|problems?|crash\w*|fail\w*|fix|broken|somossa)\b)[^\n:]{2,40}:\s*(?=\S)/i, (title) => (MAKES.test(p.slice(title.length)) ? '' : title)).replace(POLITE, '');
   if (WRITES_TESTS.test(asks) || /^test (?:the|my|this|it|if|whether|that)\b/i.test(asks)) return 'test';
   // "Make the login work again" is a repair; "add a page that is not shown to guests" is new work.
-  if (MAKES.test(asks) && !REPAIR.test(asks) && !/\b(?:and|then|also)\s+(?:please\s+)?fix\b|[.!?\n]\s*(?:please\s+)?fix\b/i.test(asks)) return 'feature';
+  if (MAKES.test(asks) && !REPAIR.test(asks) && !/\b(?:and|then|also)\s+(?:please\s+)?fix\b|[.!?\n]\s*(?:please\s+)?fix\b/i.test(asks.slice(0, 600))) return 'feature'; // far down in a long order "fix" is one point of the work
   if (/^(?:how (?:do|can|should|would) (?:i|we|you)|explain|describe)\b/i.test(asks) && !/\b(?:fix|solve|repair|debug)\b/i.test(asks)) return 'question';
   const low = p.toLowerCase();
   if (/\b(bug|fix|broken|crash|error|fail|regression|thik koro|thik kor|kaj kore na|kaj korche na|vul|bhul|somossa|nosto)\b/i.test(p)

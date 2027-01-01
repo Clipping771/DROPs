@@ -17,13 +17,13 @@ const PLAIN = /\.(?:jpg|png|exr|hdr|fbx|gltf|bin)$/;
 const DEF = {
   name: 'free_asset',
   description: `Ready-made realistic 3D models, surface textures and skies (Poly Haven, CC0: free for any use). Use it for games and 3D scenes before you model anything yourself: props, furniture, plants, rocks, walls, ground, light from the sky.
-Actions: search {kind, query} lists what is there, with real size and triangles; get {id, size?, folder?} saves one with all its pictures into the project; remove {ids} takes away the ones the scene does not need, all in one call. Search with one or two plain English words ("street lamp", "brick wall", "night city"), try another word when nothing fits. What the scene is about (its hero, its place) may not be there: build that yourself.`,
+Actions: search {kind, query} lists what is there, with real size and triangles; get {ids, size?, folder?} saves up to 8 with all their pictures into the project; remove {ids} takes away the ones the scene does not need, all in one call. Search with one or two plain English words ("street lamp", "brick wall", "night city"), try another word when nothing fits. What the scene is about (its hero, its place) may not be there: build that yourself.`,
   input_schema: { type: 'object', properties: {
     action: { type: 'string', enum: ['search', 'get', 'remove'] },
     kind: { type: 'string', enum: Object.keys(KINDS), description: 'For search: model, texture (wall, ground, cloth ...) or sky (light and background)' },
     query: { type: 'string' },
-    id: { type: 'string', description: 'For get: the id from the search' },
-    ids: { type: 'array', items: { type: 'string' }, description: 'For remove: the folders of the assets' },
+    id: { type: 'string', description: 'For get: one id from the search' },
+    ids: { type: 'array', items: { type: 'string' }, description: 'For get: ids from the search, all in one call. For remove: the folders of the assets' },
     size: { type: 'string', enum: SIZES, description: 'Of the pictures. Default 1k for models, 2k for textures and skies' },
     folder: { type: 'string', description: 'Default Assets/FreeAssets in a Unity project, else assets' },
   }, required: ['action'] },
@@ -160,6 +160,32 @@ async function plan(root, input, { get = real, signal, resolve } = /** @type {an
   return { id, kind, size, unity, folder, bytes, need, there, before };
 }
 
+const AT_ONCE = 8;
+/** Several ids in one call, the way a model asks: what can be had is planned, and what cannot is named with its reason. */
+async function planMany(root, input, opts) {
+  const asked = [...new Set([...(Array.isArray(input.ids) ? input.ids : String(input.ids || '').split(/[\s,]+/)), input.id].map((x) => String(x || '').trim()).filter(Boolean))];
+  if (asked.length < 2) { const p = await plan(root, { ...input, id: asked[0] }, opts); return { all: [p], failed: [] }; }
+  const all = [], failed = asked.slice(AT_ONCE).map((id) => `${id}: at most ${AT_ONCE} in one call`); let bytes = 0, first = null;
+  for (const id of asked.slice(0, AT_ONCE)) {
+    try {
+      const p = await plan(root, { ...input, id }, opts);
+      if (!p.there && p.before.bytes + bytes + p.bytes > SCENE_MAX) throw new Error('too much for one scene together with the others');
+      if (!p.there) { p.before = { ...p.before, ids: [...p.before.ids, ...all.filter((x) => !x.there).map((x) => x.id)] }; bytes += p.bytes; }
+      all.push(p);
+    } catch (e) { if (opts?.signal?.aborted) throw e; first ||= e; failed.push(`${id}: ${/** @type {Error} */ (e).message}`); }
+  }
+  if (!all.length) throw first;
+  return { all, failed };
+}
+async function saveMany({ all, failed }, opts) {
+  const said = [], lost = [...failed];
+  for (const p of all) {
+    try { said.push(await save(p, opts)); } catch (e) { if (opts?.signal?.aborted || all.length === 1) throw e; lost.push(`${p.id}: ${/** @type {Error} */ (e).message}`); }
+  }
+  if (!said.length) throw new Error(`Nothing was saved. ${lost.join('; ')}`);
+  return said.join('\n\n') + (lost.length ? `\n\nNot saved: ${lost.join('; ')}` : '');
+}
+
 async function save(p, { get = real, signal, resolve, snapshot } = /** @type {any} */ ({})) {
   if (p.there) return `${p.id} is already in ${p.folder}, nothing was downloaded. Use it from there.`;
   // All first, then written: a lost connection leaves no half model behind.
@@ -243,4 +269,4 @@ async function remove(p, { signal } = /** @type {any} */ ({})) {
   return `Removed ${gone.length} asset${gone.length === 1 ? '' : 's'}: ${gone.join(', ')}. ${gathered(path.dirname(p.go[0].dir)).ids.length} are left in ${p.folder}. "get" brings one back.${kept.length ? `\nStayed:\n- ${kept.join('\n- ')}` : ''}`;
 }
 
-module.exports = { DEF, fetched, planRemove, remove, search, plan, save, rank, filesOf, checked, isUnity };
+module.exports = { planMany, saveMany, DEF, fetched, planRemove, remove, search, plan, save, rank, filesOf, checked, isUnity };

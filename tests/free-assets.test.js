@@ -89,6 +89,17 @@ test('what is there is not downloaded again, and gathering without end is told t
   await assert.rejects(assets.plan(root, { id: 'dusk' }, opts), /too much for one scene/);
 });
 
+// In a real run a game asked for road, grass and sand in one call, four times, was told "get needs the id", and stayed without any.
+test('several assets come in one call, and what is not there is named', async (t) => {
+  const { root, opts } = folder(t), p = await assets.planMany(root, { action: 'get', ids: ['mud', 'nothing_here', 'dusk'], size: '2k' }, opts);
+  assert.deepEqual(p.all.map((x) => x.id), ['mud', 'dusk']);
+  const said = await assets.saveMany(p, opts); assert.match(said, /Saved mud/); assert.match(said, /Saved dusk/); assert.match(said, /Not saved: nothing_here: There is no asset/);
+  assert.ok(fs.existsSync(path.join(root, 'assets/mud')) && fs.existsSync(path.join(root, 'assets/dusk')));
+  for (const input of [{ id: 'dusk' }, { ids: ['dusk'] }, { ids: 'dusk' }]) assert.deepEqual((await assets.planMany(root, input, opts)).all.map((x) => x.id), ['dusk']);
+  await assert.rejects(assets.planMany(root, {}, opts), /get needs the id/); await assert.rejects(assets.planMany(root, { ids: ['a b', '../x'] }, opts), /get needs the id/);
+  const many = await assets.planMany(root, { ids: ['mud', 'dusk', ...Array.from({ length: 9 }, (_, i) => `x${i}x`)] }, opts); assert.ok(many.failed.some((x) => /at most 8/.test(x)));
+});
+
 test('assets the scene does not need go away in one call, but only the library\'s own unchanged files', async (t) => {
   const { root, opts } = folder(t, true), at = (/** @type {string} */ id) => path.join(root, 'Assets/FreeAssets', id);
   const sizes = structuredClone(FILES), walk = (/** @type {any} */ o) => { if (o?.url) o.size = body(o.url).length; for (const v of Object.values(o || {})) if (v && typeof v === 'object') walk(v); };
@@ -143,7 +154,7 @@ test('delete_file takes away an old folder without a single file in it, and one 
 });
 
 test('a small model has the tool at hand with Blender or Unity connected, or in a Unity project, and not in other work', (t) => {
-  const names = (/** @type {any} */ mcp, model = 'ollama:qwen3:4b', projectDir = os.tmpdir()) => new AgentSession(/** @type {any} */ ({ id: 'a', projectDir, messages: [], turns: [], mode: 'ask' }), /** @type {any} */ ({ send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'k', getProviderKey: () => 'k', mcp })).toolDefs(model).map((d) => d.name);
+  const names = (/** @type {any} */ mcp, model = 'ollama:qwen3:4b', projectDir = os.tmpdir(), goal = '') => new AgentSession(/** @type {any} */ ({ id: 'a', projectDir, messages: [], turns: [], mode: 'ask', ...(goal ? { lastUserGoal: { text: goal } } : {}) }), /** @type {any} */ ({ send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'k', getProviderKey: () => 'k', mcp })).toolDefs(model).map((d) => d.name);
   const with3d = { servers: new Map([['Blender', { status: 'connected', tools: [] }]]), toolDefs: () => [], resourceServers: () => [] };
   assert.ok(names(with3d).includes('free_asset'));
   assert.ok(names(with3d, 'claude-opus-5-6').includes('free_asset'));
@@ -152,4 +163,8 @@ test('a small model has the tool at hand with Blender or Unity connected, or in 
   assert.ok(names(undefined, undefined, folder(t, true).root).includes('free_asset'));
   const plain = folder(t).root;
   assert.ok(!names(undefined, undefined, plain).includes('free_asset'));
+  // A game for the browser: a real run hid the tool, and the model took toy-like models from a web page.
+  assert.ok(names(undefined, undefined, plain, 'CREATE A GTA-STYLE 3D OPEN-WORLD GAME').includes('free_asset'));
+  assert.ok(names(undefined, undefined, plain, 'A three.js page with free models').includes('free_asset'));
+  assert.ok(!names(undefined, undefined, plain, 'Make a memory game').includes('free_asset') && !names(undefined, undefined, plain, 'A 3D button for the page').includes('free_asset'));
 });

@@ -299,37 +299,25 @@ function extractDocSummary(content, rel) {
   };
 }
 
+/** DROPs was closed in the middle of a turn: the turn ends with the same card as every other one. */
 function renderCrashRecoveryBanner(v) {
-  v?.el?.querySelectorAll('.crash-recovery-banner')?.forEach((x) => x.remove());
-  const ar = v?.data?.activeRun;
-  if (!v || !ar || ar.status !== 'running' || v.busy) return;
-  const ban = h('div', 'crash-recovery-banner');
-  const doneCount = Array.isArray(ar.completedTools) ? ar.completedTools.length : 0;
-  const approvals = Object.values(ar.approvals || {});
-  ban.innerHTML = `
-    <div class="crb-body">
-      <strong>Previous run interrupted mid-turn</strong>
-      <span class="muted">Task: "${esc((ar.userText || '').slice(0, 100))}" (${doneCount} tool step${doneCount === 1 ? '' : 's'} completed)</span>
-      ${approvals.length ? `<span class="muted">Approval expired when the app stopped: ${esc(approvals[0].summary || approvals[0].title)}. Resume to let DROPs request approval again.</span>` : ''}
-    </div>
-    <div class="crb-acts">
-      <button type="button" class="btn primary sm crb-resume">Resume</button>
-      <button type="button" class="btn ghost sm crb-dismiss">Dismiss</button>
-    </div>
-  `;
-  $('.crb-resume', ban).onclick = async () => {
-    ban.remove();
-    v.data.activeRun = null;
-    await api?.clearActiveRun?.(v.id).catch(() => {});
-    const summary = (ar.completedTools || []).map((t) => `- ${t.name}${t.summary ? `: ${t.summary}` : ''}`).join('\n');
-    sendText(`Resume the interrupted task: "${ar.userText || ''}".${summary ? `\nCompleted before interruption:\n${summary}` : ''}`);
-  };
-  $('.crb-dismiss', ban).onclick = async () => {
-    ban.remove();
-    v.data.activeRun = null;
-    await api?.clearActiveRun?.(v.id).catch(() => {});
-  };
-  v.el.prepend(ban);
+  const ar = v?.data?.activeRun, old = v?.el?.querySelector('.result-card.is-interrupted');
+  const cut = ar?.status === 'running' && !v.busy;
+  if (old && cut && old._run === ar && old === v.el.lastElementChild) return;
+  old?.remove();
+  if (!cut) return;
+  const todos = v.data.todos || [], steps = todos.filter((x) => x.status !== 'completed'), next = steps.find((x) => x.status === 'in_progress') || steps[0];
+  const ask = Object.values(ar.approvals || {})[0];
+  const card = resultCard(v, {
+    state: 'interrupted', files: Object.keys(v.data.turns?.at(-1)?.files || {}).length, steps: ar.completedTools?.length || 0,
+    open: ask ? [`It waited for your approval: ${ask.summary || ask.title}. Continue, and DROPs asks again`] : [],
+    ...(next ? { left: { done: todos.length - steps.length, total: todos.length, next: String(next.content).slice(0, 120) } } : {}),
+  }, null, true);
+  card._run = ar;
+  // The saved chat calls this "Stopped by you". It was not the user, and the card says what happened.
+  const note = v.el.lastElementChild;
+  if (note?.matches('.notice') && note.textContent.trim() === 'Stopped by you') note.remove();
+  place(v, card);
 }
 
 function renderGhostPrediction(v, pred) {

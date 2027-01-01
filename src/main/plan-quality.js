@@ -10,7 +10,7 @@ const { isRequirementId } = require('./spec-file');
 
 const MAX_STEP_FILES = 8;
 const MAX_STEP_PARTS = 4;
-const MAX_ASKS = 30;
+const MAX_ASKS = 250; // the order of a whole game has about 200 points; 30 was only its city
 const REQUIREMENT_CHECK = /^Run\s+check_requirement\s+for\s+[a-z0-9_-]+$/i;
 // Always succeed, whatever the step did.
 const EMPTY_CHECK = /^(?:echo\b[^&|;]*|true|exit(?:\s+0)?|ls|dir|pwd|cd(?:\s+\S+)?)$/i;
@@ -36,24 +36,42 @@ function stepParts(content) {
 const LIST_ITEM = /^\s*(?:[-*•]|\(?(?:(?:\d|[০-৯]){1,2}|[a-z])[.)।])\s+(.+)$/iu;
 // What the work must not do or use, in English, Banglish and Bangla.
 const FORBIDS = /\b(?:do not|don['’]t|must not|mustn['’]t|should not|shouldn['’]t|cannot use|never|without|avoid|no (?:new |extra |other |external )?(?:librar\w+|framework\w*|dependenc\w+|package\w*|login|ads?|cdn|build step))\b|\b(?:kor|use kor|rakh|di|dekha|bodla|add kor|chho|cho)(?:ba|be|o|bo|io|iyo|bi|en|a jabe)? na\b|\b(?:lagbe|thakbe|jabe|hobe) na\b|\b(?:chhara|chara)\b|\bonno (?:kichu|kothao|kono)\b.*\bna\b|\b(?:thik|same|ager moto|jemon ache temon) (?:rakh|thak)\w*|(?:কর|রাখ|দি|দেখা|বদলা)[\p{L}\p{M}]* না(?![\p{L}\p{M}])|(?:লাগবে|থাকবে|যাবে|হবে) না(?![\p{L}\p{M}])|ছাড়া/iu;
-const withoutCode = (text) => String(text || '').normalize('NFC').replace(/```[\s\S]*?(?:```|$)/g, '\n');
+const withoutCode = (text) => String(text || '').normalize('NFC').replace(/\r\n?/g, '\n').replace(/```[\s\S]*?(?:```|$)/g, '\n');
 const listItem = (line) => line.match(LIST_ITEM)?.[1]?.replace(/[*_`]/g, '').trim() || '';
+
+/** Every line with its point and the heading it stands under: "NPCs should:", "DO NOT:". The heading says who or what is meant. */
+function outline(text) {
+  let head = '';
+  return withoutCode(text).split('\n').map((line) => {
+    const item = listItem(line);
+    if (!item && line.trim()) head = /:\s*$/.test(line) ? line.replace(/[*_`#]/g, '').trim() : '';
+    else if (/^\s*\(?\d{1,2}[.)]\s/.test(line) && !/:\s*$/.test(head)) head = '';
+    return { line, item, head };
+  });
+}
+const under = (head) => FORBIDS.test(head) || /\b(?:should|must|can|may|will)\s*:$/i.test(head);
+
+/** The numbered parts of a long request ("4. VEHICLE SYSTEM" with its own points below); [] when the numbers are the points themselves. */
+function requestSections(text) {
+  const lines = outline(text).filter((x) => x.line.trim()), numbered = (x) => /^\s*\d{1,2}[.)]\s/.test(x.line);
+  const found = lines.filter((x, i) => numbered(x) && lines[i + 1] && !numbered(lines[i + 1])).map((x) => x.item.slice(0, 160));
+  return found.length >= 3 ? found : [];
+}
 
 /** The separate things a request lists ("- dark mode", "2. export to PDF"). A request without a list has none. */
 function requestAsks(text) {
   const asks = [];
-  for (const line of withoutCode(text).split('\n')) {
-    const item = listItem(line);
+  for (const { item, head } of outline(text)) {
     // A prohibition ("Do not add a login") is a limit on every step, not a step: requestLimits keeps it.
-    if (item.length > 2 && !/^(?:do not|don['’]t|never|no|avoid)\b/i.test(item)) asks.push(item.slice(0, 160));
+    if (item.length > 2 && !FORBIDS.test(head) && !/^(?:do not|don['’]t|never|no|avoid)\b/i.test(item)) asks.push(item.slice(0, 160));
   }
   return asks.length > 1 ? [...new Set(asks)].slice(0, MAX_ASKS) : [];
 }
 
 /** What the user ruled out ("Do not use any library", "login lagbe na"), sentence by sentence, in their own words. */
 function requestLimits(text) {
-  const sentences = withoutCode(text).split('\n').flatMap((line) => (listItem(line) || line).split(/(?<=[.!?।])\s+/));
-  return [...new Set(sentences.map((x) => x.trim()).filter((x) => x.length > 5 && !/\?$/.test(x) && FORBIDS.test(x.replace(/\bkaj koro na\b/gi, ''))).map((x) => x.slice(0, 200)))].slice(0, 15);
+  const sentences = outline(text).flatMap(({ line, item, head }) => (item && under(head) ? [`${head} ${item}`] : (item || line).split(/(?<=[.!?।])\s+/))).filter((x) => !/^[^.!?]{0,60}:\s*$/.test(x));
+  return [...new Set(sentences.map((x) => x.trim()).filter((x) => x.length > 5 && !/\?$/.test(x) && FORBIDS.test(x.replace(/\bkaj koro na\b/gi, ''))).map((x) => x.slice(0, 200)))].slice(0, 30);
 }
 
 const HAS_PARTS = /\b(?:app|application|site|website|webpage|page|dashboard|game|tool|system|program|shop|store|blog|editor|extension|bot)\b[^,:]{0,40}?(?:\b(?:with|including|includes|featuring|that has|which has)\b|:)\s*(.+)$/i;
@@ -191,4 +209,4 @@ function carryFinished(tasks, { previous, underway }, maxTasks) {
   return left.slice(0, Math.max(0, maxTasks - tasks.length)).map((task) => ({ ...task, dependsOn: [] }));
 }
 
-module.exports = { requestLimits, inlineParts, listItem, unseenAsks, planProblems, requestAsks, carryFinished, checkable, stepParts };
+module.exports = { requestLimits, requestSections, inlineParts, listItem, unseenAsks, planProblems, requestAsks, carryFinished, checkable, stepParts };

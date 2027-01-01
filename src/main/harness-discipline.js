@@ -700,4 +700,69 @@ function endlessReadingNote(data, run, uses, now = Date.now()) {
   return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${steps} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
 }
 
-module.exports = { canUseImages, endlessReadingNote, runningDevUrl, noteMcpWork, mcpLookArgs, pickMcpLook, mcpLookMessage, isLookTool, screenStats, savedPictures, designFindings, needsPlan, goesOn, planGate, planLateNote, tickPassedCheck, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };
+const HUNTS = new Set(['web_search', 'fetch_url', 'free_asset']);
+const HUNT_AFTER = 20, HUNT_NOTES = 3, BEHIND_AFTER = 12, UNRUN_FILES = 4, UNRUN_CHARS = 25_000, CODE_FILE = /\.(?:[cm]?[jt]sx?|py|cs|java|kt|go|rs|php|rb|html?|vue|svelte)$/i;
+/**
+ * Ways a long job goes astray, seen in real runs: 64 pages were opened in ten minutes to find free models, with 70 of them
+ * already on the disk and no line of the game written; 2,000 lines of a game were written in nine files before it was started
+ * once, and the plan still said "step 3 of 10" when the work of steps 4 to 8 was written. Advice only, nothing is refused.
+ */
+function driftNote(data, run, uses) {
+  if (!run || run.light || /^(?:plan|architect|review)$/.test(String(data.mode || ''))) return null;
+  const todos = data.todos || [], open = todos.find((x) => x.status === 'in_progress') || todos.find((x) => x.status === 'pending'), notes = [];
+  const drift = run.drift ||= { plan: '', steps: 0, files: new Set(), chars: 0, ran: false, told: false };
+  const plan = todos.map((x) => `${x.content}:${x.status}`).join('|');
+  if (plan !== drift.plan) { drift.plan = plan; drift.steps = 0; } else if (uses.some((u) => EDIT_TOOLS.has(u.name))) drift.steps++;
+  if (open && drift.steps && drift.steps % BEHIND_AFTER === 0 && uses.some((u) => EDIT_TOOLS.has(u.name))) {
+    notes.push(`[DROPs plan] ${drift.steps} steps changed files, but the plan still says "${String(open.content || '').slice(0, 120)}". The user reads it to see how far the work is. Send todo_write together with your next call: what is done completed, what you are at in_progress.`);
+  }
+  if (run.ranBehaviorCheck || uses.some((u) => ['browser', 'start_process', 'verify_build'].includes(u.name))) drift.ran = true;
+  for (const u of uses) if (u.name === 'write_file' && CODE_FILE.test(String(u.input?.path || ''))) { drift.files.add(u.input.path); drift.chars += String(u.input.content || '').length; }
+  if (uses.some((u) => EDIT_TOOLS.has(u.name) && CODE_FILE.test(String(u.input?.path || '')))) drift.hunt = 0;
+  else drift.hunt = (drift.hunt || 0) + uses.filter((u) => HUNTS.has(u.name) || (['shell', 'powershell'].includes(u.name) && /\b(?:curl|wget|iwr|Invoke-WebRequest)\b/i.test(String(u.input?.command || '')))).length;
+  if (run.planRequired && open && drift.hunt >= HUNT_AFTER && (drift.huntNotes || 0) < HUNT_NOTES) {
+    drift.hunt = 0; drift.huntNotes = (drift.huntNotes || 0) + 1;
+    const have = require('./code-outline').assetsOutline(data, 1200);
+    notes.push(`[DROPs] ${HUNT_AFTER} searches and downloads in a row, and nothing was built with them. Stop searching now and build the next step of the plan with what is there${have ? '' : ' and with simple shapes of your own'}. What is still missing gets a simple stand-in made in code; a better file can take its place at the end.${have ? `\n${have}` : ''}`);
+  }
+  if (!drift.ran && !drift.told && drift.files.size >= UNRUN_FILES && drift.chars >= UNRUN_CHARS) {
+    drift.told = true;
+    notes.push(`[DROPs] ${drift.files.size} files are written and nothing was started yet. Before the next part, connect what is there to the smallest version that starts, run it and use it once. Then add one part at a time and try each one: a mistake is found at once instead of under everything else.`);
+  }
+  return notes.length ? notes.join('\n\n') : null;
+}
+
+const FAILED_LINE = /^\s*(?:\[?(?:FAIL(?:ED)?|BAD)\b[\]:]?|not ok\b|[\u2717\u2718\u2716\u2715\u274c])\s*(.+)$/iu, SAME_FAILS = 4;
+/** The checks that a result names as failed, without the numbers, which differ from run to run; null when it holds no list of checks. */
+function failedChecks(text) {
+  const lines = String(text || '').split('\n'), failed = lines.map((l) => FAILED_LINE.exec(l)?.[1]).filter(Boolean);
+  if (!failed.length && !lines.some((l) => /^\s*(?:\[?(?:PASS(?:ED)?|OK)\b|ok \d|[\u2713\u2714\u2705])/iu.test(l))) return null;
+  return new Set(failed.map((l) => l.replace(/^\d+\s*-\s*/, '').split(/\s[\u2014\u2013-]\s|: /)[0].replace(/[\d.]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 80)).filter(Boolean));
+}
+/**
+ * The same checks fail again and again. In a real run a game's own test said "walk moves player: 0.0m" for 20 minutes, while
+ * the model went on rewriting the test. Counted over the checks that were run, told every fourth time.
+ */
+function sameFailNote(data, run, uses, results) {
+  if (!run || /^(?:plan|architect|review)$/.test(String(data.mode || ''))) return null;
+  const seen = run.sameFails ||= { counts: new Map(), edits: new Map() };
+  for (const u of uses) if (EDIT_TOOLS.has(u.name) && u.input?.path) seen.edits.set(u.input.path, (seen.edits.get(u.input.path) || 0) + 1);
+  let stuck = [];
+  uses.forEach((u, i) => {
+    if (!['browser', 'shell', 'powershell', 'verify_build', 'process_output'].includes(u.name)) return;
+    const c = results[i]?.content, now = failedChecks(typeof c === 'string' ? c : (c || []).map((x) => x?.text || '').join('\n'));
+    if (!now) return;
+    // Another look at a page on which nothing was changed is the same check, not a further one.
+    if (!seen.edits.size) return;
+    const before = seen.counts; seen.counts = new Map([...now].map((x) => [x, (before.get(x) || 0) + 1]));
+    const last = [...seen.edits].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([f]) => f); seen.edits = new Map();
+    (seen.files ||= []).push(...last);
+    const hit = [...seen.counts].filter(([, n]) => n % SAME_FAILS === 0);
+    if (hit.length) stuck = hit;
+  });
+  if (!stuck.length) return null;
+  const files = [...new Set(seen.files)].slice(-4); seen.files = [];
+  return `[DROPs] ${stuck[0][1]} checks in a row, with changes between them, and still failed: ${stuck.slice(0, 4).map(([x]) => `"${x}"`).join(', ')}. Changed in between: ${files.join(', ')}. So the cause is somewhere else. Leave the test as it is. Take the first of these, follow the value it measures through the program itself, from the input to the line that should change it, and print it at each place in ONE run: the first place where it is wrong is the cause. Look also at what puts it back afterwards (a collision, a limit, a reset) and at where it starts.`;
+}
+
+module.exports = { failedChecks, sameFailNote, driftNote, canUseImages, endlessReadingNote, runningDevUrl, noteMcpWork, mcpLookArgs, pickMcpLook, mcpLookMessage, isLookTool, screenStats, savedPictures, designFindings, needsPlan, goesOn, planGate, planLateNote, tickPassedCheck, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };

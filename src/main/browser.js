@@ -5,6 +5,7 @@
 const fs = require('fs');
 // playwright-core is large (~0.8 s to load); require it on first use so app start-up stays fast.
 let pw = null, _pwTried = false;
+const MAX_WAIT_MS = 60_000;
 function pwLoad() {
   if (!_pwTried) { _pwTried = true; try { pw = require('playwright-core'); } catch { pw = null; } }
   return pw;
@@ -356,6 +357,7 @@ class BrowserSession {
       // Saved sign-ins that the browser refuses must not stop it from opening.
       this.context = await this.browser.newContext(saved.state ? { ...options, storageState: saved.state } : options)
         .catch((e) => { if (!saved.state) throw e; return this.browser.newContext(options); });
+      await this.context.addInitScript(require('./scene-eye').listen);
       if (phone) {
         await this.context.addInitScript(({ platform, major, fullVersion }) => {
           try {
@@ -1066,6 +1068,7 @@ async function snapshot(page, s, { full = false } = {}) {
     info.noViewport && !s.viewportTold && (s.viewportTold = true) ? 'Note: no <meta name="viewport">, so a phone shows this page zoomed out and tiny.' : '',
     info.layoutIssues?.length ? `Layout issues: ${info.layoutIssues.join('; ')}.` : '',
     info.dupes?.length ? `Duplicate test ids (the same id in different places, e.g. a desktop and a mobile menu): ${info.dupes.join(', ')}. Automated tests that look for one of these will fail: render each once, or give the copies different ids.` : '',
+    (await require('./scene-eye').look(page)).line,
     events.length ? `Problems since the last step:\n- ${events.slice(0, 12).join('\n- ')}` : 'Problems since the last step: none',
     api.length ? `API calls since the last step: ${api.slice(-10).join('; ')}` : '',
     `Interactive elements (${info.items.length}):\n${info.items.map((i) => '- ' + i).join('\n') || '(none)'}`,
@@ -1602,7 +1605,15 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         let blank = false; // Enter in an empty field does nothing on a good page
         const isBlank = (n) => 'value' in n && !/^(submit|button|checkbox|radio)$/.test(n.type) && !String(n.value).trim();
         if (input.target) { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Press ' + (input.key || 'Enter')); blank = await el.evaluate(isBlank, null, { timeout: 2000 }).catch(() => false); await el.press(input.key || 'Enter'); }
-        else { emitCursor(true, 'Press ' + (input.key || 'Enter'), 0.5, 0.5); await page.keyboard.press(input.key || 'Enter'); }
+        else {
+          emitCursor(true, 'Press ' + (input.key || 'Enter'), 0.5, 0.5);
+          // A game moves while a key is down: a tap of no length moved a player by nothing, and the model took the keyboard for broken.
+          const eye = require('./scene-eye'), from = await eye.where(page), asked = Number(input.seconds) > 0 ? Math.min(Number(input.seconds), 10) : 0;
+          const ms = asked ? asked * 1000 : from && /^(?:[wasd]|Arrow\w+|Key[WASD])$/i.test(input.key || '') ? 250 : 0;
+          if (ms) { await page.keyboard.down(input.key || 'Enter'); try { await require('node:timers/promises').setTimeout(ms, undefined, { signal }); } finally { await page.keyboard.up(input.key || 'Enter').catch(() => {}); } } else await page.keyboard.press(input.key || 'Enter');
+          const moved = from && ms ? eye.apart(from, await eye.where(page)) : null;
+          if (moved != null) s.waited = `"${input.key}" was held for ${ms / 1000} seconds; the camera of the 3D scene moved ${moved} units.${asked ? '' : ' Give `seconds` (up to 10) to hold it longer.'}`;
+        }
         const same = await afterInteract(before);
         s.expectsChange = !blank;
         s.unchanged = /^(Enter|NumpadEnter)$/.test(input.key || 'Enter') && same;
@@ -1610,8 +1621,13 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
       }
       case 'wait': {
         emitCursor(true, input.target ? 'Waiting for ' + input.target : 'Waiting on page', 0.5, 0.45);
-        if (input.target) await (await locate(page, input.target, 'click', true)).waitFor({ state: 'visible', timeout: Math.min((input.seconds || 10) * 1000, 30000) });
-        else await require('node:timers/promises').setTimeout(Math.min((input.seconds || 2) * 1000, 15000), undefined, { signal });
+        if (input.target) await (await locate(page, input.target, 'click', true)).waitFor({ state: 'visible', timeout: Math.min((input.seconds || 10) * 1000, MAX_WAIT_MS) });
+        else {
+          // It used to come back after 15 seconds and say nothing: a model that asked for 90 took a running test for a stuck one, 24 times in one job.
+          const ms = Math.min((Number(input.seconds) || 2) * 1000, MAX_WAIT_MS);
+          await require('node:timers/promises').setTimeout(ms, undefined, { signal });
+          if (ms >= 15_000) s.waited = `Waited ${ms / 1000} seconds${Number(input.seconds) * 1000 > ms ? ` (the most for one call, not ${input.seconds})` : ''}. When the page says something at the end, give these words as \`target\` instead: the wait then ends the moment they appear.`;
+        }
         break;
       }
       case 'back': emitCursor(true, 'Going back', 0.45, 0.45); await page.goBack().catch(() => {}); await settle(); break;
@@ -2011,8 +2027,10 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
     s.playHinted = true;
     together = 'Tip: do the rest of this path in ONE call: action "play" with steps such as ["fill Name = Ana", "select Size = Large", "click Save", "read #total"].';
   }
+  const waited = s.waited || ''; s.waited = '';
   const extra = [
     usedOther,
+    waited,
     deviceLine,
     popupLine,
     unchanged ? 'Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.'

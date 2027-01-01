@@ -1,0 +1,145 @@
+'use strict';
+// What a picture does not say about a 3D page, measured inside it. In a real run a game was "looked at" a dozen times while
+// its camera pointed away from the player: nobody saw that nobody was there. three.js announces every renderer to its own
+// developer tools; DROPs listens there, so the page needs no change.
+
+/** Runs in the page before its own scripts. */
+function listen() {
+  if (typeof globalThis.__THREE_DEVTOOLS__ !== 'undefined') return;
+  const eye = { renderer: null, scene: null, camera: null, frames: 0, last: 0, steps: [] };
+  const hub = new EventTarget();
+  Object.defineProperty(globalThis, '__THREE_DEVTOOLS__', { value: hub, configurable: true });
+  Object.defineProperty(globalThis, '__dropsEye', { value: eye, configurable: true });
+  const at = (o) => { const m = o.matrixWorld.elements; return [m[12], m[13], m[14]]; };
+  const minus = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], long = (v) => Math.hypot(v[0], v[1], v[2]);
+  const solid = (o) => { let n = 0; o.traverseVisible?.((x) => { if (x.isMesh) n++; }); return n; };
+  eye.degrees = (o) => {
+    const m = eye.camera.matrixWorld.elements, to = minus(at(o), at(eye.camera)), d = long(to) || 1;
+    return Math.round(Math.acos(Math.max(-1, Math.min(1, -(m[8] * to[0] + m[9] * to[1] + m[10] * to[2]) / d))) * 57.3);
+  };
+  // What moves along with the camera while the view keeps its direction is what the camera follows.
+  const note = (now) => {
+    const { scene, camera } = eye, m = camera.matrixWorld.elements, view = [m[8], m[9], m[10]], things = new Map();
+    for (const a of scene.children) { const list = a.children.length > 12 && !a.isMesh ? a.children : [a]; for (const o of list) if (o !== camera && !o.isLight && o.matrixWorld) { const q = at(o); if (long(minus(q, at(camera))) < 45) things.set(o, q); } }
+    const before = eye.before, now3 = { cam: at(camera), view, things };
+    eye.before = now3; eye.last = now;
+    if (!before) return;
+    const step = minus(now3.cam, before.cam), size = long(step);
+    if (size < 0.03 || size > 30 || long(minus(view, before.view)) > 0.06) return;
+    const along = new Map(); // what came along in this step: looked at, or looked away from
+    for (const [o, p] of things) {
+      const was = before.things.get(o); if (!was) continue;
+      if (long(minus(minus(p, was), step)) > size * 0.35) continue;
+      along.set(o, eye.degrees(o) > camera.fov * Math.max(1, camera.aspect) * 0.5 + 15);
+    }
+    // Only the last steps count: the camera of a menu flies over the town alone.
+    eye.steps.push({ size, along }); if (eye.steps.length > 10) eye.steps.shift();
+  };
+  eye.solid = solid; eye.at = at;
+  hub.addEventListener('observe', (e) => {
+    const r = /** @type {any} */ (e).detail; if (!r || r.isScene || !('domElement' in r)) return;
+    const hook = () => {
+      const draw = r.render; if (typeof draw !== 'function' || r.__dropsSeen) return;
+      Object.defineProperty(r, '__dropsSeen', { value: true });
+      r.render = function (scene, camera, ...rest) {
+        const out = draw.call(this, scene, camera, ...rest);
+        try {
+          if (camera?.isPerspectiveCamera && scene?.isScene && !r.getRenderTarget?.()) {
+            Object.assign(eye, { renderer: r, scene, camera }); eye.frames++;
+            const now = performance.now(); if (now - eye.last > 120) note(now);
+          }
+        } catch { /* looking never disturbs the page */ }
+        return out;
+      };
+    };
+    hook(); queueMicrotask(hook);
+  });
+}
+
+/** Runs in the page: what was measured so far, or null without a three.js scene. */
+function measured() {
+  const eye = globalThis.__dropsEye; if (!eye?.camera) return null;
+  const info = eye.renderer.info?.render || {}, dist = (o) => { const a = eye.at(o), b = eye.at(eye.camera); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
+  let best = null, moved = 0; const near = new Map(), away = new Map();
+  for (const { size, along } of eye.steps) { moved += size; for (const [o, off] of along) { near.set(o, (near.get(o) || 0) + size); if (off) away.set(o, (away.get(o) || 0) + size); } }
+  if (moved > 0.25) for (const [o, along] of near) {
+    const d = dist(o);
+    // Closer than a step is the viewer's own body or a sky around the camera; far away is nothing one plays with.
+    if (along < moved * 0.6 || d < 1.2 || d > 40 || !o.parent || !eye.solid(o)) continue;
+    if (!best || along - d / 100 > best.score) best = { score: along - d / 100, o, along, d };
+  }
+  return { calls: info.calls || 0, triangles: info.triangles || 0,
+    follows: best ? { name: String(best.o.name || '').slice(0, 40), meters: +best.d.toFixed(1), degrees: eye.degrees(best.o), away: (away.get(best.o) || 0) / best.along } : null };
+}
+
+/** Runs in the page: how much of the picture ends at a wall close by, 0 to 1, or null. Rays against the triangles, as three's own raycaster does it. */
+function walled() {
+  const eye = globalThis.__dropsEye; if (!eye?.camera) return null;
+  const { scene, camera } = eye, NEAR = 15, until = performance.now() + 250, c = camera.matrixWorld.elements, from = [c[12], c[13], c[14]];
+  const high = Math.tan(camera.fov * Math.PI / 360) / (camera.zoom || 1), wide = high * camera.aspect, rays = [];
+  for (const y of [0.1, 0.35, 0.6, 0.85]) for (let i = 0; i < 9; i++) {
+    const a = (i / 4 - 1) * 0.9 * wide, b = y * high, v = [0, 1, 2].map((k) => a * c[k] + b * c[4 + k] - c[8 + k]), l = Math.hypot(...v);
+    rays.push({ d: v.map((n) => n / l), t: Infinity, wall: false });
+  }
+  const meshes = []; scene.traverseVisible((o) => { if (o.isMesh && !o.isSkinnedMesh && o.geometry?.attributes?.position) meshes.push(o); });
+  const times = (a, b) => { const o = new Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) o[j * 4 + i] = a[i] * b[j * 4] + a[4 + i] * b[j * 4 + 1] + a[8 + i] * b[j * 4 + 2] + a[12 + i] * b[j * 4 + 3]; return o; };
+  const put = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+  for (const o of meshes) {
+    const g = o.geometry, p = g.attributes.position, mat = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (!mat || mat.visible === false || mat.side === 1 || (mat.transparent && mat.opacity < 0.6)) continue; // a sky, a marker, glass
+    if (!g.boundingSphere) g.computeBoundingSphere(); const s = g.boundingSphere, count = o.isInstancedMesh ? o.count : 1, index = g.index, n = index ? index.count : p.count;
+    for (let k = 0; k < count; k++) {
+      if (performance.now() > until) return null;
+      const m = o.isInstancedMesh ? times(o.matrixWorld.elements, o.instanceMatrix.array.subarray(k * 16, k * 16 + 16)) : o.matrixWorld.elements;
+      const q = put(m, s.center.x, s.center.y, s.center.z), rad = s.radius * Math.max(Math.hypot(m[0], m[1], m[2]), Math.hypot(m[4], m[5], m[6]), Math.hypot(m[8], m[9], m[10])), to = [q[0] - from[0], q[1] - from[1], q[2] - from[2]], far = Math.hypot(...to);
+      if (far - rad > NEAR) continue;
+      const some = rays.filter(({ d }) => { const along = to[0] * d[0] + to[1] * d[1] + to[2] * d[2]; return along > -rad && far * far - along * along <= rad * rad; });
+      if (!some.length) continue;
+      for (let i = 0; i + 2 < n; i += 3) {
+        if (!(i % 3000) && performance.now() > until) return null;
+        const [a, b, e] = [0, 1, 2].map((j) => { const x = index ? index.getX(i + j) : i + j; return put(m, p.getX(x), p.getY(x), p.getZ(x)); });
+        const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [e[0] - a[0], e[1] - a[1], e[2] - a[2]], f = [from[0] - a[0], from[1] - a[1], from[2] - a[2]];
+        const r = [f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]], up = u[2] * v[0] - u[0] * v[2], flat = Math.hypot(u[1] * v[2] - u[2] * v[1], up, u[0] * v[1] - u[1] * v[0]);
+        for (const ray of some) {
+          const d = ray.d, h = [d[1] * v[2] - d[2] * v[1], d[2] * v[0] - d[0] * v[2], d[0] * v[1] - d[1] * v[0]], det = u[0] * h[0] + u[1] * h[1] + u[2] * h[2];
+          if (Math.abs(det) < 1e-9) continue;
+          const x = (f[0] * h[0] + f[1] * h[1] + f[2] * h[2]) / det; if (x < 0 || x > 1) continue;
+          const y = (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / det; if (y < 0 || x + y > 1) continue;
+          const t = (v[0] * r[0] + v[1] * r[1] + v[2] * r[2]) / det; if (t > (camera.near || 0.1) && t < ray.t) { ray.t = t; ray.wall = Math.abs(up) < 0.5 * flat; }
+        }
+      }
+    }
+  }
+  return rays.filter((x) => x.wall && x.t < NEAR).length / rays.length;
+}
+
+/** The measurement in words: { line, issue }. */
+function inWords(m) {
+  if (!m) return { line: '', issue: '' };
+  const f = m.follows, name = f?.name ? ` "${f.name}"` : '';
+  const issue = f && f.away > 0.8 ? `The camera follows an object${name} ${f.meters} units away, but looks away from it (${f.degrees} degrees): what the player controls is never in the picture. Check the direction the camera is turned to (camera.lookAt the object it follows), then look again.` : '';
+  return { line: `3D scene: ${m.calls} draw calls, ${m.triangles.toLocaleString('en-US')} triangles in the last picture.${issue ? ` ${issue}` : ''}`, issue };
+}
+
+/** The page or the frame in it that shows the scene: a test page often runs the game in a frame. */
+async function holder(page) {
+  // A frame that hangs never answers: it gets one second, and all are asked at once.
+  const frames = page.frames?.().slice(0, 6) || [page];
+  const has = await Promise.all(frames.map((f) => { let timer; return Promise.race([f.evaluate(() => Boolean(globalThis.__dropsEye?.camera)).catch(() => false), new Promise((done) => { timer = setTimeout(() => done(false), 1000); })]).finally(() => clearTimeout(timer)); }));
+  return frames[has.indexOf(true)] || page;
+}
+
+/** Measures the 3D scene of this page; '' when there is none. */
+async function look(page) {
+  try {
+    const at = await holder(page), said = inWords(await at.evaluate(measured)), wall = said.line ? await at.evaluate(walled).catch(() => null) : null;
+    if (wall != null && wall >= 0.85) said.line += ` ${Math.round(wall * 100)}% of the upper half of the picture is a wall less than 15 units away. If this is meant to be outside, the viewer stands in front of or between buildings: check the place and the direction it starts with.`;
+    return said;
+  } catch { return { line: '', issue: '' }; }
+}
+
+/** Where the camera of the 3D scene stands, or null without one. */
+const where = async (page) => (await holder(page)).evaluate(() => { const e = globalThis.__dropsEye; return e?.camera ? e.at(e.camera) : null; }).catch(() => null);
+const apart = (a, b) => (a && b ? Number(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]).toFixed(1)) : null);
+
+module.exports = { walled, where, apart, listen, measured, inWords, look };

@@ -254,7 +254,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'browser',
-    description: 'A real web browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and form state carry over). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid where present) and the visible text.\nActions: open {url}; click {target}; double_click {target}; hover {target}; drag {target, to? | dx?, dy?}; fill {target, value}; select {target, value}; check {target}; press {key, target?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures on one sheet; asked about motion, use this first); video {seconds?, target?} (a film of it, shown in the chat); play {steps, read} (your localhost app: a whole path in one call, with JS values such as player.x at every step); upload {target?, files}; download {target | url, path?}; tabs; new_tab {url?}; switch_tab {tab | target}; close_tab {tab?}; close. Optional width/height or device="phone" (touch + mobile user agent) on any action.\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
+    description: 'A real browser (headless Chrome). Use it to check a web app you built the way a user would, and to work with sites that need clicks or JavaScript. One page that stays open between calls (logins and forms stay). Every result shows the URL, any messages on screen, console errors and failed requests since the last step, the API calls the page made with their status (what a click really did on the server), the clickable/typable elements (with data-testid) and the visible text.\nActions: open {url}; click {target}; double_click {target}; hover {target}; drag {target, to? | dx?, dy?}; fill {target, value}; select {target, value}; check {target}; press {key, target?, seconds?}; wait {target? | seconds}; back; reload (does saved data survive a fresh load?); read {full?}; screenshot {full?}; watch {target?, seconds?} (how something moves: 12 pictures on one sheet; asked about motion, use this first); video {seconds?, target?} (a film of it, shown in the chat); play {steps, read} (your localhost app: a whole path in one call, with JS values such as player.x at every step); upload {target?, files}; download {target | url, path?}; tabs; new_tab {url?}; switch_tab {tab | target}; close_tab {tab?}; close. Optional width/height or device="phone" (touch + mobile user agent) on any action.\ntarget = visible text or label ("Save", "Email"), "testid=<id>", or a CSS selector. An app running inside the sandbox is reached at http://localhost:<port> (start it first with start_process).',
     input_schema: {
       type: 'object',
       properties: {
@@ -1873,11 +1873,11 @@ async function prepare(ctx, name, input) {
         const q = await assets.planRemove(root, input, { signal: ctx.signal, resolve });
         return { kind: 'edit', scratchFolder: true, abs: q.go[0].dir, files: q.go.map((g) => relOf(root, g.dir)), summary: `Remove ${q.go.length} downloaded assets: ${q.go.map((g) => g.id).join(', ')}`, run: () => assets.remove(q, { signal: ctx.signal }) };
       }
-      const p = await assets.plan(root, input, { signal: ctx.signal, resolve });
+      const p = await assets.planMany(root, input, { signal: ctx.signal, resolve }), one = p.all[0], files = p.all.flatMap((x) => x.need.map((f) => relOf(root, resolve(`${x.folder}/${f.rel}`))));
       return {
-        kind: 'edit', files: p.need.map((f) => relOf(root, resolve(`${p.folder}/${f.rel}`))), abs: resolve(`${p.folder}/${p.need[0].rel}`),
-        summary: `Save ${p.id} from polyhaven.com to ${p.folder} (${p.need.length} files, ${(p.bytes / 1e6).toFixed(1)} MB)`,
-        run: () => assets.save(p, { signal: ctx.signal, resolve, snapshot: ctx.snapshot }),
+        kind: 'edit', files, abs: resolve(`${one.folder}/${one.need[0].rel}`),
+        summary: `Save ${p.all.map((x) => x.id).join(', ')} from polyhaven.com to ${p.all.length > 1 ? path.posix.dirname(one.folder) : one.folder} (${files.length} files, ${(p.all.reduce((n, x) => n + x.bytes, 0) / 1e6).toFixed(1)} MB)`,
+        run: () => assets.saveMany(p, { signal: ctx.signal, resolve, snapshot: ctx.snapshot }),
       };
     }
     case 'fetch_url': {

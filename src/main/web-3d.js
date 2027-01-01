@@ -54,11 +54,18 @@ function notesFor(session, text, { brief = null } = {}) {
 }
 
 /** A page that asks for the kit gets it: the file is put beside it, or renewed when DROPs brings a newer one. */
-function deliver(projectDir, file) {
+function deliver(projectDir, file, session = null) {
   if (!/\.html?$/i.test(file)) return '';
   let html; const page = path.resolve(projectDir, file); try { html = fs.readFileSync(page, 'utf8'); } catch { return ''; }
   const src = USES.exec(html)?.[1];
-  if (!src) return /\bfrom\s*["']three["']|three(?:\.module)?(?:\.min)?\.js/i.test(html) ? `\n[DROPs] This page takes three.js from elsewhere. DROPs has a ready 3D kit that needs no internet: <script src="${FILE}"></script> (DROPs puts the file there). It has shapes, materials, trees, light and the scrolling story.\n${NOTES}` : '';
+  if (!src) {
+    // The kit shows one thing on a page. A game has its own world, and a page with three.js beside it needs no other.
+    const code = (html.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi) || []).join('\n'), goal = String(session?.data?.lastUserGoal?.text || '');
+    const elsewhere = /https?:\/\/[^"'\s]*\bthree\b/i.test(code) || (/\bfrom\s*["']three["']/i.test(code) && !/["']three["']\s*:/.test(code));
+    if (!elsewhere || OTHER.test(goal) || session?.data?.web3dAdvised) return '';
+    if (session) session.data.web3dAdvised = true;
+    return `\n[DROPs] This page takes three.js from elsewhere. DROPs has a ready 3D kit that needs no internet: <script src="${FILE}"></script> (DROPs puts the file there). It has shapes, materials, trees, light and the scrolling story.\n${NOTES}`;
+  }
   if (/^(?:[a-z]+:|\/\/)/i.test(src)) return `\n[DROPs] Write <script src="${FILE}"></script>: the kit lies beside the page, there is none at that address.`;
   const at = src.startsWith('/') ? path.join(projectDir, src) : path.resolve(path.dirname(page), src), inside = path.relative(projectDir, at);
   if (inside.startsWith('..') || path.isAbsolute(inside)) return '';

@@ -61,6 +61,7 @@ function turnResult({ turn, run, checks = [], requirements = [], notes = [], sto
   if (!run?.planLabeled) for (const step of run?.plan?.steps?.values?.() || []) if (['pending', 'in_progress'].includes(step.status) && !step.dropped) open.push(`plan step still open: ${step.content}`);
   for (const step of run?.unprovenSteps || []) open.push(`step ticked, but its check ${step.failed ? 'failed' : 'never ran'} (${step.command}): ${step.content}`);
   for (const ask of run?.unseenAsks || []) open.push(`asked for, but not found in the changed files: ${ask}`);
+  for (const line of run?.neverWired || []) open.push(`written, but it can never run: ${line}`);
   for (const file of run?.diagErrors?.keys?.() || []) open.push(`errors remain in ${file}`);
   for (const [file, how] of run?.testTricks || []) open.push(`${file} ${how}: tests passed that way prove nothing`);
   for (const { file, how } of run?.weakTests || []) open.push(`${file}: ${how}`);

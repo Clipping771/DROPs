@@ -404,3 +404,36 @@ test('a request in Banglish is found again in Bangla letters or English', () => 
   assert.equal(finder('function show() {}')('dekhao'), false, 'an order names nothing');
   assert.deepEqual(unseenAsks(['bikri likhbo', 'khoroch likhbo', 'browser bondho korleo thakbe', 'grahoker talika dekhao'], `${page} browser`), ['grahoker talika dekhao'], 'only what is really missing');
 });
+
+// The order of a whole game, as it came (2027-01-01): 19 numbered parts with about 200 points. DROPs kept the first 30
+// (only the city), took "Fix broken interactions" for a fault report, and made "NPCs should: avoid vehicles" a rule of the game.
+const PARTS = ['CITY', 'ASSETS', 'PLAYER', 'VEHICLE SYSTEM', 'POLICE SYSTEM'];
+const LONG = ['MASTER PROMPT: CREATE A 3D OPEN-WORLD GAME', 'Create a complete, fully playable game.',
+  ...PARTS.flatMap((name, i) => [`${i + 1}. ${name}`, 'Include:', '', ...Array.from({ length: 9 }, (_, k) => `* ${name.toLowerCase()} thing ${k + 1}.`), '']),
+  '6. NPC SYSTEM', 'NPCs should:', '', '* Walk around the city.', '* Avoid vehicles.', '* React to the player.', '',
+  '7. TECHNICAL REQUIREMENTS', '', '* Implement real mechanics.', '* Fix broken interactions.', '',
+  'DO NOT:', '', '* Create only a static 3D scene.', '* Use images instead of actual 3D models.', '', 'FINAL INSTRUCTION:', 'Start creating the game.'].join('\n');
+
+test('a very long request is kept whole: every point, what is forbidden as forbidden, and who a rule is about', () => {
+  const { requestAsks, requestLimits, requestSections } = require('../src/main/plan-quality');
+  for (const text of [LONG, LONG.replace(/\n/g, '\r\n')]) {
+    const asks = requestAsks(text), limits = requestLimits(text);
+    assert.ok(asks.includes('police system thing 9.'), `only ${asks.length} points were kept`);
+    assert.ok(!asks.some((x) => /static 3D scene|images instead/.test(x)), 'what is forbidden is no wish');
+    assert.ok(limits.includes('DO NOT: Create only a static 3D scene.') && limits.includes('DO NOT: Use images instead of actual 3D models.'), limits.join(' | '));
+    assert.ok(!limits.includes('DO NOT:'), 'a heading alone forbids nothing');
+    assert.ok(limits.includes('NPCs should: Avoid vehicles.') && !limits.includes('Avoid vehicles.'), limits.join(' | '));
+    assert.deepEqual(requestSections(text), [...PARTS, 'NPC SYSTEM', 'TECHNICAL REQUIREMENTS']);
+  }
+  // A short list stays as it was.
+  assert.deepEqual(requestLimits('Build a page:\n- dark mode\n- no login\n- never load a CDN'), ['no login', 'never load a CDN']);
+  assert.deepEqual(requestSections('1. dark mode\n2. export to PDF\n3. search'), []);
+});
+
+test('an order to build something large is no fault report because one of its points says "fix"', () => {
+  const { inferTaskCategory } = require('../src/main/providers');
+  assert.equal(inferTaskCategory(LONG), 'feature');
+  const { isUserBugReport } = require('../src/main/turn-guards');
+  assert.equal(isUserBugReport(LONG), false, 'nothing exists yet that could be broken'); assert.equal(isUserBugReport('Build is broken'), true);
+  for (const text of ['Create a new user fails. Fix it.', 'Bug: create account does nothing', 'Build the page and fix the menu.', 'Add a button. Fix the crash on start.']) assert.equal(inferTaskCategory(text), 'bugfix', text);
+});

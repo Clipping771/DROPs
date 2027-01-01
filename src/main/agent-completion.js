@@ -560,8 +560,25 @@ function askedFindings(session, t, findings) {
   if (!unseen.length) return;
   if (run.askNudged) { run.unseenAsks = unseen; return; }
   run.askNudged = true;
-  findings.push(`[DROPs request check] The user asked for ${wanted.length} things. Nothing in the files you changed mentions: ${unseen.slice(0, 6).map((ask) => `"${ask.slice(0, 120)}"`).join('; ')}. Do each of these now and check it. If one is already done under another name, say in which file; if it cannot be done, say so plainly.`);
+  findings.push(`[DROPs request check] The user asked for ${wanted.length} things. Nothing in the files you changed mentions: ${unseen.slice(0, 20).map((ask) => `"${ask.slice(0, 120)}"`).join('; ')}. Do each of these now and check it. If one is already done under another name, say in which file; if it cannot be done, say so plainly.`);
   session.emit('notice', { internal: true, message: `Request check: ${unseen.length} of ${wanted.length} things asked for left no trace in the changed files; sending the agent back.` });
+}
+
+/** New code that can never run: a function nobody calls, a value asked for that nothing sets. Asked about once, then the card names it. */
+function neverWiredFindings(session, t, findings) {
+  const { run } = t, goal = session.data.lastUserGoal;
+  run.neverWired = [];
+  if (!run.edited) return;
+  const first = new Map();
+  for (const turn of (session.data.turns || []).filter((x, i, all) => i === all.length - 1 || x.at >= (goal?.at || Infinity))) for (const [f, before] of Object.entries(turn.files || {})) if (!first.has(f)) first.set(f, before);
+  const made = [...first].filter(([, before]) => before == null).map(([f]) => f);
+  let found = []; try { found = made.length > 1 ? require('./never-wired').neverWired(session.data.projectDir, made) : []; } catch { /* no verdict without reading */ }
+  if (!found.length) return;
+  const lines = found.map((x) => `${x.file}:${x.line} ${x.what}`);
+  if (run.wiredNudged) { run.neverWired = lines; return; }
+  run.wiredNudged = true;
+  findings.push(`[DROPs wiring check] This code of yours can never run, so what it is for does not work: ${lines.slice(0, 20).join('; ')}. For each: connect it where it belongs and try it in the running program, or delete it if nothing needs it. If something outside the code calls it, say what.`);
+  session.emit('notice', { internal: true, message: `Wiring check: ${found.length} place(s) in the new code can never run; sending the agent back.` });
 }
 
 /** Tests from before the request that were taken out or hollowed: asked about once, then the card names them. */
@@ -1069,6 +1086,7 @@ async function verifyCompletion(session, t, message) {
   await integrationFindings(session, t, findings);
   planFollowUpFindings(session, t, findings);
   askedFindings(session, t, findings);
+  neverWiredFindings(session, t, findings);
   weakTestFindings(session, t, findings);
   let msg = findings.length ? findings.join('\n\n') : null;
   // Completion audit / Cross-Model Gate: an independent reviewer call judges whether the whole task is done.
@@ -1103,4 +1121,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { answerFindings, playedFindings, askedFindings, integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { answerFindings, playedFindings, askedFindings, neverWiredFindings, integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
