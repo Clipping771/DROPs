@@ -786,7 +786,7 @@ async function diagnose(abs, content, root, known = []) {
         : slips.length ? `\nDiagnostics: syntax OK, but ${slips.join('. ')}.` : '\nDiagnostics: syntax OK.';
     }
     if (ext === '.py') {
-      const r = await runCheck('python', ['-m', 'py_compile', abs]);
+      const r = await runCheck('python', ['-m', 'py_compile', abs], shell.PY_ASIDE);
       if (!r) return '';
       if (r.code !== 0) return `\nDiagnostics: SYNTAX ERROR —\n${r.out.trim().slice(0, 1500)}\nFix this before moving on.`;
       const lint = await runCheck('ruff', ['check', '--output-format', 'concise', '--select', 'F,E9', abs]);
@@ -2012,4 +2012,5 @@ function stillOpenNote(command, output) {
 }
 
 module.exports = {
+  diagnose,
   stillOpenNote, guardedLookup, untrustedWeb, definitions, validate, registerDef, prepare, READ_ONLY, EDIT_TOOLS, EXPLORE_TOOLS, ProcessManager, isDangerous, isSafeCommand, isSensitiveFile, isCredentialFile, makeDiff, resolveInRoot, isInsideRealRoot, isPrivateAddress, assertPublicUrl, safeFetch, pinnedGet, stripRedirectHeaders, keylessSearch, parseDuckResults, IGNORE, stripAnsi, compressShellOutput, setBrowserHost, clearBrowserHost, _browserHostsSize: () => browserHosts.size, MAX_FS_WRITE_BYTES, atomicWrite, safeWriteFile };
