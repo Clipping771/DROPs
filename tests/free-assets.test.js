@@ -89,6 +89,17 @@ test('what is there is not downloaded again, and gathering without end is told t
   await assert.rejects(assets.plan(root, { id: 'dusk' }, opts), /too much for one scene/);
 });
 
+// In a real run a game asked for road, grass and sand in one call, four times, was told "get needs the id", and stayed without any.
+test('several assets come in one call, and what is not there is named', async (t) => {
+  const { root, opts } = folder(t), p = await assets.planMany(root, { action: 'get', ids: ['mud', 'nothing_here', 'dusk'], size: '2k' }, opts);
+  assert.deepEqual(p.all.map((x) => x.id), ['mud', 'dusk']);
+  const said = await assets.saveMany(p, opts); assert.match(said, /Saved mud/); assert.match(said, /Saved dusk/); assert.match(said, /Not saved: nothing_here: There is no asset/);
+  assert.ok(fs.existsSync(path.join(root, 'assets/mud')) && fs.existsSync(path.join(root, 'assets/dusk')));
+  for (const input of [{ id: 'dusk' }, { ids: ['dusk'] }, { ids: 'dusk' }]) assert.deepEqual((await assets.planMany(root, input, opts)).all.map((x) => x.id), ['dusk']);
+  await assert.rejects(assets.planMany(root, {}, opts), /get needs the id/); await assert.rejects(assets.planMany(root, { ids: ['a b', '../x'] }, opts), /get needs the id/);
+  const many = await assets.planMany(root, { ids: ['mud', 'dusk', ...Array.from({ length: 9 }, (_, i) => `x${i}x`)] }, opts); assert.ok(many.failed.some((x) => /at most 8/.test(x)));
+});
+
 test('assets the scene does not need go away in one call, but only the library\'s own unchanged files', async (t) => {
   const { root, opts } = folder(t, true), at = (/** @type {string} */ id) => path.join(root, 'Assets/FreeAssets', id);
   const sizes = structuredClone(FILES), walk = (/** @type {any} */ o) => { if (o?.url) o.size = body(o.url).length; for (const v of Object.values(o || {})) if (v && typeof v === 'object') walk(v); };

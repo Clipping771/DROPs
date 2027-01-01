@@ -1873,11 +1873,11 @@ async function prepare(ctx, name, input) {
         const q = await assets.planRemove(root, input, { signal: ctx.signal, resolve });
         return { kind: 'edit', scratchFolder: true, abs: q.go[0].dir, files: q.go.map((g) => relOf(root, g.dir)), summary: `Remove ${q.go.length} downloaded assets: ${q.go.map((g) => g.id).join(', ')}`, run: () => assets.remove(q, { signal: ctx.signal }) };
       }
-      const p = await assets.plan(root, input, { signal: ctx.signal, resolve });
+      const p = await assets.planMany(root, input, { signal: ctx.signal, resolve }), one = p.all[0], files = p.all.flatMap((x) => x.need.map((f) => relOf(root, resolve(`${x.folder}/${f.rel}`))));
       return {
-        kind: 'edit', files: p.need.map((f) => relOf(root, resolve(`${p.folder}/${f.rel}`))), abs: resolve(`${p.folder}/${p.need[0].rel}`),
-        summary: `Save ${p.id} from polyhaven.com to ${p.folder} (${p.need.length} files, ${(p.bytes / 1e6).toFixed(1)} MB)`,
-        run: () => assets.save(p, { signal: ctx.signal, resolve, snapshot: ctx.snapshot }),
+        kind: 'edit', files, abs: resolve(`${one.folder}/${one.need[0].rel}`),
+        summary: `Save ${p.all.map((x) => x.id).join(', ')} from polyhaven.com to ${p.all.length > 1 ? path.posix.dirname(one.folder) : one.folder} (${files.length} files, ${(p.all.reduce((n, x) => n + x.bytes, 0) / 1e6).toFixed(1)} MB)`,
+        run: () => assets.saveMany(p, { signal: ctx.signal, resolve, snapshot: ctx.snapshot }),
       };
     }
     case 'fetch_url': {
