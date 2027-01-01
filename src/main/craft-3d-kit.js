@@ -1053,7 +1053,7 @@ def grass(name, area, density=5, height=0.45, dry=0.5, ground='Ground', avoid=()
     want = (x1 - x0) * (y1 - y0) * density
     if near: l = _curve(near[0]); want = min(want, sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(l, l[1:])) * 2 * (near[2] - near[1]) * density)
     n = int(min(6000, want)); said = []
-    for v, t in enumerate(tufts): said.append(scatter(t.name, f'{name}{"ABCD"[v]}', n // 4, area, ground, (0.7, 1.35), seed * 10 + v, avoid, near, 0.01, into))
+    for v, t in enumerate(tufts): said.append(scatter(t.name, f'{name}_{"ABCD"[v]}', n // 4, area, ground, (0.7, 1.35), seed * 10 + v, avoid, near, 0.01, into))
     wipe(*[t.name for t in tufts]); return f'{sum(int(x.split(" ", 1)[0]) for x in said)} tufts of {name}' + (f' (it would take {int(want)} for density {density}: make the area smaller, near the eye)' if want > 6000 else '')
 def daylight(sky=None, height=28, turn=-50, strength=5.0, warm=0.45, sky_strength=0.8):
     """Daylight for a place outdoors: the photographed sky of a free_asset folder around everything and a sun with soft shadows. height = degrees over the horizon (low is a golden evening, 60 is noon), turn = where it shines from (0 = from +Y), warm = 0 white to 1 orange."""
@@ -1104,7 +1104,7 @@ def _shares(cam, res):
     for i in range(36):
         for j in range(20):
             d = (w.to_3x3() @ Vector(((i + 0.5) / 18 * tx - tx, (j + 0.5) / 10 * ty - ty, -1))).normalized(); hit, p, _, _, o, _ = sc.ray_cast(dg, w.translation, d)
-            n = re.sub(r'(?<=[a-z])[A-D]$', '', re.split(r'_(?=\d|Wall|Roof|Door|Window|Shutter|Rafter|Ridge|Beam|Wheel|Post|Nuts|Leaves|Fronds)', o.name)[0]) if hit and 'Road' not in o.name else o.name if hit else 'sky'
+            n = re.sub(r'(?<=[a-z])[A-D]$', '', re.split(r'_(?=\d|[A-D]_\d|Wall|Roof|Door|Window|Shutter|Rafter|Ridge|Beam|Wheel|Post|Nuts|Leaves|Fronds)', o.name)[0]) if hit and 'Road' not in o.name else o.name if hit else 'sky'
             got[n] = got.get(n, 0) + 1
             if hit: first[n] = min(first.get(n, 1e9), (p - w.translation).length)
     ground = {o.name for o in bpy.data.objects if o.get('drops_ground')}; bare = sum(v for k, v in got.items() if k in ground or re.search(r'land|ground|road|terrain', k, re.I)); sky = got.get('sky', 0); things = 720 - bare - sky
@@ -1164,7 +1164,7 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
         top = o
         while top.parent: top = top.parent
         col = next((c.name for c in o.users_collection), 'Scene'); w = C @ _world(o) @ Ci; big = max(o.dimensions)
-        objs.append(dict(n=o.name, mesh=seen[key], group=col, part='' if top is o and not o.children else re.sub(r'_(Wall.*|Bed|Rim)$', '', top.name), mats=[s.material.name if s.material else '' for s in o.material_slots] or [''], m=[round(v, 6) for r_ in w for v in r_], solid=bool(big > 0.5 and not o.get('drops_copy') and not re.search(r'Thatch|Blades|Tuft|Leaves|Frond|Nuts|Shutter', o.name))))
+        objs.append(dict(n=o.name, mesh=seen[key], group=col, part='' if top is o and not o.children else re.sub(r'_(Wall.*|Bed|Rim)$', '', top.name), mats=[s.material.name if s.material else '' for s in o.material_slots] or [''], m=[round(v, 6) for r_ in w for v in r_], solid=bool(big > 0.5 and not o.get('drops_copy') and not re.search(r'Thatch|Blades|Tuft|Core|Leaves|Frond|Nuts|Shutter', o.name))))
     was = [o for o in bpy.context.selected_objects]; act = bpy.context.view_layer.objects.active
     for o in was: o.select_set(False)
     try:
