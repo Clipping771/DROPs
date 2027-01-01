@@ -1340,12 +1340,13 @@ def _unlike(mine, other, exposure=0.0):
     if sum(d for d, _ in out) / 12 > 0.16: help_ += ' kit.match(like) finds the sky, the light and the colours of the large surfaces by trying and measuring, in one line: call it once the large things stand, instead of trying numbers.'
     out.sort(reverse=True); far = [t for d, t in out if d > 0.22][:5]
     return f'\n{max(0, round(100 - 100 * sum(d for d, _ in out) / 12 / 0.8))} of 100 like the wanted picture in colour and light.' + help_ + (' Biggest differences: ' + '; '.join(far) + '. Change what stands there (ground, plants, tint of the material, sky) before anything small.' if far else '')
-def match(like, seconds=100):
+def match(like, seconds=60):
     """Brings the colours and the light of the finished view near to a picture (reference.jpg): turns the sky, sets the exposure and tones the large materials, tries each on a small picture from Scene_Camera, and keeps only what measures better. Call it after kit.view, when the large things stand; then kit.view again. Shapes and places it cannot change."""
     import colorsys, json, time
     sc = bpy.context.scene; cam = bpy.data.objects.get('Scene_Camera')
     if not cam: raise ValueError('kit.match needs the view first: kit.view(path, eye, target, like=...)')
-    N = 48; till = time.time() + seconds; out = os.path.join(bpy.app.tempdir, 'drops_match.png'); rd = sc.render; was = (rd.resolution_x, rd.resolution_y, rd.filepath, rd.image_settings.file_format, getattr(sc.eevee, 'taa_render_samples', 48)); cam.data.clip_end = max(cam.data.clip_end, 2000); sc.camera = cam
+    N = 48; till = time.time() + min(seconds, 60); last = 0  # a call has 180 s, and often a large picture is taken in the same one
+    out = os.path.join(bpy.app.tempdir, 'drops_match.png'); rd = sc.render; was = (rd.resolution_x, rd.resolution_y, rd.filepath, rd.image_settings.file_format, getattr(sc.eevee, 'taa_render_samples', 48)); cam.data.clip_end = max(cam.data.clip_end, 2000); sc.camera = cam
     def read(f): im = bpy.data.images.load(f, check_existing=False); im.scale(N, N); a = np.empty(N * N * 4, np.float32); im.pixels.foreach_get(a); bpy.data.images.remove(im); return a.reshape(N, N, 4)[..., :3].copy()
     def shoot(): bpy.context.view_layer.update(); bpy.ops.render.render(write_still=True); return read(out)
     want = read(_path(like)); cells = lambda a: a.reshape(4, 12, 3, 16, 3).transpose(0, 2, 1, 3, 4).reshape(12, 192, 3)
@@ -1357,8 +1358,10 @@ def match(like, seconds=100):
         now = shoot(); best = first = near(now)
         def attempt(do, undo, word):
             nonlocal now, best, tries
-            if time.time() > till: return False
-            do(); tries += 1; a = shoot(); n = near(a)
+            nonlocal last
+            t0 = time.time()
+            if t0 + last > till: return False
+            do(); tries += 1; a = shoot(); last = time.time() - t0; n = near(a)
             if n > best + 0.15: now, best = a, n; did.append(word); return True
             undo(); return False
         dg = bpy.context.evaluated_depsgraph_get(); w = cam.matrix_world.copy(); tx = cam.data.sensor_width / 2 / cam.data.lens; ty = tx * rd.resolution_y / rd.resolution_x; seen = {}
@@ -1397,7 +1400,9 @@ def match(like, seconds=100):
         def better(name, part):
             ratio = colour(name)
             if ratio is None or float(np.abs(np.log(ratio)).max()) < 0.06: return None
-            old = get(name); t = np.clip(np.array(old['tint'] or (1, 1, 1)) * old['bright'] * ratio ** part, 0.25, 3.0); b = float(t.max()); return dict(old, bright=b, tint=[float(c) for c in t / b])
+            old = get(name); t = np.clip(np.array(old['tint'] or (1, 1, 1)) * old['bright'] * ratio ** part, 0.25, 3.0)
+            if 0.16 < own[name][0] < 0.45 and own[name][1] > 0.12: t = np.maximum(t, 0.5 * np.array((1, 1, 1))); t[2] = min(t[2], t[1])  # plants get neither black nor blue, whatever stands at their place in the wanted picture
+            b = float(t.max()); return dict(old, bright=b, tint=[float(c) for c in t / b])
         for part in (1.0, 0.7):  # all at once first: most of the way for one picture
             new = {n: v for n in big for v in [better(n, part)] if v}; old = {n: get(n) for n in new}
             if new: attempt(lambda: [put(n, v) for n, v in new.items()], lambda: [put(n, v) for n, v in old.items()], 'colours of ' + ', '.join(new))

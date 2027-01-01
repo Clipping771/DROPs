@@ -406,6 +406,34 @@ print('RESULT ' + json.dumps(R))
   assert.ok(R.green > 0.2 && R.green < 0.42, `still green: ${R.green}`);
 });
 
+test('in a real Blender: kit.match gives plants neither black nor blue, and ends in time for the large picture after it', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-leaf-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
+  fs.writeFileSync(path.join(dir, 'run.py'), String.raw`
+import sys, os, json, time, bpy
+D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D); import drops_kit as kit
+bpy.ops.wm.read_factory_settings(use_empty=True); kit.HOME = D; R = {}
+def plain(n, c): m = bpy.data.materials.new(n); m.use_nodes = True; b = m.node_tree.nodes['Principled BSDF'].inputs['Base Color']; b.default_value = (*c, 1); return m, b
+g, leaf = plain('Grass', (.12, .3, .05)); r, road = plain('Road', (.25, .22, .2)); kit.box('Grass', (40, 40, .1), material=g); kit.box('Road', (1.5, 40, .1), (0, 0, .05), material=r); kit.daylight()
+look = ((0, -12, 3), (0, 0, 1)); small = dict(res=(240, 135), samples=2)
+def like(name, c, d): leaf.default_value = (*c, 1); road.default_value = (*d, 1); kit.view(name, *look, **small); leaf.default_value = (.12, .3, .05, 1); road.default_value = (.25, .22, .2, 1); kit.view('mine.png', *look, **small)
+def toned(): v = json.loads(g.get('drops_toned') or '{}'); return [v.get('bright') or 1, v.get('tint') or [1, 1, 1]]
+like('blue.png', (.2, .6, .3), (.25, .22, .2)); R['said'] = kit.match('blue.png', seconds=20); R['blue'] = toned(); kit.tone('Grass'); kit.tone('Road')
+kit.box('Hut', (30, 1, 6), (0, 4, 3), material=plain('Plaster', (.8, .78, .75))[0]); bpy.context.scene.view_settings.exposure = 0
+like('black.png', (.012, .035, .005), (.25, .22, .2)); kit.match('black.png', seconds=20); R['black'] = toned(); kit.tone('Grass'); kit.tone('Road')
+# a heavy scene: every small picture takes 30 s
+real = time.time; late = [0]; bpy.app.handlers.render_post.append(lambda *a: late.__setitem__(0, late[0] + 30)); time.time = lambda: real() + late[0]
+like('far.png', (.03, .12, .01), (.5, .2, .08)); late[0] = 0; kit.match('far.png', seconds=90); R['took'] = late[0]
+print('RESULT ' + json.dumps(R))
+`);
+  const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
+  const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]); const told = JSON.stringify(R);
+  // The paddy field of a real run came out nearly black and blue: brightness 0.43, tint (0.58, 0.56, 1).
+  assert.ok(R.blue[1][2] <= R.blue[1][1] + 0.01, `not blue: ${told}`); assert.ok(R.black[0] >= 0.5, `not black: ${told}`);
+  // 90 s of matching and the large picture in one call: the program did not answer within its 180 s.
+  assert.ok(R.took <= 60, `at most a minute: ${told}`);
+});
+
 test('in a real Blender: kit.spots tells where the things of a picture stand, and they land there in the next picture', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-spots-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
