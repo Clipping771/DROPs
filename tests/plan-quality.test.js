@@ -437,3 +437,84 @@ test('an order to build something large is no fault report because one of its po
   assert.equal(isUserBugReport(LONG), false, 'nothing exists yet that could be broken'); assert.equal(isUserBugReport('Build is broken'), true);
   for (const text of ['Create a new user fails. Fix it.', 'Bug: create account does nothing', 'Build the page and fix the menu.', 'Add a button. Fix the crash on start.']) assert.equal(inferTaskCategory(text), 'bugfix', text);
 });
+
+// The order of a real run: three.js was fetched, then the plan was saved with "vendor three.js" as its first step.
+test('a step whose files were made in this turn and whose check passes needs no helper; an old file or a syntax check proves nothing', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { drivePlanExecution } = require('../src/main/planner'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-done-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'three.js'), 'WebGLRenderer');
+  const looks = `node -e "if(!require('fs').readFileSync('three.js','utf8').includes('WebGLRenderer'))process.exit(1)"`;
+  const helpers = async ({ acceptance = looks, at = Date.now() - 60_000, passes = true, files = ['three.js'] } = {}) => {
+    let called = 0, checks = 0;
+    const tasks = [{ id: 'vendor', content: 'Vendor three.js', status: 'pending', dependsOn: [], acceptance, files }];
+    const session = { data: { projectDir: root, plan: { goal: 'g', tasks }, todos: [] }, settings: () => ({}), emit() {}, save() {}, writePlanMarkdown() {}, runWorker: async () => { called++; return { content: 'ok' }; }, runTaskAcceptance: async () => ({ passed: checks++ > 0 || passes, output: 'x' }) };
+    assert.equal((await drivePlanExecution(session, { ctx: { turn: { at } }, opts: { model: 'm' }, run: {} })).status, 'completed');
+    return called;
+  };
+  assert.equal(await helpers(), 0);
+  assert.equal(await helpers({ at: Date.now() + 60_000 }), 1, 'the file is older than the turn');
+  assert.equal(await helpers({ acceptance: 'node --check three.js' }), 1, 'only the syntax');
+  assert.equal(await helpers({ passes: false }), 1, 'the check fails');
+  assert.equal(await helpers({ files: ['three.js', 'loader.js'] }), 1, 'one file is missing');
+});
+
+// A helper wrote world.js in 15 steps, tested it until its limit, and a second helper was sent to do the same again.
+test('a helper that runs out of steps is told in time, and the check of the step decides whether its work is done', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), providers = require('../src/main/providers'), cli = require('../src/cli'), { AgentSession } = require('../src/main/agent');
+  const { drivePlanExecution } = require('../src/main/planner'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-steps-')), real = providers.callModel;
+  const data = cli.initSessionData({ project: root, mode: 'yolo' }); data.plan = { goal: 'g', tasks: [{ id: 'world', content: 'Write the world', status: 'pending', dependsOn: [], acceptance: 'node --check world.js', files: ['world.js'] }] };
+  const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }), getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}) });
+  t.after(async () => { providers.callModel = real; await agent.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
+  let calls = 0; const told = [];
+  providers.callModel = async ({ messages }) => {
+    calls++; for (const b of messages.at(-1).content) if (b.type === 'text' && /steps are left/.test(b.text)) told.push(b.text);
+    const use = calls === 1 ? { name: 'write_file', input: { path: 'world.js', content: 'const a = 1;\n' } } : { name: 'list_dir', input: { path: '.', depth: calls } };
+    return { content: [{ type: 'tool_use', id: `c${calls}`, ...use }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} };
+  };
+  const turn = { at: Date.now(), files: {} }, signal = new AbortController().signal, run = { editedFiles: new Set(), diagErrors: new Map(), cross: null, verify: null };
+  let checks = 0; agent.runTaskAcceptance = async () => { checks++; return { passed: fs.existsSync(path.join(root, 'world.js')), output: 'ok' }; };
+  const end = await drivePlanExecution(agent, { ctx: agent.makeCtx(turn, signal), opts: { model: 'claude-haiku-5-5' }, run });
+  assert.equal(end.status, 'completed'); assert.equal(calls, 40, 'one helper, not two'); assert.equal(checks, 1);
+  assert.equal(told.length, 2); assert.match(told[0], /20 steps are left.*stop now and answer with a short report/);
+});
+
+// Three helpers of a real run read everything, thought for 90 s and ended with no file; that counted as their report.
+for (const [kind, cut] of /** @type {const} */ ([['only thinks', false], ['is cut off while it thinks', true], ['announces the file and writes none', false]])) {
+  test(`a helper that ${kind} is asked for the file, with its own thoughts`, async (t) => {
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), providers = require('../src/main/providers'), cli = require('../src/cli'), { AgentSession } = require('../src/main/agent');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-think-')), real = providers.callModel;
+    const agent = new AgentSession(cli.initSessionData({ project: root, mode: 'yolo' }), { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }), getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}) });
+    t.after(async () => { providers.callModel = real; await agent.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
+    let calls = 0, asked = '';
+    providers.callModel = async ({ messages, emit }) => {
+      calls++; const say = (content, stop_reason = 'end_turn') => ({ content, model: 'claude-haiku-5-5', stop_reason, usage: {} });
+      if (calls === 1) {
+        if (kind.startsWith('announces')) return say([{ type: 'text', text: 'Now I will write ai.js.' }]);
+        emit('thinking-delta', { text: 'The walkers turn at the crossing, 12 of them.' });
+        if (cut) throw Object.assign(new Error('terminated'), { partialStream: true });
+        return say([]);
+      }
+      if (calls === 2) { asked = JSON.stringify(messages.at(-1)); return say([{ type: 'tool_use', id: 'w', name: 'write_file', input: { path: 'ai.js', content: 'const a = 1;\n' } }], 'tool_use'); }
+      return say([{ type: 'text', text: 'ai.js is written.' }]);
+    };
+    const run = { editedFiles: new Set(), diagErrors: new Map(), cross: null, verify: null }, ctx = agent.makeCtx({ at: Date.now(), files: {} }, new AbortController().signal);
+    const input = { mode: 'edit', description: 'ai', prompt: 'Write ai.js', allowedFiles: ['ai.js'] };
+    const result = await agent.runWorker({ id: 'w1', name: 'task', input }, { name: 'task', input, status: 'running', output: '' }, { model: 'claude-haiku-5-5' }, ctx, run);
+    assert.equal(result.is_error, undefined, result.content); assert.ok(fs.existsSync(path.join(root, 'ai.js')), 'the file is there'); assert.equal(calls, 3);
+    assert.match(asked, kind.startsWith('announces') ? /No file was changed, and this part needs one/ : /turn at the crossing, 12 of them.*take the next step now/);
+  });
+}
+
+// A game plan of 7 levels was refused twice and then taken just as it was: 15 steps written out three times.
+test('a plan whose only fault is its depth is taken at once; a helper hears when a check reads only the syntax', async () => {
+  const steps = Array.from({ length: 8 }, (_, i) => ({ id: `s${i}`, content: `Write part ${i}`, dependsOn: i ? [`s${i - 1}`] : [], files: [`p${i}.js`], acceptance: i ? OK : 'node --check p0.js' }));
+  let saves = 0, ref; const prompts = {};
+  await session({ lead: () => (saves++ ? say('Finished.') : save('deep', { goal: 'Eight parts', files: steps.map((s) => s.files[0]), verification: OK, steps })), worker: (messages) => {
+    const id = planned(messages); prompts[id] = JSON.stringify(messages.at(-1)); fs.writeFileSync(path.join(ref.projectDir, `p${id.slice(1)}.js`), 'const a = 1;'); return say('Done.');
+  } }, async ({ data, ask }) => {
+    ref = data; await ask('Build eight parts');
+    assert.doesNotMatch(textOf(data.messages), /levels deep/);
+    assert.equal(data.plan.tasks.filter((task) => /^s\d$/.test(task.id) && task.status === 'completed').length, 8);
+    assert.match(prompts.s0, /reads only the syntax.*run the code once yourself/); assert.doesNotMatch(prompts.s1, /reads only the syntax/);
+  });
+});

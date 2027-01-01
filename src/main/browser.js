@@ -536,6 +536,7 @@ class BrowserSession {
     page.on('console', (m) => { if (m.type() === 'error') this.pushEvent(`console error: ${m.text().slice(0, 300)}`); });
     page.on('pageerror', (e) => this.pushEvent(`page error: ${String(e.message || e).slice(0, 300)}`));
     page.on('request', (q) => { if (['document', 'fetch', 'xhr'].includes(q.resourceType())) { this.inflight.add(q); this.sent = true; } });
+    require('./scene-eye').watch(page);
     page.on('requestfinished', (q) => this.inflight.delete(q));
     page.on('response', (r) => {
       const t = r.request().resourceType();

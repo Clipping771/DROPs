@@ -36,6 +36,7 @@ const real = async (/** @type {string} */ url, /** @type {{ signal?: AbortSignal
 };
 const json = async (get, url, opts) => JSON.parse((await get(url, opts)).toString('utf8'));
 
+const TOO_HEAVY = 500_000;
 const lists = new Map();
 async function list(kind, get, signal) {
   const old = lists.get(kind);
@@ -60,7 +61,9 @@ function rank(all, query) {
     }
     if (found) hits.push({ id, a, score: score + found * 10, found });
   }
-  hits.sort((x, y) => y.score - x.score || (y.a.download_count || 0) - (x.a.download_count || 0));
+  // A tree of 4.6 million triangles stood first for "tree", and a model asked for it: too heavy to move goes to the end.
+  const heavy = (h) => Number(h.a.polycount > TOO_HEAVY);
+  hits.sort((x, y) => heavy(x) - heavy(y) || y.score - x.score || (y.a.download_count || 0) - (x.a.download_count || 0));
   return { hits, asked: asked.length };
 }
 
@@ -72,7 +75,7 @@ async function search(input, { get = real, signal } = /** @type {any} */ ({})) {
   if (!hits.length) return `Nothing for "${input.query}" among the ${kind}s. Try another word (what it is made of, a simpler name), or build it yourself.`;
   const best = hits.slice(0, 12), whole = best.some((h) => h.found === asked);
   return `${hits.length} ${kind}${hits.length === 1 ? '' : 's'} for "${input.query}"${whole ? '' : ' (none has all the words)'}, best first:\n`
-    + best.map(({ id, a }) => `- ${id}: ${[metres(a.dimensions), a.polycount ? `${a.polycount} triangles${a.polycount > 150000 ? ' (HEAVY: at most one or two of these in a game scene)' : ''}` : '', (a.tags || []).slice(0, 5).join(', ')].filter(Boolean).join(' | ')}`).join('\n')
+    + best.map(({ id, a }) => `- ${id}: ${[metres(a.dimensions), a.polycount ? `${a.polycount} triangles${a.polycount > TOO_HEAVY ? ' (TOO HEAVY for anything that moves: only for a still picture)' : a.polycount > 150000 ? ' (HEAVY: at most one or two of these in a game scene)' : ''}` : '', (a.tags || []).slice(0, 5).join(', ')].filter(Boolean).join(' | ')}`).join('\n')
     + '\nSave one with {"action":"get","id":"..."}. The names say little: look at it in the scene after placing it.';
 }
 

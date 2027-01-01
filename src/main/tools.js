@@ -1081,6 +1081,7 @@ async function prepare(ctx, name, input) {
       // "(?i)name" is how other languages say "ignore upper and lower case".
       const inline = /^\(\?i\)/.test(input.pattern);
       try { re = new RegExp(inline ? input.pattern.slice(4) : input.pattern, inline || input.case_insensitive ? 'i' : ''); } catch (e) { throw new Error(`Invalid regex: ${e.message}`); }
+      const anywhere = new RegExp(re.source, `${re.flags}m`); // the whole file at once: ^ and $ are those of a line
       return {
         kind: 'read', summary: `/${input.pattern}/`,
         run: async () => {
@@ -1124,7 +1125,7 @@ async function prepare(ctx, name, input) {
             if (Date.now() > deadline) { timedOut = true; break; }
             if (fi >= batchAt + batch.length) { batchAt = fi; batch = await Promise.all(files.slice(fi, fi + BATCH).map(searchable)); }
             const text = batch[fi - batchAt];
-            if (text == null || !re.test(text)) continue;
+            if (text == null || !anywhere.test(text)) continue;
             hitFiles.push(relOf(root, f));
             if (mode === 'files') { if (hitFiles.length >= 500) break; continue; }
             const lines = text.replace(/\r\n/g, '\n').split('\n');

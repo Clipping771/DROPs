@@ -3,6 +3,7 @@
 // Drives ready tasks from plannedTodos(), runs disjoint-file tasks in parallel (max 3),
 // enforces per-task acceptance, retries once on failure, and triggers up to 2 re-plans.
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { plannedTodos, keepUserFollowUps, TEST_FILE } = require('./agent-evidence');
 const { redact } = require('./shell');
@@ -177,6 +178,9 @@ function syncPlanTasks(session, tasks) {
 }
 
 /** Builds a focused worker prompt for a single DAG task. */
+// Every command of the check only looks whether the file can be read as code. In a real run nine steps of a game were "proved" so.
+const SYNTAX_ONLY = /^\s*(?:(?:node\s+(?:--check|-c)|(?:python3?|py)\s+-m\s+py_compile)\s+[^&;|]+(?:&&|;|$)\s*)+$/;
+
 function buildTaskPrompt(plan, task, retryError = '') {
   const parts = [
     `# Planned Task: ${task.id}`,
@@ -185,6 +189,7 @@ function buildTaskPrompt(plan, task, retryError = '') {
   ];
   if (task.files?.length) parts.push(`Target files (only edit what this task needs): ${task.files.join(', ')}`);
   if (task.acceptance) parts.push(`Acceptance check that will run after you finish: ${task.acceptance}`);
+  if (SYNTAX_ONLY.test(task.acceptance || '')) parts.push('That check reads only the syntax, it runs nothing. Before you report, run the code once yourself (a short script that imports it and calls its main functions, or the page in the browser) and repair what fails.');
   if (retryError) {
     parts.push(`# Previous attempt failed — fix this error:\n${retryError}`);
   }
@@ -207,10 +212,29 @@ function acceptedPlanHistory(task, accepted) {
   });
 }
 
-async function implementPlanTask(session, task, { ctx, opts, run, planContext, allowedFiles, attempt, lastError, proof }) {
+/**
+ * The work of a step was done before the plan was saved: all its files were made in this turn, and its check, which looks
+ * at more than the syntax, passes. In a real run three.js lay there already, and a helper spent its 40 steps on it again.
+ * A file that is older than the turn proves nothing: a weak check passes on it before the change, too.
+ */
+async function doneBefore(session, task, { ctx, opts, run, started }) {
+  const files = targetFilesOf(task), since = ctx.turn?.at, root = session.data.projectDir, check = acceptanceCommand(task.acceptance);
+  if (!files?.size || !since || !root || !check || /--check\b|\bpy_compile\b/.test(check)) return false;
+  for (const file of files) {
+    const st = fs.statSync(path.resolve(root, file), { throwIfNoEntry: false });
+    if (!st?.isFile() || !st.size || st.birthtimeMs < since || Math.floor(st.birthtimeMs) > started) return false; // Date.now() has whole milliseconds
+  }
+  return (await session.runTaskAcceptance(task, ctx, run, opts)).passed && !task.unchecked;
+}
+
+/** A helper that ran out of steps after changing files may well have done its part: the check of the step decides, not the limit. */
+const workerError = (result) => (result?.is_error && !result.outOfSteps ? String(result.content || 'Worker failed') : null);
+
+async function implementPlanTask(session, task, { ctx, opts, run, planContext, allowedFiles, attempt, lastError, proof, started }) {
   ctx.signal?.throwIfAborted();
   if (task.id === 'verify-plan' || isRequirementId(task.id)) return null;
   if (task.recheck && attempt === 0) return null; // finished before: its check comes first
+  if (attempt === 0 && await doneBefore(session, task, { ctx, opts, run, started })) return null;
   proof.edits++;
   const workerCall = {
     id: `plan-${task.id}-${attempt}-${Date.now()}`,
@@ -227,7 +251,7 @@ async function implementPlanTask(session, task, { ctx, opts, run, planContext, a
   const model = economical ? providers.cheapModelFor(opts.model, session.settings?.()) : opts.model;
   const workerOpts = economical && model !== opts.model ? { ...opts, model, effort: 'low' } : opts;
   const workerRes = await session.runWorker(workerCall, meta, workerOpts, ctx, run, planContext);
-  return workerRes?.is_error ? String(workerRes.content || 'Worker failed') : null;
+  return workerError(workerRes);
 }
 
 /** One helper for several steps of the same file. Their checks run afterwards, one by one. */
@@ -245,10 +269,10 @@ async function implementTogether(session, steps, { ctx, opts, run, planContext, 
   const input = { mode: 'edit', description: `${steps.length} steps: ${String(steps[0].content || '').slice(0, 50)}`, prompt };
   const call = { id: `plan-${steps[0].id}-${attempt}-${Date.now()}`, name: 'task', input };
   const result = await session.runWorker(call, { name: 'task', input, status: 'running', output: '' }, opts, ctx, run, planContext);
-  return result?.is_error ? String(result.content || 'Worker failed') : null;
+  return workerError(result);
 }
 
-async function executeBatch(session, batch, { together, ctx, opts, run, planContext, accepted, proof }) {
+async function executeBatch(session, batch, { together, ctx, opts, run, planContext, accepted, proof, started }) {
   const results = new Map();
   for (let attempt = 0; attempt < 3; attempt++) {
     const pending = batch.filter((task) => !results.get(task)?.passed && attempt < (task.recheck ? 3 : 2));
@@ -260,7 +284,7 @@ async function executeBatch(session, batch, { together, ctx, opts, run, planCont
       const allowedFiles = batch.length > 1 ? [...targetFilesOf(task)] : null;
       const taskContext = { ...planContext, history: acceptedPlanHistory(task, accepted) };
       const lastError = results.get(task)?.error || '';
-      const error = await implementPlanTask(session, task, { ctx, opts, run, planContext: taskContext, allowedFiles, attempt, lastError, proof });
+      const error = await implementPlanTask(session, task, { ctx, opts, run, planContext: taskContext, allowedFiles, attempt, lastError, proof, started });
       return { task, error };
     }));
     // Acceptance commands can inspect the combined workspace and may share
@@ -320,7 +344,7 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
   const tasks = session.data?.plan?.tasks;
   if (!Array.isArray(tasks) || !tasks.length) return { status: 'completed' };
   const planContext = { goal: session.data.plan.goal || '', repoMaps: new Map() };
-  const accepted = new Set();
+  const accepted = new Set(), started = Date.now();
   const proof = { edits: 0, passedAt: new Map(), rechecks: new Map() };
 
   while (!ctx.signal?.aborted) {
@@ -350,7 +374,7 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
 
     let outcomes;
     try {
-      outcomes = await executeBatch(session, batch, { together, ctx, opts, run, planContext, accepted, proof });
+      outcomes = await executeBatch(session, batch, { together, ctx, opts, run, planContext, accepted, proof, started });
     } catch (error) {
       for (const task of batch) task.status = 'pending';
       syncPlanTasks(session, tasks);
