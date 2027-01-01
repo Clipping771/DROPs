@@ -25,20 +25,22 @@ def _drops_check():
     parts = [p for p in parts if p['n'] not in out['ground']]
     out['names'] = [p['n'] for p in parts][:200]
     _w = bpy.context.scene.world; _n = list(_w.node_tree.nodes) if _w and _w.node_tree else []
-    out['dark'] = not any(o.type == 'LIGHT' and not o.hide_render for o in bpy.context.scene.objects) and not any(n.type in ('TEX_ENVIRONMENT', 'TEX_SKY') for n in _n)
     out['unsaved'] = len(parts) > 3 and not bpy.data.filepath
     if parts:
         lo = [min(p['lo'][i] for p in parts) for i in range(3)]; hi = [max(p['hi'][i] for p in parts) for i in range(3)]
         out['size'] = [round(hi[i] - lo[i], 3) for i in range(3)]; out['lowest'] = round(lo[2], 4)
         whole = max(hi[i] - lo[i] for i in range(3))
-    mats = set()
+    _l = [o.data.type for o in bpy.context.scene.objects if o.type == 'LIGHT' and not o.hide_render]  # the lamp of a new scene reaches a table, not a village
+    out['dark'] = not any(n.type in ('TEX_ENVIRONMENT', 'TEX_SKY') for n in _n) and 'SUN' not in _l and (not _l or bool(parts) and whole > 15)
+    mats = set(); done = set()
     for p in parts:
         o = p['o']; m = o.data
         used = [s.material for s in o.material_slots if s.material]
         if not used: out['no_material'].append(p['n'])
         mats.update(used)
         if not m.uv_layers: out['no_uv'].append(p['n'])
-        elif len(m.polygons) < 50000:
+        elif m.name not in done and len(m.polygons) < 50000 and time.time() < end:  # copies share their mesh: once is enough
+            done.add(m.name)
             uv = m.uv_layers.active.data; flat = 0; seen = 0
             for f in m.polygons:
                 if f.area < 1e-9: continue
@@ -51,7 +53,8 @@ def _drops_check():
     def box(objs):
         pts = [o.matrix_world @ Vector(c) for o in objs for c in o.bound_box]
         return [max(q[i] for q in pts) - min(q[i] for q in pts) for i in range(3)] if pts else None
-    full = {o.name: o for o in bpy.data.objects if o.type == 'MESH' and not level(o.name) and not any(level(c.name) for c in o.users_collection)}
+    light = {o.name for c in bpy.data.collections if level(c.name) for o in c.objects}
+    full = {o.name: o for o in bpy.data.objects if o.type == 'MESH' and o.name not in light and not level(o.name)}
     pairs = []
     for c in bpy.data.collections:
         at = level(c.name)

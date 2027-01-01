@@ -526,6 +526,27 @@ test('a plan that stays behind the work is told after four steps that built some
   assert.ok(said.slice(8).every((x) => !x), 'a finished plan is left alone');
 });
 
+test('in a real Blender: a field of copies is measured once, not copy by copy, and the small start lamp does not light a village', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-field-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'check.py'), require('../src/main/craft-3d-check'));
+  fs.writeFileSync(path.join(dir, 'run.py'), String.raw`
+import os, bpy, time
+D = os.path.dirname(os.path.abspath(__file__)); src = open(D + '/check.py', encoding='utf-8').read()
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=55, y_subdivisions=55); o = bpy.context.object
+for l in o.data.uv_layers.active.data: l.uv = (0, 0)
+for i in range(400): c = o.copy(); c.location = (i % 20 * 3, i // 20 * 3, 0); bpy.context.collection.objects.link(c)
+bpy.context.view_layer.update(); s = time.time(); exec(src, {}); print('TOOK', time.time() - s)
+for o in list(bpy.data.objects)[:]:
+    if o.type == 'LIGHT': o.data.type = 'SUN'
+exec(src, {})
+`);
+  const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
+  const [lamp, sun] = [...r.stdout.matchAll(/DROPS_CHECK (.*)/g)].map((m) => JSON.parse(m[1])); assert.ok(sun, r.stdout.slice(-1500) + r.stderr.slice(-800));
+  const took = Number(/TOOK ([\d.]+)/.exec(r.stdout)[1]); assert.ok(took < 6, `${took} s: 27 s after every step of a real village`);
+  assert.ok(lamp.flat_uv.length >= 1 && lamp.flat_uv.length <= 2, `told once for the mesh: ${lamp.flat_uv.length}`);
+  assert.equal(lamp.dark, true); assert.equal(sun.dark, false);
+});
+
 test('in a real Blender: a tree has leaves cut out of a picture, few faces, and a wood stands closed on the ground', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-wood-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
