@@ -207,10 +207,9 @@ const STILL = 3;
  * What stands in the open scene, told by the program instead of asked by the model: 20 of 34 steps of a small model only
  * looked around. The whole list at the first step and after the chat was shortened, then only the lines that changed.
  * @param {any} run
- * @param {{ fullAuto?: boolean, todos?: { content: string, status: string }[], home?: string }} [options]
  * @returns {Promise<string>}
  */
-async function standing(run, mcp, server, signal, { fullAuto = false, todos = [], home = '' } = {}) {
+async function standing(run, mcp, server, signal, { fullAuto = false, todos = /** @type {any[]} */ ([]), home = '' } = {}) {
   const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
   if (!run || !tool || (tool.annotations?.destructiveHint && !fullAuto)) return '';
   const name = `mcp__${server}__${tool.name}`, code = "import json, drops_kit as kit\nprint('DROPS_STANDS ' + json.dumps(kit._stands()))";
