@@ -636,11 +636,11 @@ async function retryTransientServerCutoff(session, t, err) {
     || TRANSIENT_CUTOFF_RE.test(String(err?.code || '') + ' ' + String(err?.message || ''))
   );
   if (!isTransient) return false;
-  const drafted = err?.code === 'ETHINKDRAFT'; // ended by DROPs, not by the server
+  const stuck = err?.code === 'ETHINKSTUCK', drafted = stuck || err?.code === 'ETHINKDRAFT'; // ended by DROPs, not by the server
   if (drafted) { run.draftCuts = (run.draftCuts || 0) + 1; run.draftCutsHere = (run.draftCutsHere || 0) + 1; }
   else run.serverCutoffRetries = (run.serverCutoffRetries || 0) + 1;
   if (run.serverCutoffRetries > 3) return false;
-  session.emit('notice', { transient: true, message: drafted ? 'The model was writing the program in its thoughts; asking it to write the file now…' : err?.code === 'ETHINKLOOP' ? 'The model was going in circles; asking it to decide with what it has…'
+  session.emit('notice', { transient: true, message: stuck ? 'A check failed and the model only thought about it; asking it to try something small…' : drafted ? 'The model was writing the program in its thoughts; asking it to write the file now…' : err?.code === 'ETHINKLOOP' ? 'The model was going in circles; asking it to decide with what it has…'
     : err?.partialText?.trim() || err?.partialThinking?.trim() ? `Model server cut off (${run.serverCutoffRetries}/3); resuming from where it stopped…`
       : `Model server cut off (${run.serverCutoffRetries}/3); asking again…` });
   const msgs = session.data.messages;
@@ -747,7 +747,7 @@ async function requestStep(session, t) {
   const { s, run, signal, text } = t;
   // Twice for one answer and eight times in a task; after that the model thinks as it likes.
   const canWrite = !['plan', 'review', 'spec'].includes(t.opts.mode) && !run.planOnly && !run.noChange && (run.draftCutsHere || 0) < 2 && (run.draftCuts || 0) < 8;
-  const answer = followAnswer(signal, { canWrite });
+  const answer = followAnswer(signal, { canWrite, failed: run.lastVerify === 'fail' });
   try {
     const inline = inlineConversationContext(session.data.inlineExchanges);
     const root = session.data.projectDir;
