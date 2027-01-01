@@ -2616,7 +2616,7 @@ class AgentSession {
       if (seen.isError || !seen.images?.length || craft.sameAsLast(run, server, seen.images[0], args.shading || '')) return news;
       images.push(...seen.images.slice(0, 1).map(({ media_type, data }) => ({ type: 'image', source: { type: 'base64', media_type, data }, _toolImage: true })));
       run.mcpShown = (run.mcpShown || 0) + 1;
-      return craft.SHOWN + (args.shading === 'solid' && usual.shading !== 'solid' ? craft.PLAIN : '') + news;
+      return craft.SHOWN + (args.shading === 'solid' && discipline.mcpLookArgs(look.tool).shading !== 'solid' ? craft.PLAIN : '') + news;
     } catch (e) {
       if (signal?.aborted) throw e;
       return news;

@@ -24,6 +24,8 @@ def _drops_check():
         else: break
     parts = [p for p in parts if p['n'] not in out['ground']]
     out['names'] = [p['n'] for p in parts][:200]
+    _w = bpy.context.scene.world; _n = list(_w.node_tree.nodes) if _w and _w.node_tree else []
+    out['dark'] = not any(o.type == 'LIGHT' and not o.hide_render for o in bpy.context.scene.objects) and not any(n.type in ('TEX_ENVIRONMENT', 'TEX_SKY') for n in _n)
     out['unsaved'] = len(parts) > 3 and not bpy.data.filepath
     if parts:
         lo = [min(p['lo'][i] for p in parts) for i in range(3)]; hi = [max(p['hi'][i] for p in parts) for i in range(3)]

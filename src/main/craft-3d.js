@@ -319,8 +319,8 @@ function aim(tool, args, m, plain = false) {
   const props = tool.inputSchema?.properties || {};
   const out = { ...args };
   if (props.target && m?.ground?.length && m.names?.length && /array/.test(JSON.stringify(props.target))) out.target = m.names;
-  // Colours hide faults of the shape: every other picture shows the bare form.
-  if (plain && props.shading) out.shading = 'solid';
+  // Without a lamp or a sky a picture with materials is black. Colours hide faults of the shape: every other picture shows the bare form.
+  if ((plain || m?.dark) && props.shading) out.shading = 'solid';
   return out;
 }
 

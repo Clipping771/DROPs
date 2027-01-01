@@ -989,11 +989,15 @@ def sheet(name):
     bpy.context.view_layer.update(); lo, hi, s = size(name); _show()
     return {'built': len(d['parts']), 'parts': [q['name'] for q in d['parts']], 'size_m': s}
 
+class _Said(str):
+    """Text that was printed already: printing it again says nothing, but it can be cut and searched."""
+    def __str__(self): return ''
+    def __repr__(self): return ''
 def help(name=None):
     """help('loft') prints how a tool is called and what it does; help() lists all."""
     import inspect
-    for n, f in list(globals().items()):
-        if inspect.isfunction(f) and not n.startswith('_') and f.__module__ == __name__ and name in (None, n, f): print(f'kit.{n}{inspect.signature(f)}: {(f.__doc__ or "").strip()}')
+    said = '\n'.join(f'kit.{n}{inspect.signature(f)}: {(f.__doc__ or "").strip()}' for n, f in list(globals().items()) if inspect.isfunction(f) and not n.startswith('_') and f.__module__ == __name__ and name in (None, n, f))
+    print(said or f'There is no kit.{name}. kit.help() lists all.'); return _Said(said)
 def tris(what):
     return sum(len(p.vertices) - 2 for o in _objs(what) if o.type == 'MESH' for p in o.data.polygons)
 def lods(collection, ratios=(0.5, 0.2)):
@@ -1235,8 +1239,9 @@ def spots(points, horizon, eye=(0, -24, 1.7), lens=35, res=(1920, 1080)):
     cam = _camera(); tx = 18 / lens; cam.data.sensor_width = 36; ty = tx * res[1] / res[0]; up = math.atan((horizon - 0.5) * 2 * ty); cam.data.lens = lens; cam.location = _v(eye); cam.rotation_mode = 'XYZ'; cam.rotation_euler = (math.pi / 2 + up, 0, 0); bpy.context.view_layer.update(); turn_ = cam.matrix_world.to_3x3(); got = {}; said = []; land_ = _floor()
     ray = lambda u, v: turn_ @ Vector(((u - 0.5) * 2 * tx, (0.5 - v) * 2 * ty, -1))
     for n, q in points.items():
+        q = (q[0], max(q[1:]), min(q[1:])) if len(q) > 2 else q  # foot and top are easily mixed up
         d = ray(q[0], q[1])
-        if d.z > -0.004: said.append(f'{n}: its foot at {q[1]} is not under the horizon at {horizon}, so it stands nowhere: read the foot again, or it is far wood behind everything'); continue
+        if d.z > -0.004: said.append(f'{n}: its foot at {q[1]} is not under the horizon at {horizon}, so it stands nowhere. The foot is the LOWEST point, where trunk or wall meets the ground (a palm: the end of its trunk, not its crown). Look at the picture again and call kit.spots once more with that; or it is far wood behind everything'); continue
         z = 0.0
         for _ in range(4): k = (z - eye[2]) / d.z; x, y = eye[0] + d.x * k, eye[1] + d.y * k; z = (drop(land_, x, y) or 0.0) if land_ else 0.0
         far = math.hypot(x - eye[0], y - eye[1]); tall = 0.0

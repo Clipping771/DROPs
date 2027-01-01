@@ -29,6 +29,17 @@ test('a plan that says the opposite of the order does not replace it: the own wo
   assert.match(s.asked[0].messages[0].content[0].text, /"asked"[\s\S]*"must"/, 'the order is read before the plan is made');
 });
 
+test('with a wanted picture of a place DROPs itself has the places read off it, as a ready call, and never hands on nonsense', async () => {
+  const read = { horizon: 0.54, things: { 'Palm L': [0.13, 0.8, 0.04], House_R1: [0.92, 0.66, 0.76], Cloud: [0.5, 0.2, 0.1], Bad: ['x'] }, road: [[0.64, 0.98], [0.52, 0.8], [0.42, 0.7]] };
+  const s = chat(JSON.stringify({ ...BRIEF, thing: 'village scene' }), [{ role: 'user', content: [{ type: 'text', text: 'eirokom gram banao' }, PICTURE] }]), plain = s.requestModel;
+  s.requestModel = async (label, body) => (/horizon/.test(JSON.stringify(body.messages)) ? (s.asked.push(body), { content: [{ type: 'text', text: JSON.stringify(read) }], usage: {} }) : plain(label, body));
+  const told = await study.before(s, {}, hit(), { model: 'm', look, build: true });
+  assert.match(told.text, /kit\.spots\(\{'Palm_L': \(0\.13, 0\.8, 0\.04\), 'House_R1': \(0\.92, 0\.76, 0\.66\), 'Road_1': \(0\.64, 0\.98\), 'Road_2': \(0\.52, 0\.8\), 'Road_3': \(0\.42, 0\.7\)\}, horizon=0\.54\)/, told.text);
+  assert.ok(s.asked.at(-1).messages[0].content.some((b) => b.type === 'image'), 'it looks at the picture');
+  s.data.lastUserGoal = { text: 'x', at: 9 }; s.requestModel = async (label, body) => (/horizon/.test(JSON.stringify(body.messages)) ? { content: [{ type: 'text', text: 'no idea' }], usage: {} } : plain(label, body));
+  assert.match((await study.before(s, {}, hit(), { model: 'm', look, build: true })).text, /kit\.spots first/, 'no usable answer: the model is asked to read it');
+});
+
 test('the first building step of a new thing waits: the need, real designs and the craft come first', async () => {
   const s = chat(), run = {};
   const told = await study.before(s, run, hit(), { model: 'm', look });
@@ -227,7 +238,7 @@ test('a picture of the project that the user names is the design: no web search,
   const s = ask('puro gram ta banao, reference.jpg er moto, Art/village.png e chobi'), told = await study.before(s, {}, hit(), { model: 'm', look: count, build: true });
   assert.match(told.text, /names a picture, reference\.jpg[\s\S]*whole place[\s\S]*own message comes first[\s\S]*kit\.land/);
   assert.equal(told.image.source.data, Buffer.from('picture').toString('base64'));
-  assert.equal(s.asked.length, 1, 'no list of parts for a place'); assert.equal(looked, 0);
+  assert.equal(s.asked.length, 2, 'no list of parts for a place'); assert.match(JSON.stringify(s.asked[1].messages), /"horizon|horizon\\/, 'the second question is where things stand in the picture'); assert.equal(looked, 0);
   await study.before(ask('gram banao, Art/village.png e rakho'), {}, hit(), { model: 'm', look: count, build: true });
   await study.before(ask('like ../reference.jpg'), {}, hit(), { model: 'm', look: count, build: true });
   assert.equal(looked, 2, 'a result to save and a file outside the project are no design');
