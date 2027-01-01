@@ -220,6 +220,43 @@ def tin(name, length, run, low, high, at=(0, 0, 0), axis='X', wave=0.018, pitch=
                 for i in range(m): c = base + j * (m + 1) + i; faces.append([c, c + 1, c + m + 2, c + m + 1])
     return mesh(name, pts, faces, at, **{'solid': 0.002, 'smooth': 60, **k})
 
+def _boards(name, blocks, at=(0, 0, 0), **k):
+    """Many blocks [(size, middle), ...] as one object."""
+    p, f = [], []
+    for d, c in blocks:
+        z = len(p); p += [tuple(c[i] + s[i] * d[i] / 2 for i in range(3)) for s in ((-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1))]
+        f += [tuple(z + i for i in q) for q in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))]
+    return mesh(name, p, f, at, **{'bevel': 0.004, **k})
+def house(name, length, width, height, ridge, at=(0, 0, 0), thick=0.3, doors=(('front', 0, 0.9, 2.0),), windows=(('front', 1.8, 1.0, 0.6, 0.6),), over=0.4, rough=0.02, wall_material=None, roof_material=None, wood_material=None, into='Model'):
+    """A whole simple house, every part in its right place, standing on 'at': walls with real holes, door with frame, windows with frame and open shutters, rafters, ridge beam, wavy tin roof. length along X (the ridge), width along Y, height = top of the walls, ridge = highest point. Sides: 'front' (-Y), 'back', 'left' (-X), 'right'. doors = [(side, middle, width, height)], windows = [(side, middle, bottom, width, height)]; middle is measured along the wall from its centre."""
+    sides = {'front': ('X', 0, -1), 'back': ('X', 0, 1), 'left': ('Y', -1, 0), 'right': ('Y', 1, 0)}
+    for o in list(doors) + list(windows):
+        if o[0] not in sides: raise ValueError(f'{name}: side {o[0]!r}, use front, back, left or right')
+    if not height < ridge: raise ValueError(f'{name}: the ridge ({ridge}) must be higher than the walls ({height})')
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); base = _v(at); slope = (ridge - height) / (width / 2); ang = math.atan(slope); made = []; k = dict(into=into)
+    wood = dict(k, material=wood_material)
+    for side, (axis, sx, sy) in sides.items():
+        long = length if axis == 'X' else width - 2 * thick + 0.02; holes = [(m, 0, w, h) for q, m, w, h in doors if q == side] + [(m, b, w, h) for q, m, b, w, h in windows if q == side]
+        mid = Vector((sx * (length - thick) / 2, sy * (width - thick) / 2, 0)); cut_ = slope * thick
+        made.append(wall(f'{name}_Wall_{side}', long, height + (0 if axis == 'X' else cut_), thick, base + mid, axis, holes, gable=0 if axis == 'X' else ridge - height - cut_, rough=rough, material=wall_material, **k))
+        put = lambda u, v, z: (u, sy * v, z) if axis == 'X' else (sx * v, u, z); dim = lambda u, v, z: (u, v, z) if axis == 'X' else (v, u, z); foot = base + Vector((mid.x, mid.y, 0))
+        for i, (q, m, w, h) in enumerate([d for d in doors if d[0] == side]):
+            j = 0.07; n = max(3, round(w / 0.17)); b = (w - 2 * j) / n; out = thick / 2 - 0.05
+            made.append(_boards(f'{name}_DoorFrame_{side}{i}', [(dim(j, thick + 0.05, h), put(m - w / 2 + j / 2, 0, h / 2)), (dim(j, thick + 0.05, h), put(m + w / 2 - j / 2, 0, h / 2)), (dim(w + 0.24, thick + 0.06, 0.09), put(m, 0, h + 0.02))], foot, **wood))
+            made.append(_boards(f'{name}_Door_{side}{i}', [(dim(b - 0.006, 0.035, h - 0.09), put(m - w / 2 + j + b * (c + 0.5), out, (h - 0.03) / 2)) for c in range(n)] + [(dim(w - 2 * j - 0.02, 0.03, 0.11), put(m, out + 0.03, z)) for z in (0.35, h - 0.4)] + [(dim(0.025, 0.05, 0.16), put(m + w / 2 - j - 0.09, out + 0.04, h * 0.5))], foot, **wood))
+        for i, (q, m, b, w, h) in enumerate([x for x in windows if x[0] == side]):
+            j = 0.05; c = b + h / 2; f = thick / 2 + 0.04
+            made.append(_boards(f'{name}_Window_{side}{i}', [(dim(j, thick + 0.04, h), put(m + e * (w - j) / 2, 0, c)) for e in (-1, 1)] + [(dim(w + 0.14, thick + 0.07, 0.06), put(m, 0, z)) for z in (b - 0.005, b + h + 0.005)] + [(dim(0.022, 0.022, h), put(m - w / 2 + w * e / 4, 0, c)) for e in (1, 2, 3)], foot, **wood))
+            made.append(_boards(f'{name}_Shutter_{side}{i}', [(dim(w / 4 - 0.006, 0.028, h), put(m + e * (w / 2 + w / 4 * (x + 0.5) + 0.01), f - 0.012, c)) for e in (-1, 1) for x in (0, 1)] + [(dim(w / 2 - 0.03, 0.022, 0.06), put(m + e * (w * 0.75 + 0.01), f + 0.012, z)) for e in (-1, 1) for z in (b + h * 0.2, b + h * 0.8)], foot, **wood))
+    run = width / 2 + over; top = lambda y: ridge - slope * abs(y); n = max(3, round((length + over) / 0.8)); L = run / math.cos(ang); deep = 0.08
+    for side in (1, -1):
+        p = []
+        for i in range(n + 1): p.append(((0.06, L - 0.03, deep), (-(length / 2 + over * 0.7) + (length + over * 1.4) * i / n, 0, 0)))
+        made.append(_boards(f'{name}_Rafters_{"back" if side > 0 else "front"}', p, base + Vector((0, side * run / 2, top(run / 2) + 0.035 - deep / 2 / math.cos(ang))), rot=(-side * math.degrees(ang), 0, 0), **wood))
+    made.append(box(f'{name}_RidgeBeam', (length + over * 1.6, 0.09, 0.11), base + Vector((0, 0, ridge - 0.07)), **wood))
+    made.append(tin(f'{name}_Roof', length + 2 * over, run + 0.04, top(run + 0.04) + 0.05, ridge + 0.05, base, material=roof_material, **k))
+    for o in made[1:]: hang(o, made[0])
+    return made
 def palm(name, height=12, at=(0, 0, 0), lean=1.5, turn=0, fronds=20, length=3.4, nuts=6, seed=1, bark=None, leaf=None, nut=None, into='Model'):
     """A coconut palm: a curved ringed trunk and a crown of feathered leaves that hang. lean = how far the top stands beside the foot, another seed = another tree. Three objects: name, name_Leaves, name_Nuts."""
     rng = np.random.default_rng(seed); r = lambda a, b: float(rng.uniform(a, b)); t0 = math.radians(turn); q = lambda t: Vector((lean * t ** 1.7 * math.cos(t0), lean * t ** 1.7 * math.sin(t0), height * t))

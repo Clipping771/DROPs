@@ -1,6 +1,8 @@
 // Know-how for work in a 3D program reached over MCP (Blender, Unity, Unreal, Maya, ...), and DROPs' eyes during it.
 // A small model can write the code but builds blind for many steps and forgets the craft that makes a model look finished.
 
+const path = require('node:path');
+
 const PROGRAM = /blender|unity|unreal|ue5|maya|houdini|cinema.?4d|3ds.?max|godot/i;
 
 const NOTES = `Good 3D work, in this order:
@@ -24,7 +26,7 @@ const KIT = `Ready building tools (tested, use them instead of writing these ste
 - kit.hull(name, stations, wheels=[(x, z, opening_radius)], windows=[(x0, x1), ...], screens=[(x0, x1), ...], doors=[(x0, x1), ...], material=) the whole body of a car, van, bus, truck cab or train as one skin along X, with wheel openings, real windows and pillars; stations = 7 or more of (x, half_width, bottom, belt, top, roof_half_width) from the real side view. Do not cut or stack a vehicle body yourself. Example, a small van 4 m long, front at +x: stations [(-2,.8,.4,1.05,1.7,.7),(-1.9,.86,.3,1.05,1.85,.74),(-1,.88,.24,1.05,1.9,.76),(.3,.88,.24,1.03,1.88,.74),(.8,.88,.24,1,1.7,.7),(1.4,.87,.25,.95,1.08,.7),(1.9,.82,.3,.85,.92,.66),(2,.76,.36,.78,.84,.6)], wheels [(1.3,.32,.38),(-1.25,.32,.38)], windows [(-1.7,-.6),(-.5,.35),(.43,1)], screens [(.55,1.3)], doors [(-.55,.4)]
 - kit.tube(name, points, radius) | kit.strip(name, points, across, width, thick, out) band lying on a surface | kit.mesh(name, points, faces, at) free shape
 - kit.cut(obj, tool_objects) takes shapes out: wheel arches, openings, and the thin joints between panels, doors, lids | kit.region(obj, outline2D, material, sink=.004, axis='Y', side='both') cuts an outline into a skin and gives it another material: windows in a cabin so that roof and pillars stay, stripes, soles | kit.wrap(part, onto, axis) bends a flat panel(..., cells=8) onto a curved skin: lamps, badges, plates
-- Buildings and nature: kit.wall(name, length, height, thick, at, axis, openings=[(middle, bottom, width, height)], gable=0, rough=.02, material=) one solid wall with real door and window holes, rough for mud; kit.tin(name, length, run, low, high, at, axis, both=True, material=) a roof of wavy metal sheets; kit.palm(name, height, at, lean, turn, seed=) a coconut palm, another seed for another tree
+- Buildings and nature: kit.house(name, length, width, height, ridge, at, doors=[('front', middle, width, height)], windows=[('front', middle, bottom, width, height)], over=.4, wall_material=, roof_material=, wood_material=) a whole simple house with door, shutters, rafters and tin roof, all in place: start every house with it, then add what is special | kit.wall(name, length, height, thick, at, axis, openings=[(middle, bottom, width, height)], gable=0, rough=.02, material=) one solid wall with real door and window holes, 'at' is the middle of its foot (z = 0 on the ground), axis is the direction it runs, rough for mud; kit.tin(name, length, run, low, high, at, axis, both=True, material=) a roof of wavy metal sheets; kit.palm(name, height, at, lean, turn, seed=) a coconut palm, another seed for another tree
 - End wall of a curved cover: kit.panel with the cover's own side outline (points along the curve, then straight back)
 - kit.around(obj, count, axis, centre) spokes, bolts | kit.copies(obj, places) rivets | kit.twin(obj, new_name, axis='Y') other side | kit.hang(child, parent) | kit.move(what, (dx,dy,dz)) | kit.wipe(names)
 - kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.photo(name, folder, metres=2) a real photographed material from a folder that free_asset saved: take it before kit.surface for walls, roofs, wood, ground | kit.asset(folder, name, at, turn, scale) brings in a downloaded model with its pictures; call it again for more copies, only=0, 1 .. for one kind out of a set of plants | kit.glass(name) | kit.paint(obj, material)
@@ -279,16 +281,32 @@ const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could n
 /** @type {[RegExp, RegExp, string][]} */
 const BY_HAND = [
   [/ShaderNodeTexImage/, /FreeAssets|_diff|_nor_gl|_arm/i, 'kit.photo(name, folder, metres) makes the whole material from that folder in one line'],
+  [/house|ghor|\bhut\b|building/i, /from_pydata|primitive_cube_add|bmesh\.ops\.create_cube/, 'kit.house(name, length, width, height, ridge, at, doors, windows, over, wall_material, roof_material, wood_material) makes a whole simple house with every part in place'],
   [/wall|deyal/i, /from_pydata|primitive_cube_add|bmesh\.ops\.create_cube/, 'kit.wall(name, length, height, thick, at, axis, openings=[(middle, bottom, width, height)], gable, rough, material) makes one solid wall with real holes and UVs'],
   [/roof|corrugat|\btin\b/i, /from_pydata|primitive_(?:cube|plane)_add|primitive_grid_add/, 'kit.tin(name, length, run, low, high, at, axis, material) makes the wavy metal roof'],
   [/palm|coconut/i, /from_pydata|primitive_cylinder_add|bevel_depth/, 'kit.palm(name, height, at, lean, turn, seed) makes the tree'],
   [/import_scene|fbx_import/, /FreeAssets/, 'kit.asset(folder, name, at, turn, scale) brings the model in with its pictures'],
 ];
+/** The surfaces free_asset has saved in the project. */
+function photoFolders(projectDir) {
+  const fs = require('fs'), found = [];
+  for (const base of ['Assets/FreeAssets', 'assets']) {
+    try {
+      for (const d of fs.readdirSync(path.join(projectDir, base), { withFileTypes: true })) {
+        if (d.isDirectory() && fs.readdirSync(path.join(projectDir, base, d.name)).some((f) => /_diff_[124]k\.\w+$/.test(f))) found.push(`${base}/${d.name}`);
+      }
+    } catch { /* there is none */ }
+  }
+  return found;
+}
 /** A small model wrote 60 lines by hand for what one line of the kit does, without UVs: told after the step, each tool once. */
-function kitNote(run, code) {
+function kitNote(run, code, projectDir = '') {
   const text = String(code || '');
-  if (!run || !text || /\bkit\.\w+\(/.test(text)) return '';
+  if (!run || !text) return '';
   const told = (run.kitTold ||= new Set());
+  const photos = projectDir && /\bkit\.surface\(/.test(text) && !/\bkit\.photo\(/.test(text) && !told.has('photo') ? photoFolders(projectDir) : [];
+  if (photos.length) { told.add('photo'); return `\n\n[DROPs] kit.surface paints a made-up surface. This project has real photographed ones: ${photos.slice(0, 12).join(', ')}. Take kit.photo(name, ${JSON.stringify(path.join(projectDir, path.dirname(photos[0])).replace(/\\/g, '/'))} + '/<folder>', metres) for what they show, under the same material name: everything that has the material changes with it.`; }
+  if (/\bkit\.\w+\(/.test(text)) return '';
   const hits = BY_HAND.filter(([a, b, say]) => a.test(text) && b.test(text) && !told.has(say));
   for (const h of hits) told.add(h[2]);
   return hits.length ? `\n\n[DROPs] You wrote this by hand. The ready tools do it better and shorter (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nUse them from the next step on, and to repair these parts: the same name replaces the old object.` : '';

@@ -441,10 +441,12 @@ test('the building tools are in the program before the first code, once, and com
   assert.equal(await craft.giveKit(run, mcp, 'blender', name), false);
   assert.equal(await craft.giveKit(run, mcp, 'notes', 'mcp__notes__execute_code'), false, 'only for Blender');
   assert.equal(sent.length, 1);
-  assert.match(sent[0], /def loft\(/);
+  // The kit travels packed (a call carries 64 KB at most): what arrives is what counts.
+  const arrived = require('node:zlib').inflateSync(Buffer.from(/b64decode\('([^']+)'\)/.exec(sent[0])[1], 'base64')).toString('utf8');
+  assert.match(arrived, /def loft\(/);
   assert.equal(craft.noKit("ModuleNotFoundError: No module named 'drops_kit'"), true);
   assert.equal(await craft.giveKit(run, mcp, 'blender', name, undefined, true), true);
-  for (const [, f] of craft.KIT.matchAll(/kit\.(\w+)\(/g)) assert.ok(sent[0].includes(`def ${f}(`), `kit.${f} exists`);
+  for (const [, f] of craft.KIT.matchAll(/kit\.(\w+)\(/g)) assert.ok(arrived.includes(`def ${f}(`), `kit.${f} exists`);
   assert.match(craft.notesFor('blender', [tool]), /import drops_kit as kit/);
   assert.doesNotMatch(craft.notesFor('blender', []), /drops_kit/, 'no code tool, no kit');
   const m = { parts: 5, size: [1, 1, 1], flat_uv: [{ part: 'Cap', faces: 9, of: 12 }], lod: [{ name: 'A_LOD1', size: [1, 2, 1], full: 'A', should: [1, 1, 1] }] };
