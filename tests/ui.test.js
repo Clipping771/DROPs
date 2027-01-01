@@ -6115,6 +6115,28 @@ test('many steps of one kind take one line: the one at work, a question always, 
   } finally { await endPlayed(); }
 });
 
+test('the thoughts of a step take one line: the newest, and opened it brings the earlier ones', async () => {
+  await playedChat('ui-thoughts');
+  try {
+    const shown = () => win.$$eval('.thinking', (l) => l.filter((x) => /** @type {HTMLElement} */ (x).offsetParent).map((x) => x.querySelector('.think-body').textContent));
+    const count = (n) => win.waitForFunction((n) => [...document.querySelectorAll('.thinking')].filter((x) => /** @type {HTMLElement} */ (x).offsetParent).length === n, n);
+    await win.evaluate(() => {
+      for (let i = 1; i <= 4; i++) {
+        ev('iteration-start');
+        ev('block-start', { index: 0, blockType: 'thinking' }); ev('thinking-delta', { index: 0, text: `thought ${i}` }); ev('block-stop', { index: 0 });
+        const t = { id: `th${i}`, name: 'mcp__blender__execute_blender_code', mcp: true };
+        ev('block-start', { index: 1, blockType: 'tool_use', ...t }); ev('tool-start', { ...t, input: { code: `print(${i})` } }); ev('tool-end', { id: t.id, ok: true, output: 'x' });
+      }
+    });
+    await count(1);
+    assert.deepEqual(await shown(), ['thought 4']);
+    await win.locator('.thinking:visible > summary').click();
+    await count(4);
+    await win.locator('.thinking:visible > summary').last().click();
+    await count(1);
+  } finally { await endPlayed(); }
+});
+
 test('a program over MCP: its code reads as code, its name stands on the line, its picture opens inside the window', async () => {
   await playedChat('ui-mcp');
   try {

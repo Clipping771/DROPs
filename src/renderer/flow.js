@@ -292,6 +292,14 @@ window.Flow = (() => {
       visible.add(more);
     }
   }
+  /** The thoughts of one step: the newest stands for all of them and, opened, brings the earlier ones. One that is being read stays. */
+  function foldThoughts(notes, visible) {
+    const all = notes.filter((n) => n.classList.contains('thinking')), newest = all.at(-1);
+    for (const el of all) {
+      if (!el._folds) { el._folds = true; el.addEventListener('toggle', refresh); }
+      if (el !== newest && !newest.open && !el.open) visible.delete(el);
+    }
+  }
   function drawStage(v, turns, i) {
     const at = spot(v), turn = turns[i], stops = stopsOf(turn), last = i === turns.length - 1, busy = v.busy && last;
     if (typeof at.stop === 'number' && at.stop >= stops.length) at.stop = null;
@@ -304,7 +312,7 @@ window.Flow = (() => {
     const visible = new Set(stop ? [...stop.tools, ...stop.notes]
       // Work that ended without an answer: what DROPs said on the way is all there is to read.
       : !busy && !answer ? stops.flatMap((s) => s.notes.filter((n) => n.classList.contains('step-note'))) : []);
-    if (stop) foldAlike(stop.tools, visible, (at.opened ||= new Set()));
+    if (stop) { foldAlike(stop.tools, visible, (at.opened ||= new Set())); foldThoughts(stop.notes, visible); }
     // A helper shows no work of its own on the card, so the line that says what it does now stands under it.
     const helping = live && !answer && stop?.kind === 'agent';
     for (const el of v.el.children) {
