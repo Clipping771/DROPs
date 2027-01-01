@@ -1247,7 +1247,7 @@ def spots(points, horizon, eye=None, lens=35, res=(1920, 1080)):
             up_ = e; half -= w
             if half <= 0: break
         eye = (0, -24, round(min(max(up_, 1.2), 40), 1)); print(f'Taken from {eye[2]} m above the ground.')
-    cam = _camera(); tx = 18 / lens; cam.data.sensor_width = 36; ty = tx * res[1] / res[0]; up = math.atan((horizon - 0.5) * 2 * ty); cam.data.lens = lens; cam.location = _v(eye); cam.rotation_mode = 'XYZ'; cam.rotation_euler = (math.pi / 2 + up, 0, 0); bpy.context.view_layer.update(); turn_ = cam.matrix_world.to_3x3(); got = {}; said = []; land_ = _floor()
+    cam = _camera(); tx = 18 / lens; cam.data.sensor_width = 36; ty = tx * res[1] / res[0]; up = math.atan((horizon - 0.5) * 2 * ty); cam.data.lens = lens; cam.location = _v(eye); cam.rotation_mode = 'XYZ'; cam.rotation_euler = (math.pi / 2 + up, 0, 0); bpy.context.scene['drops_eye'] = [float(x) for x in (lens, *eye, *cam.rotation_euler)]; bpy.context.view_layer.update(); turn_ = cam.matrix_world.to_3x3(); got = {}; said = []; land_ = _floor()
     ray = lambda u, v: turn_ @ Vector(((u - 0.5) * 2 * tx, (0.5 - v) * 2 * ty, -1))
     for n, q in points.items():
         q = (q[0], max(q[1:]), min(q[1:])) if len(q) > 2 else q  # foot and top are easily mixed up
@@ -1261,6 +1261,11 @@ def spots(points, horizon, eye=None, lens=35, res=(1920, 1080)):
     way = sorted((v[:2] for n, v in got.items() if re.search('road|path|rasta', n, re.I)), key=lambda p: p[1])
     if len(way) > 1: said.append(f'The road of the picture, nearest first, for kit.land: roads=[({way}, width)]. Keep its bends; if it has to be longer, go on in the direction of its last piece.')
     print('\n'.join(said) + '\nIf a height is not that of the real thing (a door is 2 m, a house 3 to 5, a coconut palm 8 to 15), change eye height or lens, not the points.'); return got
+def _stood():
+    """The camera of the scene; one that kit.spots had set comes back after the scene was cleared."""
+    cam = bpy.data.objects.get('Scene_Camera'); was = bpy.context.scene.get('drops_eye')
+    if not cam and was: cam = _camera(); cam.data.sensor_width = 36; cam.data.lens = was[0]; cam.location = was[1:4]; cam.rotation_mode = 'XYZ'; cam.rotation_euler = was[4:7]
+    return cam
 def _places(cam, res):
     """Where the larger things are in the picture, as shares, to hold against the wanted one."""
     w = cam.matrix_world.inverted(); tx = cam.data.sensor_width / 2 / cam.data.lens; ty = tx * res[1] / res[0]; things = {}
@@ -1277,7 +1282,7 @@ def _places(cam, res):
 def view(path, eye=None, target=None, lens=35, res=(1920, 1080), exposure=None, samples=48, like=None):
     """Renders the whole place as somebody standing there sees it: eye and target are points in metres (1.6 over the ground for a person); without them from where the camera stands. The camera stays as Scene_Camera, and the light of the last picture unless exposure is given. like = a picture to come close to (reference.jpg): the colours of both are compared place by place and the biggest differences are named."""
     shot = _shot(path, like); wipe('Studio'); sc = bpy.context.scene
-    if eye is None and not bpy.data.objects.get('Scene_Camera') or (eye is None) != (target is None): raise ValueError('kit.view needs eye and target: kit.view(path, (0, -24, 1.7), (0, 10, 2))')
+    if eye is None and not _stood() or (eye is None) != (target is None): raise ValueError('kit.view needs eye and target: kit.view(path, (0, -24, 1.7), (0, 10, 2))')
     cam = _camera()
     if eye is not None: cam.data.lens = lens; cam.location = _v(eye); cam.rotation_euler = (_v(target) - _v(eye)).to_track_quat('-Z', 'Y').to_euler()
     sc.render.resolution_x, sc.render.resolution_y = res; sc.render.resolution_percentage = 100; ids = [e.identifier for e in type(sc.render).bl_rna.properties['engine'].enum_items]; sc.render.engine = next((e for e in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT') if e in ids), sc.render.engine)
