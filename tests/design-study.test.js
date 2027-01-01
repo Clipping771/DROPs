@@ -36,6 +36,9 @@ test('with a wanted picture of a place DROPs itself has the places read off it, 
   const told = await study.before(s, {}, hit(), { model: 'm', look, build: true });
   assert.match(told.text, /kit\.spots\(\{'Palm_L': \(0\.13, 0\.8, 0\.04\), 'House_R1': \(0\.92, 0\.76, 0\.66\), 'Road_1': \(0\.64, 0\.98\), 'Road_2': \(0\.52, 0\.8\), 'Road_3': \(0\.453, 0\.7\)\}, horizon=0\.54\)/, told.text);
   assert.ok(s.asked.at(-1).messages[0].content.some((b) => b.type === 'image'), 'it looks at the picture');
+  // Two steps and a minute went into asking how the tools are called.
+  for (const call of ['land(name, size_', 'house(name, length, width', 'palm(name, height=12', 'wood(name, line', 'grass(name, area', 'daylight(sky=None', 'view(path']) assert.ok(told.text.includes('kit.' + call), call);
+  assert.match(told.text, /no kit\.help needed/); assert.ok(told.text.length < 16000, `${told.text.length} characters: the calls, not the whole kit`);
   assert.doesNotMatch(told.text, /road in the picture bends/, 'a straight road stays straight in a picture');
   // "bekano" (bent) was taken for "straight" in the plan, and the road was built straight although the picture shows its bends.
   s.data.lastUserGoal = { text: 'x', at: 8 }; read.road = [[0.62, 0.98], [0.58, 0.87], [0.5, 0.78], [0.45, 0.73], [0.41, 0.7]];

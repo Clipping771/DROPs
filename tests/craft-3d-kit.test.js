@@ -432,7 +432,7 @@ print('RESULT ' + json.dumps(R))
   assert.doesNotMatch(R.right, /PICTURE HAS IT/); assert.match(R.moved, /NOT WHERE THE PICTURE HAS IT: Pole_R belongs at \(-?[\d.]+, -?[\d.]+\)\./);
   assert.ok(R.again, 'cleared with the start scene, the camera comes back where kit.spots had set it');
   // A picture from above taken for one from a person's eyes made houses of 0.65 m.
-  assert.ok(R.up > 3 && R.up < 7, `eye at ${R.up} m`); assert.ok(R.v.Palm_L[2] > 8 && R.v.Palm_L[2] < 16, `palm ${R.v.Palm_L[2]} m`); assert.ok(R.v.Road_5[1] - R.v.Road_1[1] > 20, `road ${R.v.Road_5[1] - R.v.Road_1[1]} m: 27 by geometry, 12 from a person's eyes`);
+  assert.ok(R.up > 3 && R.up < 7, `eye at ${R.up} m`); assert.ok(R.v.Palm_L[2] > 8 && R.v.Palm_L[2] < 20, `palm ${R.v.Palm_L[2]} m`); assert.ok(R.v.House_L[2] > 2.2 && R.v.House_R[2] > 2.8, `houses ${R.v.House_L[2]} and ${R.v.House_R[2]} m: one tall palm counted for everything`); assert.ok(R.v.Road_5[1] - R.v.Road_1[1] > 20, `road ${R.v.Road_5[1] - R.v.Road_1[1]} m: 27 by geometry, 12 from a person's eyes`);
   for (const [name, ...want] of [['Pole_L', 0.1, 0.8, 0.1], ['Pole_R', 0.7, 0.7, 0.3]]) {
     const at = new RegExp(`${name} \\(([\\d.-]+), ([\\d.-]+), ([\\d.-]+)\\)`).exec(R.said); assert.ok(at, R.said);
     want.forEach((w, i) => assert.ok(Math.abs(Number(at[i + 1]) - w) < 0.04, `${name}: ${at[0]} instead of ${want}`));

@@ -1237,15 +1237,12 @@ def _camera():
 _TALL = (('palm|coconut|narikel', 11), ('house|hut|home|ghor', 3.8), ('tree|gach|mango', 7), ('person|man|woman|manush', 1.7), ('bush|jhop', 1.3), ('door', 2), ('car|cart', 1.6), ('pole|lamp', 6))
 def spots(points, horizon, eye=None, lens=35, res=(1920, 1080)):
     """Where the things of a wanted picture stand, in metres. Read them off the picture as shares of it, 0 to 1 from the left and from the top: points = {'Palm_L': (0.10, 0.80, 0.04), 'Road_1': (0.55, 1.0)} = (across, foot[, top]); foot is where it touches the ground, top its highest point. horizon = the share from the top where the ground would end. Sets Scene_Camera at eye (without one, as high as the known heights of palms, houses, trees and people say), looking to +Y, so that kit.view(path, like=...) without an eye shows it from there. Answers {name: (x, y, height)}. A road: several points along its middle, near to far."""
-    if eye is None:  # how high the picture was taken follows from things whose real height is known; the larger ones count more
+    if eye is None:  # how high the picture was taken follows from things whose real height is known
         v = []
         for n, q in points.items():
             real = next((h for w, h in _TALL if re.search(w, n, re.I)), 0) if len(q) > 2 else 0; low, high = (max(q[1:]), min(q[1:])) if real else (0, 0)
-            if real and low - horizon > 0.02 and low - high > 0.02: v.append((real * (low - horizon) / (low - high), low - high))
-        v.sort(); half = sum(w for _, w in v) / 2; up_ = 1.7
-        for e, w in v:
-            up_ = e; half -= w
-            if half <= 0: break
+            if real and low - horizon > 0.02 and low - high > 0.02: v.append((real * (low - horizon) / (low - high), n))
+        up_ = math.exp(sum(math.log(e) for e, _ in v) / len(v)) if v else 1.7  # each thing has one voice: palms differ most in height, and a large one in front made every house too low
         eye = (0, -24, round(min(max(up_, 1.2), 40), 1)); print(f'Taken from {eye[2]} m above the ground.')
     cam = _camera(); tx = 18 / lens; cam.data.sensor_width = 36; ty = tx * res[1] / res[0]; up = math.atan((horizon - 0.5) * 2 * ty); cam.data.lens = lens; cam.location = _v(eye); cam.rotation_mode = 'XYZ'; cam.rotation_euler = (math.pi / 2 + up, 0, 0); bpy.context.scene['drops_eye'] = [float(x) for x in (lens, *eye, *cam.rotation_euler)]; bpy.context.view_layer.update(); turn_ = cam.matrix_world.to_3x3(); got = {}; said = []; land_ = _floor()
     ray = lambda u, v: turn_ @ Vector(((u - 0.5) * 2 * tx, (0.5 - v) * 2 * ty, -1))

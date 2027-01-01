@@ -324,6 +324,15 @@ function aim(tool, args, m, plain = false) {
   return out;
 }
 
+/** The cube every new Blender scene starts with: a picture of it cost a look and showed nothing. */
+const startCube = (/** @type {any} */ m) => m?.names?.length === 1 && m.names[0] === 'Cube' && !!m.size?.every((/** @type {number} */ n) => n === 2);
+
+/** How tools of the kit are called, read from the kit itself, so that the model need not ask. */
+function signatures(names) {
+  const source = require('./craft-3d-kit');
+  return names.map((n) => new RegExp(`^def (${n}\\(.*\\)):\\n\\s+"""(.*?)"""`, 'm').exec(source)).filter(Boolean).map((m) => `kit.${m[1]}: ${m[2]}`).join('\n');
+}
+
 /** The line that goes through img.pixels one by one inside a loop, '' when there is none. A copy (list(img.pixels), img.pixels[:]) is fast and fine. */
 function slowPixels(text) {
   if (!/\.pixels\b/.test(text) || !/\b(?:for|while)\b/.test(text)) return '';
@@ -446,4 +455,4 @@ function kitNote(run, code, projectDir = '') {
   return hits.length ? `\n\n[DROPs] You wrote this by hand. The ready tools do it better and shorter (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nUse them from the next step on, and to repair these parts: the same name replaces the old object.` : '';
 }
 
-module.exports = { rendered, like, likeNote, kitNote, codeName, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { startCube, signatures, rendered, like, likeNote, kitNote, codeName, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };

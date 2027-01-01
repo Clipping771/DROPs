@@ -2604,7 +2604,7 @@ class AgentSession {
     const words = craft.measured(numbers, false), told = (run.mcpMeasured ||= new Map());
     const news = words && told.get(server) !== words ? `\n\n${words}` : '';
     told.set(server, words);
-    if (!look || numbers?.parts === 0) return news;
+    if (!look || numbers?.parts === 0 || craft.startCube(numbers)) return news;
     const from = Date.now();
     const usual = craft.aim(look.tool, discipline.mcpLookArgs(look.tool), numbers);
     // The bare form only when the shapes have changed since the last picture.
