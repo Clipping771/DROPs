@@ -1104,6 +1104,27 @@ def grass(name, area, density=5, height=0.45, dry=0.5, ground='Ground', avoid=()
     n = int(min(6000, want)); said = []
     for v, t in enumerate(tufts): said.append(scatter(t.name, f'{name}_{"ABCD"[v]}', n // 4, area, ground, (0.7, 1.35), seed * 10 + v, avoid, near, 0.01, into))
     wipe(*[t.name for t in tufts]); return f'{sum(int(x.split(" ", 1)[0]) for x in said)} tufts of {name}' + (f' (it would take {int(want)} for density {density}: make the area smaller, near the eye)' if want > 6000 else '')
+def tone(what, saturation=1.0, bright=1.0, tint=None, hue=0.0):
+    """Makes the colours of a material (by name; 'Grass' takes every material whose name starts so) or of the 'sky' stronger, lighter or shifted, without making it again: saturation=1.4, bright=1.3, tint=(1, .7, .4) towards orange, hue from -0.5 to 0.5. Called again it replaces the last toning. Unity gets the same colours."""
+    if what == 'sky':
+        trees = [(bpy.context.scene.world.node_tree, next((n for n in bpy.context.scene.world.node_tree.nodes if n.type == 'BACKGROUND'), None), 'Color')] if bpy.context.scene.world and bpy.context.scene.world.node_tree else []
+    else:
+        mats = [m for m in bpy.data.materials if m.name == what or m.name.startswith(str(what))] if isinstance(what, str) else [what]
+        trees = [(m.node_tree, next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None), 'Base Color') for m in mats if m.node_tree]
+    if not trees: raise ValueError(f'There is no material called {what!r}. Materials: {[m.name for m in bpy.data.materials][:30]}, or "sky"')
+    for t, s_, k in trees:
+        if not s_: continue
+        for old in [n for n in t.nodes if n.get('drops_tone')]:
+            src = next((i.links[0].from_socket for i in old.inputs if i.type == 'RGBA' and i.is_linked), None); ends = [l.to_socket for o in old.outputs for l in o.links]; t.nodes.remove(old)
+            for e in ends:
+                if src: t.links.new(src, e)
+        sock = s_.inputs[k]
+        if not sock.is_linked and 'drops_plain' in s_: sock.default_value = list(s_['drops_plain'])
+        if not sock.is_linked: s_['drops_plain'] = list(sock.default_value); import colorsys; h, q, v = colorsys.rgb_to_hsv(*sock.default_value[:3]); c = colorsys.hsv_to_rgb((h + hue) % 1, min(1, q * saturation), v * bright); sock.default_value = [*(a * b for a, b in zip(c, tint or (1, 1, 1))), 1]; continue
+        src = sock.links[0].from_socket; n = t.nodes.new('ShaderNodeHueSaturation'); n['drops_tone'] = True; n.inputs['Hue'].default_value = 0.5 + hue; n.inputs['Saturation'].default_value = saturation; n.inputs['Value'].default_value = bright; t.links.new(src, n.inputs['Color']); end = n.outputs[0]
+        if tint: x = t.nodes.new('ShaderNodeMix'); x['drops_tone'] = True; x.data_type = 'RGBA'; x.blend_type = 'MULTIPLY'; x.inputs[0].default_value = 1; t.links.new(end, x.inputs[6]); x.inputs[7].default_value = (*tint[:3], 1); end = x.outputs[2]
+        t.links.new(end, sock)
+    return f'{len(trees)} toned'
 def daylight(sky=None, height=28, turn=-50, strength=5.0, warm=0.45, sky_strength=0.8):
     """Daylight for a place outdoors: the photographed sky of a free_asset folder around everything and a sun with soft shadows. height = degrees over the horizon (low is a golden evening, 60 is noon), turn = where it shines from (0 = from +Y), warm = 0 white to 1 orange."""
     wipe('Studio'); sc = bpy.context.scene; old = bpy.data.objects.get('Sun_Daylight')
@@ -1162,7 +1183,7 @@ def _unlike(mine, other, exposure=0.0):
     lin = lambda q: np.median(np.concatenate([(np.maximum(c, 0) ** 2.2) @ np.array((.21, .72, .07), np.float32) for line in q for c in line])) + 1e-4
     step = math.log2(float(lin(b) / lin(a))); sat = lambda q: float(np.mean([c.max(1) - c.min(1) for line in q for c in line])); help_ = ''
     if abs(step) > 0.25: help_ += f' It is too {"dark" if step > 0 else "light"}: kit.view(..., exposure={exposure + max(-2, min(2, step)):.1f}).'
-    if sat(b) > sat(a) * 1.25: help_ += ' The wanted colours are stronger: make the materials again with kit.photo(name, folder, tint=...) in the colour of the wanted picture, and the sun warmer with kit.daylight(warm=).'
+    if sat(b) > sat(a) * 1.25: help_ += ' The wanted colours are stronger: kit.tone(material, saturation=1.5, bright=1.2, tint=(r, g, b)) for the large surfaces, kit.tone("sky", saturation=1.4) for the sky, and the sun warmer with kit.daylight(warm=).'
     out.sort(reverse=True); far = [t for d, t in out if d > 0.22][:5]
     return f'\n{max(0, round(100 - 100 * sum(d for d, _ in out) / 12 / 0.8))} of 100 like the wanted picture in colour and light.' + help_ + (' Biggest differences: ' + '; '.join(far) + '. Change what stands there (ground, plants, tint of the material, sky) before anything small.' if far else '')
 def _shares(cam, res):
@@ -1195,14 +1216,25 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
         a = np.empty(k.size[0] * k.size[1] * 4, np.float32); k.pixels.foreach_get(a); q = a.reshape(k.size[1], k.size[0], 4); bpy.data.images.remove(k); return q
     def write(file, a, srgb):
         im = bpy.data.images.new('drops_tmp', a.shape[1], a.shape[0], alpha=True, float_buffer=False); im.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'; im.alpha_mode = 'CHANNEL_PACKED'; im.pixels.foreach_set(np.ascontiguousarray(a, np.float32).ravel()); im.filepath_raw = file; im.file_format = 'PNG'; im.save(); bpy.data.images.remove(im); return rel(file)
+    tones = []
+    def toned(a, how):
+        # Hue, saturation and value of a Blender node, worked into the picture itself: Unity has no such node.
+        for h, s_, v in reversed(how):
+            q = np.clip(a[..., :3], 0, 1) ** 2.2; hi = q.max(-1); lo = q.min(-1); d = hi - lo; k = np.where(d > 1e-6, d, 1)
+            H = np.where(hi == q[..., 0], ((q[..., 1] - q[..., 2]) / k) % 6, np.where(hi == q[..., 1], (q[..., 2] - q[..., 0]) / k + 2, (q[..., 0] - q[..., 1]) / k + 4)) / 6
+            H = (H + h + 0.5) % 1.0; S = np.clip(np.where(hi > 1e-6, d / np.where(hi > 1e-6, hi, 1), 0) * s_, 0, 1); V = hi * v
+            f = lambda n: V * (1 - S * np.clip(np.minimum((n + H * 6) % 6, 4 - (n + H * 6) % 6), 0, 1)); a = a.copy(); a[..., :3] = np.clip(np.stack([f(5), f(3), f(1)], -1), 0, 1) ** (1 / 2.2)
+        return a
     def origin(sock):
         # The picture behind an input, through tint, normal map and split colour; and which channel of it.
-        ch = None; tint = (1, 1, 1)
+        ch = None; tint = (1, 1, 1); tones.clear()
         while sock and sock.is_linked:
             l = sock.links[0]; n = l.from_node
             if n.type == 'TEX_IMAGE': return n, ch, tint
-            if n.type == 'MIX': tint = tuple(n.inputs[7].default_value[:3]); sock = n.inputs[6]
+            if n.type == 'MIX': tint = tuple(a * b for a, b in zip(tint, n.inputs[7].default_value[:3])); sock = n.inputs[6]
             elif n.type == 'NORMAL_MAP': sock = n.inputs['Color']
+            elif n.type == 'HUE_SAT': tones.append([float(n.inputs[k].default_value) for k in ('Hue', 'Saturation', 'Value')]); sock = n.inputs['Color']
+            elif n.type in ('GAMMA', 'BRIGHTCONTRAST'): sock = n.inputs['Color']
             elif n.type == 'SEPARATE_COLOR': ch = list(n.outputs).index(l.from_socket); sock = n.inputs[0]
             else: return None, None, tint
         return None, None, tint
@@ -1212,11 +1244,12 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
     for m in {s.material for o in obs for s in o.material_slots if s.material}:
         p = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if m.node_tree else None; e = dict(n=m.name, colour='', normal='', mask='', tint=[1, 1, 1], tile=1.0, metal=0.0, smooth=0.2, cut=False); mats.append(e)
         if not p: e['tint'] = list(m.diffuse_color[:3]); continue
-        c, _, t = origin(p.inputs['Base Color']); a, ach, _ = origin(p.inputs['Alpha']); e['tint'] = list(t) if c else list(p.inputs['Base Color'].default_value[:3]); e['metal'] = p.inputs['Metallic'].default_value; e['smooth'] = 1 - p.inputs['Roughness'].default_value
+        c, _, t = origin(p.inputs['Base Color']); how = list(tones); a, ach, _ = origin(p.inputs['Alpha']); e['tint'] = list(t) if c else list(p.inputs['Base Color'].default_value[:3]); e['metal'] = p.inputs['Metallic'].default_value; e['smooth'] = 1 - p.inputs['Roughness'].default_value
         if c:
             v = c.inputs['Vector'].links[0].from_node if c.inputs['Vector'].is_linked else None; e['tile'] = v.inputs['Scale'].default_value[0] if v and v.type == 'MAPPING' else 1.0
             if a and a.image:
-                q = grey(c.image, 2048); k = grey(a.image, 2048); q[..., 3] = (k[..., 3] if a.image == c.image and ach is None else k[..., ach or 0]) if k.shape == q.shape else 1; e['cut'] = True; e['colour'] = write(os.path.join(tex, clean(m.name) + '_colour.png'), q, True)
+                q = toned(grey(c.image, 2048), how); k = grey(a.image, 2048); q[..., 3] = (k[..., 3] if a.image == c.image and ach is None else k[..., ach or 0]) if k.shape == q.shape else 1; e['cut'] = True; e['colour'] = write(os.path.join(tex, clean(m.name) + '_colour.png'), q, True)
+            elif how: e['colour'] = write(os.path.join(tex, clean(m.name) + '_colour.png'), toned(grey(c.image, 2048), how), True)
             else: e['colour'] = _keep(c.image, os.path.join(tex, clean(m.name) + '_colour'), rel, write, grey, True)
         n, _, _ = origin(p.inputs['Normal'])
         if n: e['normal'] = _keep(n.image, os.path.join(tex, clean(m.name) + '_normal'), rel, write, grey, False)

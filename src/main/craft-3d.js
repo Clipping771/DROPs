@@ -31,7 +31,7 @@ const KIT = `Ready building tools (tested, use them instead of writing these ste
 - Into Unity: kit.unity(project folder, 'Village') takes the whole scene over with materials, sun, sky, camera, colliders and distances for small things; its answer names the next command, with which Unity builds the scene (DropsScene.BuildAll, or menu DROPs > Build scenes) and saves Assets/Scenes/Village.unity and a picture of it in Art/. Never an .fbx by hand: it arrives without its materials
 - End wall of a curved cover: kit.panel with the cover's own side outline (points along the curve, then straight back)
 - kit.around(obj, count, axis, centre) spokes, bolts | kit.copies(obj, places) rivets | kit.twin(obj, new_name, axis='Y') other side | kit.hang(child, parent) | kit.move(what, (dx,dy,dz)) | kit.wipe(names)
-- kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.photo(name, folder, metres=2) a real photographed material from a folder that free_asset saved: take it before kit.surface for walls, roofs, wood, ground | kit.asset(folder, name, at, turn, scale) brings in a downloaded model with its pictures; call it again for more copies, only=0, 1 .. for one kind out of a set of plants | kit.glass(name) | kit.paint(obj, material)
+- kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.photo(name, folder, metres=2) a real photographed material from a folder that free_asset saved: take it before kit.surface for walls, roofs, wood, ground | kit.tone(material or 'sky', saturation=, bright=, tint=) changes its colours | kit.asset(folder, name, at, turn, scale) brings in a downloaded model with its pictures; call it again for more copies, only=0, 1 .. for one kind out of a set of plants | kit.glass(name) | kit.paint(obj, material)
 - At the end, in this order: kit.fit(collection, (x,y,z)) exact size, on the ground, centred; kit.lods(collection); kit.collision(collection) for game engines; kit.picture(collection, 'file.png', view=(1,-1.3,.55)) lights, camera, render; kit.save('file.blend', 'file.glb', collection, fbx='file.fbx'); the Studio stays in the scene, it is never in the .glb/.fbx. kit.size(what) gives (low, high, size).
 kit.help('name') prints how a tool is called. A complicated body needs 8 or more rings of different width, height and centre, taken from the real outline.`;
 
@@ -353,6 +353,7 @@ const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could n
 const BY_HAND = [
   [/\bfor \w+ in\b/, /\.location(?:\.[xyz])?\s*\+=/, 'kit.place(name, x, y) moves a whole built thing onto the ground at that place. A part with a parent already goes along: added to the location of both, it lands twice as far away', true],
   [/camera|\bcam\b/i, /\b(?:cam\w*|camera\w*)\.rotation_euler\s*=/, 'kit.view(path, eye, target, lens) stands the camera at the eye point, turns it to the target, renders, and says how much of the picture each thing fills', true],
+  [/ShaderNode(?:HueSaturation|BrightContrast|RGBCurve)/, /nodes\.new\(/, "kit.tone(material or 'sky', saturation=1.4, bright=1.2, tint=(r, g, b)) changes the colours of a material or the sky in one line, and a second call replaces the first"],
   [/ShaderNodeTexImage/, /FreeAssets|_diff|_nor_gl|_arm/i, 'kit.photo(name, folder, metres) makes the whole material from that folder in one line'],
   [/house|ghor|\bhut\b|building/i, /from_pydata|primitive_cube_add|bmesh\.ops\.create_cube/, 'kit.house(name, length, width, height, ridge, at, doors, windows, over, wall_material, roof_material, wood_material) makes a whole simple house with every part in place'],
   [/ground|terrain|\bland\b|road|rasta/i, /from_pydata|primitive_plane_add|primitive_grid_add/, 'kit.land(name, (x, y), roads, flat, hills, material, road_material) makes uneven ground with roads lying in it'],
@@ -365,7 +366,7 @@ const BY_HAND = [
   [/import_scene|fbx_import/, /FreeAssets/, 'kit.asset(folder, name, at, turn, scale) brings the model in with its pictures'],
 ];
 /** What the kit surely makes better than a script: held before the first try, and run when the model sends it again. */
-const FIRST = /^kit\.(?:house|land|hut|palm|asset|view)\(/;
+const FIRST = /^kit\.(?:house|land|hut|palm|asset|view|tone)\(/;
 function byHand(run, code) {
   const text = String(code || '');
   if (!run || !text || /\bkit\.(?!help|size|drop|scene)\w+\(/.test(text)) return '';

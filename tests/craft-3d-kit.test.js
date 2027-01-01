@@ -261,6 +261,7 @@ test('a house built by hand is held once before it runs; sent again it runs, and
   assert.equal(byHand({}, `import drops_kit as kit\nkit.house("A", 6, 5, 2.6, 4)\n${own}`), '');
   assert.equal(byHand({}, 'print([o.name for o in bpy.data.objects if "house" in o.name])'), '');
   assert.equal(byHand({}, '# car wheel\nbpy.ops.mesh.primitive_torus_add()'), '', 'a wooden cart wheel is no answer to every wheel');
+  assert.match(byHand({}, "n = nt.nodes.new('ShaderNodeHueSaturation')"), /kit\.tone\(/);
   assert.equal(byHand({}, undefined), '');
 });
 
@@ -293,9 +294,11 @@ for q in (lambda: kit.view('reference.jpg', (0, -9, 2), (0, 0, 1)), lambda: kit.
     try: q(); R['over'] = 'written'
     except ValueError as e: R['over'] = R.get('over', '') + str(e)[:40]
 R['shot'] = [os.path.basename(kit._shot(q)) for q in ('Art/village_cam', 'a.jpg', 'refined.png')]; 
+kit.wipe([o.name for o in bpy.data.objects]); proj = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'proj'); os.makedirs(proj + '/ProjectSettings'); kit.surface('Blue', (.1, .1, .6), px=64, wear=0); kit.tone('Blue', saturation=.5); kit.tone('Blue', saturation=0.0, bright=.8, tint=(1, .5, .5)); kit.box('B', (1, 1, 1), material='Blue'); kit.box('Bare', (1, 1, 1), (3, 0, 0)); R['unity'] = kit.unity(proj, 'T')
+d = json.load(open(proj + '/Assets/T/T.drops.json')); m = next(x for x in d['mats'] if x['n'] == 'Blue'); im = bpy.data.images.load(os.path.join(proj, m['colour'])); q = list(im.pixels[:3]); R['tone'] = [round(max(q) - min(q), 2), [round(x, 1) for x in m['tint']], sum(1 for n in bpy.data.materials['Blue'].node_tree.nodes if n.get('drops_tone'))]; R['plain'] = all(x for o in d['objs'] for x in o['mats']); R['pack'] = os.path.exists(proj + '/Packages/manifest.json')
 try: kit.box('M', (1, 1, 1), material='Mud')
 except ValueError as e: R['stuff'] = str(e)
-R['said'] = kit.scatter('Stone', 'S', 5, (0, 60, 9, 70)); R['list'] = [l for _, l in kit._stands()]
+kit.land('Land', (40, 40), hills=1, into='01_TERRAIN'); kit.box('Stone', (.3, .3, .3), (0, 0, 9)); R['said'] = kit.scatter('Stone', 'S', 5, (0, 60, 9, 70)); kit.house('H', 6, 4, 2.6, 4, at=(9, 7, 0)); R['list'] = [l for _, l in kit._stands()]
 print('RESULT ' + json.dumps(R))
 `);
   const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
@@ -308,6 +311,8 @@ print('RESULT ' + json.dumps(R))
   assert.match(R.loop, /already sits right/, 'placing every part by its name keeps the thing together');
   assert.doesNotMatch(R.over, /written/); assert.match(R.over, /^reference\.jpg is the picture[\s\S]*Art\/wish\.png/); assert.deepEqual(R.shot, ['village_cam.png', 'a.png', 'refined.png']);
   assert.deepEqual(R.bare, [], 'no part without a material: Unity shows it pink');
+  assert.deepEqual(R.tone, [0, [1, 0.5, 0.5], 2], 'toned colours go along to Unity, a second toning replaces the first');
+  assert.ok(R.plain && R.pack); assert.match(R.unity, /Next step: let Unity build it|menu DROPs/);
   assert.match(R.stuff, /no material 'Mud' yet[\s\S]*kit\.photo/);
   assert.match(R.said, /No ground at/); assert.ok(R.list.some((l) => /H at \(9\.0, 7\.0\)/.test(l)), R.list.join(' | '));
 });
