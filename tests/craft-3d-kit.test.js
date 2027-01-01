@@ -496,6 +496,25 @@ print('END')
   assert.doesNotMatch(said[2] + said[3], /does not look like/);
 });
 
+test('in a real Blender: short grass covers the ground with many fine blades, and is no heavier than before', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-lawn-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
+  fs.writeFileSync(path.join(dir, 'run.py'), String.raw`
+import sys, os, json, bpy
+D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D); import drops_kit as kit
+bpy.ops.wm.read_factory_settings(use_empty=True); m = kit.surface('Stuff', (.5, .5, .5), px=64, wear=0)
+kit.land('Ground', (30, 30), hills=0, material=m); kit.grass('Side', (-5, -5, 5, 5), density=4, height=.35, dry=.35); bpy.context.view_layer.update()
+side = [o for o in bpy.data.objects if o.name.startswith('Side') and o.type == 'MESH']; filled = set(); blades = tris = 0
+for o in side:
+    tris += sum(len(p.vertices) - 2 for p in o.data.polygons); blades += sum(len(p.vertices) == 3 for p in o.data.polygons)
+    for v in o.data.vertices: p = o.matrix_world @ v.co; filled.add((int(p.x // .25), int(p.y // .25)))
+print('RESULT ' + json.dumps(dict(n=len(side), blades=blades / len(side), tris=tris / len(side), cover=len([c for c in filled if -20 <= c[0] < 20 and -20 <= c[1] < 20]) / 1600)))
+`);
+  const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
+  const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
+  assert.ok(R.blades >= 54 && R.cover > 0.9 && R.tris <= 175, line[1]);
+});
+
 test('in a real Blender: a tree has leaves cut out of a picture, few faces, and a wood stands closed on the ground', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-wood-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));

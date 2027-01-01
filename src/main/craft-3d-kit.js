@@ -854,7 +854,7 @@ def person(name, height=1.75, at=(0, 0, 0), turn=0, stride=0.3, skin=(0.055, 0.0
     import json; top['drops_rig'] = json.dumps(dict(kind='person', height=height, stride=stride, load=load is not None, pecking=False))  # in Unity they walk
     top.matrix_basis = Matrix.Translation(_v(at)) @ Matrix.Rotation(math.radians(turn), 4, 'Z'); bpy.context.view_layer.update(); return made
 def chicken(name, at=(0, 0, 0), turn=0, size_=0.38, pecking=False, colour=(0.22, 0.08, 0.025), into='Model'):
-    """A hen of size_ metres height, looking to -Y turned by 'turn' degrees; pecking=True has its head on the ground. Other colours and sizes make a flock."""
+    """A hen of size_ metres height, looking to -Y turned by 'turn' degrees; pecking=True has its head on the ground. Other colours and sizes make a flock. Put it on bare ground or a path: in grass nobody sees it."""
     wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g = size_ / 0.38; p = lambda *q: tuple(c * g for c in q); k = dict(into=into, faces=2500, detail=0.005 * g, apart=True)
     f, red, leg = [surface(n, c, roughness=0.9, wear=w, bumps=0.16, px=256) for n, c, w in ((f'{name}_feathers', colour, 0.55), ('Hen_red', (0.45, 0.02, 0.015), 0.15), ('Hen_legs', (0.45, 0.28, 0.06), 0.2))]
     head = (-0.235, 0.045) if pecking else (-0.13, 0.335); neck = [p(0, -0.1, 0.2, 0.05), p(0, -0.17, 0.13, 0.034), p(0, head[0], head[1] + 0.01, 0.026)] if pecking else [p(0, -0.08, 0.215, 0.058), p(0, -0.125, 0.28, 0.034), p(0, head[0], head[1], 0.027)]
@@ -1187,15 +1187,15 @@ def scatter(folder, name, count, area, ground='Ground', size_=(0.8, 1.25), seed=
     return f'{done} of {count} {name} placed, {done / room:.2f} for each square metre{why}' + (f'. That looks empty: for ground that is grown over take about {int(room * 0.6)}, or kit.grass' if thin else '')
 def grass(name, area, density=5, height=0.45, dry=0.5, ground='Ground', avoid=(), near=None, seed=1, into='Plants'):
     """Thick natural grass over an area (x0, y0, x1, y1): tufts of curved blades on the ground, density = tufts for each square metre (2 thin, 5 a meadow, 9 thick). dry = 0 green to 1 straw. Tall and dry (height=1.2) makes a field. avoid and near as in kit.scatter. Take it where the eye stands near; 6000 tufts at most."""
-    rng = np.random.default_rng(seed); wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g, d = np.array((0.06, 0.155, 0.012)), np.array((0.34, 0.25, 0.10)); tufts = []; x0, y0, x1, y1 = area
+    rng = np.random.default_rng(seed); wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g, d = np.array((0.06, 0.155, 0.012)), np.array((0.34, 0.25, 0.10)); tufts = []; x0, y0, x1, y1 = area; low = height < 0.6  # short grass is a carpet of many fine blades, not separate brushes; each blade has a joint less, so it weighs the same
     for v in range(4):
         was = (bpy.data.materials.get(f'{name}_Blades_{v % 2}') or {}).get('drops_toned')
         mat = surface(f'{name}_Blades_{v % 2}', tuple(float(c) for c in g + (d - g) * min(1, max(0, dry + (0.18 if v % 2 else -0.12)))), roughness=0.95, wear=0.35, bumps=0.05, px=128); pts, faces = [], []
         if was: import json; tone(mat, **json.loads(was))  # made again after its colours were corrected: they stay
-        for b in range(34):
-            a = float(rng.uniform(0, 2 * math.pi)); q = 0.17 * math.sqrt(float(rng.uniform(0, 1))); h = height * float(rng.uniform(0.45, 1.1)); out = float(rng.uniform(0.1, 0.55)) * h; w = float(rng.uniform(0.005, 0.011)) * (1 + height); dirn = a + float(rng.uniform(-0.8, 0.8)); e = Vector((math.cos(dirn), math.sin(dirn), 0)); c = Vector((q * math.cos(a), q * math.sin(a), 0)); side = Vector((-e.y, e.x, 0)) * w; z = len(pts)
-            for t in (0, 0.45, 0.8): m = c + e * out * t * t + Vector((0, 0, h * (t - 0.18 * t * t))); pts += [tuple(m - side * (1 - 0.6 * t)), tuple(m + side * (1 - 0.6 * t))]
-            pts.append(tuple(c + e * out + Vector((0, 0, h * 0.82)))); faces += [(z, z + 1, z + 3, z + 2), (z + 2, z + 3, z + 5, z + 4), (z + 4, z + 5, z + 6)]
+        for b in range(56 if low else 34):
+            a = float(rng.uniform(0, 2 * math.pi)); q = (0.34 if low else 0.17) * math.sqrt(float(rng.uniform(0, 1))); h = height * float(rng.uniform(0.3 if low else 0.45, 1.1)); out = float(rng.uniform(0.15, 0.95 if low else 0.55)) * h; w = float(rng.uniform(0.0035, 0.0075) if low else rng.uniform(0.005, 0.011)) * (1 + height); dirn = a + float(rng.uniform(-0.8, 0.8)); e = Vector((math.cos(dirn), math.sin(dirn), 0)); c = Vector((q * math.cos(a), q * math.sin(a), 0)); side = Vector((-e.y, e.x, 0)) * w; z = len(pts)
+            for t in (0, 0.55) if low else (0, 0.45, 0.8): m = c + e * out * t * t + Vector((0, 0, h * (t - 0.18 * t * t))); pts += [tuple(m - side * (1 - 0.6 * t)), tuple(m + side * (1 - 0.6 * t))]
+            pts.append(tuple(c + e * out + Vector((0, 0, h * 0.82)))); faces += [(z, z + 1, z + 3, z + 2), (z + 2, z + 3, z + 4)] if low else [(z, z + 1, z + 3, z + 2), (z + 2, z + 3, z + 5, z + 4), (z + 4, z + 5, z + 6)]
         tufts.append(mesh(f'{name}_Tuft_{v}', pts, faces, (0, 0, 0), smooth=180, material=mat, into=into)); _soft_light(tufts[-1].data, [tuple(Vector((c.co.x * 1.2, c.co.y * 1.2, 1)).normalized()) for c in tufts[-1].data.vertices])
     want = (x1 - x0) * (y1 - y0) * density
     near = near[0] if near and len(near) == 1 else near
