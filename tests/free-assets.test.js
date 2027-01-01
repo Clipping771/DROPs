@@ -89,6 +89,26 @@ test('what is there is not downloaded again, and gathering without end is told t
   await assert.rejects(assets.plan(root, { id: 'dusk' }, opts), /too much for one scene/);
 });
 
+test('assets the scene does not need go away in one call, but only the library\'s own unchanged files', async (t) => {
+  const { root, opts } = folder(t, true), at = (/** @type {string} */ id) => path.join(root, 'Assets/FreeAssets', id);
+  const sizes = structuredClone(FILES), walk = (/** @type {any} */ o) => { if (o?.url) o.size = body(o.url).length; for (const v of Object.values(o || {})) if (v && typeof v === 'object') walk(v); };
+  walk(sizes);
+  const mine = { ...opts, get: async (/** @type {string} */ url) => { const id = /\/files\/(\w+)$/.exec(url)?.[1]; return id && sizes[id] ? Buffer.from(JSON.stringify(sizes[id])) : get(url); } };
+  for (const id of ['lamp', 'mud', 'dusk']) await assets.save(await assets.plan(root, { id }, mine), mine);
+  fs.writeFileSync(path.join(at('lamp'), 'lamp_1k.fbx.meta'), 'unity');
+  fs.writeFileSync(path.join(at('mud'), 'my-notes.txt'), 'of the user');
+  fs.mkdirSync(at('house')); fs.writeFileSync(path.join(at('house'), 'house.fbx'), 'own work');
+  const p = await assets.planRemove(root, { ids: ['lamp', 'mud', 'house', 'nowhere', '../x', 'dusk'] }, mine);
+  assert.deepEqual(p.go.map((/** @type {any} */ x) => x.id), ['lamp', 'dusk']);
+  const said = await assets.remove(p, mine);
+  assert.match(said, /^Removed 2 assets: lamp, dusk\./);
+  assert.match(said, /mud: my-notes\.txt is not from the library/);
+  assert.match(said, /house: /); assert.match(said, /nowhere: is not in Assets\/FreeAssets/);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Assets/FreeAssets')).sort(), ['house', 'mud']);
+  assert.equal(fs.readdirSync(at('mud')).length, 4);
+  await assert.rejects(assets.planRemove(root, { ids: ['house'] }, mine), /Nothing was removed/);
+});
+
 test('a small model has the tool at hand with Blender or Unity connected, and not in other work', () => {
   const names = (/** @type {any} */ mcp, model = 'ollama:qwen3:4b') => new AgentSession(/** @type {any} */ ({ id: 'a', projectDir: os.tmpdir(), messages: [], turns: [], mode: 'ask' }), /** @type {any} */ ({ send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'k', getProviderKey: () => 'k', mcp })).toolDefs(model).map((d) => d.name);
   const with3d = { servers: new Map([['Blender', { status: 'connected', tools: [] }]]), toolDefs: () => [], resourceServers: () => [] };

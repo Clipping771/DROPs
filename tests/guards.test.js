@@ -76,8 +76,9 @@ function scriptedAgent(script) {
   providers.callModel = async ({ messages }) => {
     seen.push(JSON.stringify(messages[messages.length - 1]));
     const step = script[i++] || { text: 'done' };
-    const content = step.tool ? [{ type: 'tool_use', id: 't' + i, name: step.tool, input: step.input }] : [{ type: 'text', text: step.text }];
-    return { content, model: 'fake', stop_reason: step.tool ? 'tool_use' : 'end_turn', usage: {} };
+    const asked = step.tools || (step.tool ? [step] : []);
+    const content = asked.length ? asked.map((/** @type {any} */ c, /** @type {number} */ k) => ({ type: 'tool_use', id: `t${i}${k ? `_${k}` : ''}`, name: c.tool, input: c.input })) : [{ type: 'text', text: step.text }];
+    return { content, model: 'fake', stop_reason: asked.length ? 'tool_use' : 'end_turn', usage: {} };
   };
   const notices = [];
   const data = { id: 's', title: 'New session', projectDir: dir, messages: [], archive: [], compactions: [], turns: [], toolMeta: {}, todos: [], changes: {}, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, context: 0, requests: 0 } };
@@ -133,6 +134,19 @@ test('agent: loop guard stops repeated failing edits with varied arguments', asy
   assert.strictEqual(results.length, 4);
   assert.match(results[3].content, /Loop guard: editing a\.js failed 3 times/);
   t.agent.dispose();
+});
+
+test('agent: many calls that fail in one answer are one mistake: the model gets its chance to change course', async () => {
+  const many = (/** @type {string} */ n) => Array.from({ length: 24 }, (_, i) => ({ tool: 'delete_file', input: { path: `${n}${i}` } }));
+  const t = scriptedAgent([{ tools: many('a') }, { text: 'These folders are not there.' }]);
+  await t.agent.send('which of these can go?', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  assert.ok(t.calls() >= 2, 'it was asked again after the failures');
+  assert.match(JSON.stringify(t.data.messages), /These folders are not there/);
+  t.agent.dispose();
+  const stuck = scriptedAgent(Array.from({ length: 30 }, () => ({ tools: many('a') })));
+  await stuck.agent.send('which of these can go?', { model: 'claude-opus-5-5', effort: 'low', mode: 'yolo' });
+  assert.ok(stuck.calls() <= 9, `one that never changes is still stopped (${stuck.calls()} answers)`);
+  stuck.agent.dispose();
 });
 
 test('loop guard catches ping-pong edit/test repeats and >=5 shell failures across edits', () => {

@@ -17,12 +17,13 @@ const PLAIN = /\.(?:jpg|png|exr|hdr|fbx|gltf|bin)$/;
 const DEF = {
   name: 'free_asset',
   description: `Ready-made realistic 3D models, surface textures and skies (Poly Haven, CC0: free for any use). Use it for games and 3D scenes before you model anything yourself: props, furniture, plants, rocks, walls, ground, light from the sky.
-Actions: search {kind, query} lists what is there, with real size and triangles; get {id, size?, folder?} saves one with all its pictures into the project. Search with one or two plain English words ("street lamp", "brick wall", "night city"), try another word when nothing fits. What the scene is about (its hero, its place) may not be there: build that yourself.`,
+Actions: search {kind, query} lists what is there, with real size and triangles; get {id, size?, folder?} saves one with all its pictures into the project; remove {ids} takes away the ones the scene does not need, all in one call. Search with one or two plain English words ("street lamp", "brick wall", "night city"), try another word when nothing fits. What the scene is about (its hero, its place) may not be there: build that yourself.`,
   input_schema: { type: 'object', properties: {
-    action: { type: 'string', enum: ['search', 'get'] },
+    action: { type: 'string', enum: ['search', 'get', 'remove'] },
     kind: { type: 'string', enum: Object.keys(KINDS), description: 'For search: model, texture (wall, ground, cloth ...) or sky (light and background)' },
     query: { type: 'string' },
     id: { type: 'string', description: 'For get: the id from the search' },
+    ids: { type: 'array', items: { type: 'string' }, description: 'For remove: the folders of the assets' },
     size: { type: 'string', enum: SIZES, description: 'Of the pictures. Default 1k for models, 2k for textures and skies' },
     folder: { type: 'string', description: 'Default Assets/FreeAssets in a Unity project, else assets' },
   }, required: ['action'] },
@@ -155,7 +156,7 @@ async function plan(root, input, { get = real, signal, resolve } = /** @type {an
   if (unity && !/^Assets\//.test(folder)) throw new Error('In a Unity project the folder must be below Assets, or Unity does not see the files.');
   const there = need.every((f) => { try { return fs.statSync(resolve(`${folder}/${f.rel}`)).size === f.size; } catch { return false; } });
   const before = gathered(path.dirname(resolve(folder)));
-  if (!there && before.bytes + bytes > SCENE_MAX) throw new Error(`There are already ${before.ids.length} assets here, ${Math.round(before.bytes / 1e6)} MB: too much for one scene. Use what is there, or delete what the scene does not need first.`);
+  if (!there && before.bytes + bytes > SCENE_MAX) throw new Error(`There are already ${before.ids.length} assets here, ${Math.round(before.bytes / 1e6)} MB: too much for one scene. Use what is there, or take away what the scene does not need first (action remove).`);
   return { id, kind, size, unity, folder, bytes, need, there, before };
 }
 
@@ -184,4 +185,57 @@ async function save(p, { get = real, signal, resolve, snapshot } = /** @type {an
     + `${p.unity ? '\nUnity: refresh the assets first. A model comes in without its pictures: make one material with the project\'s own shader, set the pictures, mark the normal map as Normal map, and put it on the model.' : ''}`;
 }
 
-module.exports = { DEF, search, plan, save, rank, filesOf, checked, isUnity };
+/** Every file the library has for an asset, in any size: its own name and its size. */
+function known(files) {
+  const all = new Set();
+  const walk = (o, name) => {
+    if (!o || typeof o !== 'object') return;
+    if (typeof o.url === 'string') { const n = Number(o.size); all.add(`${path.posix.basename(name)}|${n}`); all.add(`${decodeURIComponent(o.url.split('/').pop() || '')}|${n}`); }
+    for (const [k, v] of Object.entries(o)) walk(v, k);
+  };
+  walk(files, '');
+  return all;
+}
+/** What in the folder of an asset is not exactly a file of the library ('' = nothing). Unity's own .meta files do not count. */
+function foreign(dir, ours) {
+  for (const f of fs.readdirSync(dir, { withFileTypes: true, recursive: true })) {
+    const abs = path.join(f.parentPath, f.name), rel = path.relative(dir, abs).replace(/\\/g, '/');
+    if (f.isSymbolicLink()) return rel;
+    if (f.isFile() && !f.name.endsWith('.meta') && !ours.has(`${f.name}|${fs.statSync(abs).size}`)) return rel;
+  }
+  return '';
+}
+/** Assets DROPs fetched can be fetched again, so they may go without the care a file of the user needs. Anything else stays. */
+async function planRemove(root, input, { get = real, signal, resolve } = /** @type {any} */ ({})) {
+  const ids = [...new Set((Array.isArray(input.ids) ? input.ids : [input.ids || input.id]).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 100);
+  if (!ids.length) throw new Error('remove needs ids, for example {"action":"remove","ids":["old_tyre","fern_02"]}.');
+  const folder = String(input.folder || (isUnity(root) ? 'Assets/FreeAssets' : 'assets')).replace(/\\/g, '/').replace(/\/+$/, '');
+  const kept = [], go = [];
+  for (let i = 0; i < ids.length; i += 6) await Promise.all(ids.slice(i, i + 6).map(async (id) => {
+    const dir = /^\w{2,80}$/.test(id) ? resolve(`${folder}/${id}`) : '';
+    const st = dir && fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!st || !st.isDirectory()) { kept.push(`${id}: is not in ${folder}`); return; }
+    let ours;
+    try { ours = known(await json(get, `${API}/files/${id}`, { signal })); } catch { signal?.throwIfAborted(); kept.push(`${id}: the library could not say that it is its own`); return; }
+    const other = foreign(dir, ours);
+    if (other) kept.push(`${id}: ${other} is not from the library, or was changed`);
+    else go.push({ id, dir, ours });
+  }));
+  go.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+  if (!go.length) throw new Error(`Nothing was removed. ${kept.join('; ')}.`);
+  return { folder, go, kept };
+}
+async function remove(p, { signal } = /** @type {any} */ ({})) {
+  const gone = [], kept = [...p.kept];
+  for (const { id, dir, ours } of p.go) {
+    signal?.throwIfAborted();
+    const other = foreign(dir, ours); // the user may have put something there while the question was open
+    if (other) { kept.push(`${id}: ${other} is not from the library, or was changed`); continue; }
+    await fs.promises.rm(dir, { recursive: true, maxRetries: 3 });
+    await fs.promises.rm(`${dir}.meta`, { force: true });
+    gone.push(id);
+  }
+  return `Removed ${gone.length} asset${gone.length === 1 ? '' : 's'}: ${gone.join(', ')}. ${gathered(path.dirname(p.go[0].dir)).ids.length} are left in ${p.folder}. "get" brings one back.${kept.length ? `\nStayed:\n- ${kept.join('\n- ')}` : ''}`;
+}
+
+module.exports = { DEF, planRemove, remove, search, plan, save, rank, filesOf, checked, isUnity };

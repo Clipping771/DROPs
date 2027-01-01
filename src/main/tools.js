@@ -1486,7 +1486,7 @@ async function prepare(ctx, name, input) {
       }
       if (st.isDirectory()) {
         const files = await scratchFolderFiles(abs, ctx.turn?.at);
-        if (!files) throw new Error(`${rel} is a directory that was not made in this task (or is too large); delete_file only deletes files and small folders of this task.`);
+        if (!files) throw new Error(`${rel} is a directory that was not made in this task (or is too large); delete_file only deletes files and small folders of this task.${/(?:^|\/)(?:FreeAssets|assets)\/\w+$/.test(rel) ? ' If free_asset brought it: free_asset with action remove takes many away in one call, {"ids":[...]}.' : ''}`);
         return {
           kind: 'edit', summary: `delete ${rel}/ (${files.length} files made in this task)`, abs, scratchFolder: true,
           run: async () => {
@@ -1855,6 +1855,10 @@ async function prepare(ctx, name, input) {
       const assets = require('./free-assets');
       if (input.action === 'search') return { kind: 'fetch', summary: `polyhaven.com: ${input.query || ''}`, permKey: 'fetch:api.polyhaven.com', run: async () => untrustedWeb(await assets.search(input, { signal: ctx.signal }), 'polyhaven.com') };
       const resolve = (/** @type {string} */ rel) => resolveInRoot(root, rel);
+      if (input.action === 'remove') {
+        const q = await assets.planRemove(root, input, { signal: ctx.signal, resolve });
+        return { kind: 'edit', scratchFolder: true, abs: q.go[0].dir, files: q.go.map((g) => relOf(root, g.dir)), summary: `Remove ${q.go.length} downloaded assets: ${q.go.map((g) => g.id).join(', ')}`, run: () => assets.remove(q, { signal: ctx.signal }) };
+      }
       const p = await assets.plan(root, input, { signal: ctx.signal, resolve });
       return {
         kind: 'edit', files: p.need.map((f) => relOf(root, resolve(`${p.folder}/${f.rel}`))), abs: resolve(`${p.folder}/${p.need[0].rel}`),

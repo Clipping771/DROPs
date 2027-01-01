@@ -436,7 +436,7 @@ function summarize(name, input = {}) {
   if (name === 'web_search') return input.query;
   if (name === 'ask_user') return input.question;
   if (name === 'web_fetch' || name === 'fetch_url') return input.url;
-  if (name === 'free_asset') return input.action === 'get' ? `save ${input.id || ''}` : `search ${input.query || ''}`;
+  if (name === 'free_asset') return input.action === 'get' ? `save ${input.id || ''}` : input.action === 'remove' ? `remove ${[].concat(input.ids || []).length}` : `search ${input.query || ''}`;
   if (name === 'start_process') return input.name || input.command;
   if (name === 'process_output' || name === 'stop_process') return input.id;
   if (name === 'task') return input.description;
