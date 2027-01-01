@@ -457,3 +457,23 @@ test('a step whose files were made in this turn and whose check passes needs no 
   assert.equal(await helpers({ passes: false }), 1, 'the check fails');
   assert.equal(await helpers({ files: ['three.js', 'loader.js'] }), 1, 'one file is missing');
 });
+
+// A helper wrote world.js in 15 steps, tested it until its limit, and a second helper was sent to do the same again.
+test('a helper that runs out of steps is told in time, and the check of the step decides whether its work is done', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), providers = require('../src/main/providers'), cli = require('../src/cli'), { AgentSession } = require('../src/main/agent');
+  const { drivePlanExecution } = require('../src/main/planner'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-steps-')), real = providers.callModel;
+  const data = cli.initSessionData({ project: root, mode: 'yolo' }); data.plan = { goal: 'g', tasks: [{ id: 'world', content: 'Write the world', status: 'pending', dependsOn: [], acceptance: 'node --check world.js', files: ['world.js'] }] };
+  const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }), getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}) });
+  t.after(async () => { providers.callModel = real; await agent.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
+  let calls = 0; const told = [];
+  providers.callModel = async ({ messages }) => {
+    calls++; for (const b of messages.at(-1).content) if (b.type === 'text' && /steps are left/.test(b.text)) told.push(b.text);
+    const use = calls === 1 ? { name: 'write_file', input: { path: 'world.js', content: 'const a = 1;\n' } } : { name: 'list_dir', input: { path: '.', depth: calls } };
+    return { content: [{ type: 'tool_use', id: `c${calls}`, ...use }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} };
+  };
+  const turn = { at: Date.now(), files: {} }, signal = new AbortController().signal, run = { editedFiles: new Set(), diagErrors: new Map(), cross: null, verify: null };
+  let checks = 0; agent.runTaskAcceptance = async () => { checks++; return { passed: fs.existsSync(path.join(root, 'world.js')), output: 'ok' }; };
+  const end = await drivePlanExecution(agent, { ctx: agent.makeCtx(turn, signal), opts: { model: 'claude-haiku-5-5' }, run });
+  assert.equal(end.status, 'completed'); assert.equal(calls, 40, 'one helper, not two'); assert.equal(checks, 1);
+  assert.equal(told.length, 2); assert.match(told[0], /20 steps are left.*stop now and answer with a short report/);
+});

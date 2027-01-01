@@ -223,6 +223,9 @@ async function doneBefore(session, task, { ctx, opts, run, started }) {
   return (await session.runTaskAcceptance(task, ctx, run, opts)).passed && !task.unchecked;
 }
 
+/** A helper that ran out of steps after changing files may well have done its part: the check of the step decides, not the limit. */
+const workerError = (result) => (result?.is_error && !result.outOfSteps ? String(result.content || 'Worker failed') : null);
+
 async function implementPlanTask(session, task, { ctx, opts, run, planContext, allowedFiles, attempt, lastError, proof, started }) {
   ctx.signal?.throwIfAborted();
   if (task.id === 'verify-plan' || isRequirementId(task.id)) return null;
@@ -244,7 +247,7 @@ async function implementPlanTask(session, task, { ctx, opts, run, planContext, a
   const model = economical ? providers.cheapModelFor(opts.model, session.settings?.()) : opts.model;
   const workerOpts = economical && model !== opts.model ? { ...opts, model, effort: 'low' } : opts;
   const workerRes = await session.runWorker(workerCall, meta, workerOpts, ctx, run, planContext);
-  return workerRes?.is_error ? String(workerRes.content || 'Worker failed') : null;
+  return workerError(workerRes);
 }
 
 /** One helper for several steps of the same file. Their checks run afterwards, one by one. */
@@ -262,7 +265,7 @@ async function implementTogether(session, steps, { ctx, opts, run, planContext, 
   const input = { mode: 'edit', description: `${steps.length} steps: ${String(steps[0].content || '').slice(0, 50)}`, prompt };
   const call = { id: `plan-${steps[0].id}-${attempt}-${Date.now()}`, name: 'task', input };
   const result = await session.runWorker(call, { name: 'task', input, status: 'running', output: '' }, opts, ctx, run, planContext);
-  return result?.is_error ? String(result.content || 'Worker failed') : null;
+  return workerError(result);
 }
 
 async function executeBatch(session, batch, { together, ctx, opts, run, planContext, accepted, proof, started }) {

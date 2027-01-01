@@ -2169,7 +2169,7 @@ class AgentSession {
     };
     const ctx = { ...leadCtx, readFiles: new Map(leadCtx.readFiles), onTodos: () => {}, canReadToolOutput: false };
     const subState = { compat: this.state.compat };
-    let stopHooks = 0;
+    let stopHooks = 0, outOfSteps = false;
     try {
       for (let i = 0; i < 40; i++) {
         if (signal.aborted) throw new Error('aborted');
@@ -2208,8 +2208,12 @@ class AgentSession {
         if (run.edited) { leadRun.edited = true; leadRun.verifiedAfterEdit = false; }
         if (run.uiDirty) leadRun.uiDirty = true;
         leadRun.toolCalls = (leadRun.toolCalls || 0) + (run.toolCalls || 0);
-        messages.push({ role: 'user', content: [...results, ...await this.asSeen(images, opts.model, signal)] });
+        // In a real run a helper had written its file after 15 steps and tested it until the limit; the finished work counted as failed.
+        const left = 39 - i, hurry = left === 20 || left === 8
+          ? [{ type: 'text', text: `[DROPs] ${left} steps are left for this part. ${run.edited ? 'If what was asked is written and its check passes, stop now and answer with a short report: trying out the whole program comes later and is not yours.' : 'Nothing was changed yet: make the change now, or answer with what stops you.'}` }] : [];
+        messages.push({ role: 'user', content: [...results, ...await this.asSeen(images, opts.model, signal), ...hurry] });
       }
+      outOfSteps = true;
       throw new Error('Edit sub-agent hit its 40-step limit without a report.');
     } catch (e) {
       if (run.edited) { leadRun.edited = true; leadRun.verifiedAfterEdit = false; }
@@ -2217,7 +2221,7 @@ class AgentSession {
       const msg = signal.aborted ? 'Stopped by user.' : `Edit sub-agent failed: ${providers.friendlyError(e, opts.model).message}${run.edited ? ' (it had already changed files: check them)' : ''}`;
       meta.status = 'error'; meta.output = msg;
       this.emit('tool-end', { id: u.id, ok: false, output: msg });
-      return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg };
+      return { type: 'tool_result', tool_use_id: u.id, is_error: true, content: msg, ...(outOfSteps && run.edited ? { outOfSteps } : {}) };
     }
   }
 
