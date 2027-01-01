@@ -247,6 +247,9 @@ def _boards(name, blocks, at=(0, 0, 0), **k):
         z = len(p); p += [tuple(c[i] + s[i] * d[i] / 2 for i in range(3)) for s in ((-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1))]
         f += [tuple(z + i for i in q) for q in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))]
     return mesh(name, p, f, at, **{'bevel': 0.004, **k})
+def _usual(given, name, colour, **k):
+    # A part without a material is grey here and bright pink in Unity.
+    return given or bpy.data.materials.get(name) or surface(name, colour, **k)
 def _turned(made, at, turn):
     # Turns a finished thing around the point it stands on.
     if not turn: return
@@ -261,7 +264,7 @@ def house(name, length, width, height, ridge, at=(0, 0, 0), thick=0.3, doors=(('
         if o[0] not in sides: raise ValueError(f'{name}: side {o[0]!r}, use front, back, left or right')
     if ridge <= 0: raise ValueError(f'{name}: the ridge ({ridge}) must be higher than the walls ({height})')
     if ridge <= height: print(f'{name}: ridge {ridge} is lower than the walls ({height}), so it was taken as the height of the roof alone: ridge = {height + ridge:.2f}'); ridge += height
-    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); base = _v(at); one = slopes == 1; slope = (ridge - height) / (width if one else width / 2); ang = math.atan(slope); made = []; k = dict(into=into)
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); wall_material, roof_material, wood_material = _usual(wall_material, 'Mud_wall', (0.42, 0.24, 0.12), roughness=0.95, wear=0.3, bumps=0.5), _usual(roof_material, 'Rusty_tin', (0.30, 0.13, 0.07), metallic=0.3, roughness=0.7, wear=0.4), _usual(wood_material, 'Old_wood', (0.16, 0.11, 0.07), roughness=0.9, wear=0.3, bumps=0.4); base = _v(at); one = slopes == 1; slope = (ridge - height) / (width if one else width / 2); ang = math.atan(slope); made = []; k = dict(into=into)
     wood = dict(k, material=wood_material)
     for side, (axis, sx, sy) in sides.items():
         long = length if axis == 'X' else width - 2 * thick + 0.02; holes = [(m, 0, w, h) for q, m, w, h in doors if q == side] + [(m, b, w, h) for q, m, b, w, h in windows if q == side]
@@ -296,6 +299,7 @@ def hut(name, across=3.5, height=1.8, top=3.4, at=(0, 0, 0), door=(0.8, 1.6), ov
     """A round hut: mud wall with a real doorway (width, height) at the front (-Y, turned by 'turn' degrees), posts, and a roof of thatch in ragged layers of single bundles. height = top of the wall, top = tip of the roof. Give each hut its own name and a little other size: the name also changes its unevenness."""
     wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); R = across / 2; base = _v(at); seed = sum(map(ord, name)) % 97; rng = np.random.default_rng(seed); made = []; k = dict(into=into); turn_ = Matrix.Rotation(math.radians(turn), 3, 'Z')
     if top <= height: print(f'{name}: top {top} is lower than the wall ({height}), so it was taken as the height of the roof alone: top = {height + top:.2f}'); top += height
+    wall_material, thatch_material, wood_material = _usual(wall_material, 'Mud_wall', (0.42, 0.24, 0.12), roughness=0.95, wear=0.3, bumps=0.5), _usual(thatch_material, 'Thatch', (0.34, 0.25, 0.12), roughness=1.0, wear=0.35, bumps=0.5), _usual(wood_material, 'Old_wood', (0.16, 0.11, 0.07), roughness=0.9, wear=0.3, bumps=0.4)
     door = (min(door[0], across * 0.5), min(door[1], height - 0.12))
     w = wall(name + '_Wall', 2 * math.pi * R, height, 0.2, (0, 0, 0), 'X', [(0, 0, door[0], door[1])], rough=0.03, material=wall_material, **k)
     for v in w.data.vertices: a = v.co.x / R; d = R - 0.1 - v.co.y; v.co = turn_ @ Vector((d * math.sin(a), -d * math.cos(a), v.co.z))
@@ -324,7 +328,7 @@ def hut(name, across=3.5, height=1.8, top=3.4, at=(0, 0, 0), door=(0.8, 1.6), ov
     return made
 def wheel(name, across=1.2, at=(0, 0, 0), spokes=12, thick=0.07, material=None, iron=None, into='Model'):
     """A wooden cart wheel with spokes, hub and iron tyre, standing upright: it rolls along X, its axle lies along Y. at = its middle."""
-    R = across / 2; n = 48
+    material, iron = _usual(material, 'Old_wood', (0.16, 0.11, 0.07), roughness=0.9, wear=0.3, bumps=0.4), _usual(iron, 'Old_iron', (0.06, 0.055, 0.05), metallic=0.8, roughness=0.6, wear=0.3); R = across / 2; n = 48
     def ring(nm, r0, r1, t, m):
         p = [(r_ * math.cos(2 * math.pi * i / n), y, r_ * math.sin(2 * math.pi * i / n)) for i in range(n) for r_, y in ((r0, -t / 2), (r1, -t / 2), (r1, t / 2), (r0, t / 2))]
         return mesh(nm, p, [(4 * i + j, 4 * i + (j + 1) % 4, 4 * ((i + 1) % n) + (j + 1) % 4, 4 * ((i + 1) % n) + j) for i in range(n) for j in range(4)], at, bevel=0.005, smooth=40, material=m, into=into)
@@ -336,7 +340,7 @@ def wheel(name, across=1.2, at=(0, 0, 0), spokes=12, thick=0.07, material=None, 
     return made
 def cart(name, at=(0, 0, 0), length=2.2, width=1.2, wheel_size=1.2, material=None, iron=None, into='Model', turn=0):
     """An old two-wheeled ox cart: plank bed, rails with posts, axle, two spoked wheels, two long shafts to the front (+X) resting on a prop. turn = degrees the whole cart is turned."""
-    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); b = _v(at); z = wheel_size / 2 + 0.14; k = dict(material=material, into=into); n = max(5, round(width / 0.15)); pw = width / n
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); material, iron = _usual(material, 'Old_wood', (0.16, 0.11, 0.07), roughness=0.9, wear=0.3, bumps=0.4), _usual(iron, 'Old_iron', (0.06, 0.055, 0.05), metallic=0.8, roughness=0.6, wear=0.3); b = _v(at); z = wheel_size / 2 + 0.14; k = dict(material=material, into=into); n = max(5, round(width / 0.15)); pw = width / n
     made = [_boards(name + '_Bed', [((length + 0.05 * _wobble(i, 1, 0, 3), pw - 0.008, 0.035), (0.02 * _wobble(i, 0, 0, 5), -width / 2 + pw * (i + 0.5), z + 0.1)) for i in range(n)] + [((0.09, width + 0.04, 0.08), (x, 0, z + 0.045)) for x in (-length * 0.4, 0, length * 0.4)], b, **k),
             _boards(name + '_Rails', [((0.05, 0.05, 0.42), (x, y, z + 0.31)) for x in (-length * 0.46, -length * 0.15, length * 0.15, length * 0.46) for y in (-width / 2 + 0.03, width / 2 - 0.03)] + [((length, 0.03, 0.09), (0, y, z + h)) for y in (-width / 2 + 0.03, width / 2 - 0.03) for h in (0.28, 0.46)], b, **k),
             box(name + '_Axle', (0.09, width + 0.5, 0.1), b + Vector((0, 0, z - 0.1)), **k), _boards(name + '_Blocks', [((0.12, 0.07, 0.1), (0, y, z - 0.02)) for y in (-width / 2 + 0.1, width / 2 - 0.1)], b, **k)]
@@ -1189,6 +1193,8 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
             elif n.type == 'SEPARATE_COLOR': ch = list(n.outputs).index(l.from_socket); sock = n.inputs[0]
             else: return None, None, tint
         return None, None, tint
+    for o in obs:
+        if not any(q.material for q in o.material_slots): paint(o, _usual(None, 'Plain_grey', (0.35, 0.33, 0.3), px=256))
     mats = []; clean = lambda n: re.sub(r'[^\w-]', '_', n)
     for m in {s.material for o in obs for s in o.material_slots if s.material}:
         p = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if m.node_tree else None; e = dict(n=m.name, colour='', normal='', mask='', tint=[1, 1, 1], tile=1.0, metal=0.0, smooth=0.2, cut=False); mats.append(e)
@@ -1247,8 +1253,8 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
         if urp: need['com.unity.render-pipelines.universal'] = json.load(open(urp, encoding='utf-8'))['version']
         os.makedirs(os.path.dirname(pack), exist_ok=True)
         with open(pack, 'w', encoding='utf-8') as f: json.dump({'dependencies': need}, f, indent=1)
-    how = f'& "{exe}" -batchmode -quit -projectPath "{root}" -executeMethod DropsScene.BuildAll -logFile "{os.path.join(root, "Logs", "drops-build.log")}"' if exe else 'menu DROPs > Build scenes in Unity'
-    return f'{len(objs)} objects, {len(seen)} meshes, {len(mats)} materials are in Assets/{name}. Next step: ' + ('this project is open in Unity now, so use the menu DROPs > Build scenes there' if os.path.exists(os.path.join(root, 'Temp', 'UnityLockfile')) else f'let Unity build it with start_process (the first time takes 3 to 10 minutes): {how}') + f'. Then look at Art/{name}-unity.png: Assets/Scenes/{name}.unity is done when that picture is there.'
+    how = f'& "{exe}" -batchmode -quit -projectPath "{root}" -executeMethod DropsScene.BuildAll -logFile "{os.path.join(root, "Logs", "drops-build.log")}"' + (' | Out-Null' if exe.endswith('.exe') else '') if exe else 'menu DROPs > Build scenes in Unity'
+    return f'{len(objs)} objects, {len(seen)} meshes, {len(mats)} materials are in Assets/{name}. Next step: ' + ('this project is open in Unity now, so use the menu DROPs > Build scenes there' if os.path.exists(os.path.join(root, 'Temp', 'UnityLockfile')) else f'let Unity build it with start_process, and wait for its end before anything else (the first time takes 3 to 10 minutes): {how}') + f'. Then look at Art/{name}-unity.png: Assets/Scenes/{name}.unity is done when that picture is there.'
 def _keep(im, to, rel, write, grey, srgb):
     import shutil
     f = bpy.path.abspath(im.filepath) if im.filepath else ''

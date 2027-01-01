@@ -285,6 +285,7 @@ def gap(n): lo, hi, _ = kit.size(kit._named(n)); o = kit._foot(kit._head(kit._na
 kit.house('H', 6, 4, 2.6, 1.3, at=(9, 7, 0), turn=90); lo, hi, s = kit.size(kit._named('H')); R['house'] = [gap('H'), round(s[1] - s[0], 1), round((lo[0] + hi[0]) / 2), round((lo[1] + hi[1]) / 2)]
 kit.cart('C', at=(-9, 5, 0)); bpy.data.objects['C_Rails'].location.z += .6; R['mend'] = [kit.mend('C_Bed'), kit.mend('C')]
 for i in range(9): kit.tree(f'T_{i}', height=5, at=(-16 + i * 4, -9, 0), width=.8, seed=i)
+R['bare'] = [o.name for o in bpy.data.objects if o.type == 'MESH' and o.get('drops_made') in ('H', 'C') and not any(q.material for q in o.material_slots)]
 R['meshes'] = len([m for m in bpy.data.meshes if m.name.startswith('T_')]); R['tree'] = [gap('T_8'), round(float(kit.size(kit._named('T_8'))[2][0]), 1)]
 ground(3); R['after'] = [gap('H'), gap('C'), gap('T_8')]
 kit.wipe(['C', 'C_Bed']); kit.box('Stone', (.3, .3, .3), (0, 0, 1)); kit.palm('P', 8, at=(3, 3, 0)); [kit.place(o.name, o.location.x, o.location.y) for o in list(bpy.data.objects) if o.name.startswith('P') and o.type == 'MESH']; R['loop'] = kit.mend('P')
@@ -306,6 +307,7 @@ print('RESULT ' + json.dumps(R))
   for (const g of R.after) near(g, 0);
   assert.match(R.loop, /already sits right/, 'placing every part by its name keeps the thing together');
   assert.doesNotMatch(R.over, /written/); assert.match(R.over, /^reference\.jpg is the picture[\s\S]*Art\/wish\.png/); assert.deepEqual(R.shot, ['village_cam.png', 'a.png', 'refined.png']);
+  assert.deepEqual(R.bare, [], 'no part without a material: Unity shows it pink');
   assert.match(R.stuff, /no material 'Mud' yet[\s\S]*kit\.photo/);
   assert.match(R.said, /No ground at/); assert.ok(R.list.some((l) => /H at \(9\.0, 7\.0\)/.test(l)), R.list.join(' | '));
 });
