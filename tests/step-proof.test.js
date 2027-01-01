@@ -77,5 +77,10 @@ test('a one-line script that does not parse says nothing about the project', (t)
     assert.equal(brokenOneLiner('node -e "x"', said(code)), false, code);
   }
   assert.equal(brokenOneLiner('npm test; node -e "x"', said("console.log('a")), false, 'another part of the line did run');
+  // PowerShell itself refused the quotes: Python never started. Seen in a real run, which was then sent back again and again.
+  const refused = "python.exe : ScriptBlock should only be specified as a value of the Command parameter.\nAt line:1 char:152\n+ ... g']='utf8'; python -c \"import re\n    + CategoryInfo          : InvalidArgument: (:) [python.exe], ParameterBindingException\n    + FullyQualifiedErrorId : IncorrectValueForCommandParameter";
+  assert.equal(brokenOneLiner('python -c "assert x"', refused), true, 'the shell refused the line, no check ran');
+  assert.equal(brokenOneLiner('python -c "assert x"', `AssertionError: a\n${refused}`), false, 'something ran before it');
+  assert.equal(brokenOneLiner('python verify.py', refused), false, 'only for a line with its code inside');
   assert.equal(brokenOneLiner('node app.js', said("console.log('a")), false);
 });

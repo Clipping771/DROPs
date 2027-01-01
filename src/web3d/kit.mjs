@@ -183,7 +183,7 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
   const spread = (n, near, far, seed, each) => { const r = dice(seed); let k = 0; for (let i = 0; i < n * 6 && k < n; i++) { const a = r() * 6.283, d = near + (far - near) * r() ** 0.75, x = Math.cos(a) * d, z = Math.sin(a) * d; if (road && Math.abs(x) < road / 2 + each.gap) continue; o.position.set(x, hill(x, z), z); o.rotation.set(0, r() * 6.283, 0); o.scale.setScalar(each.min + (each.max - each.min) * r()); o.updateMatrix(); each.put(k++, o.matrix, r); } return k; };
   const many = (geo, mat, n) => { const m = new T.InstancedMesh(geo, mat, n); m.userData.all = n; m.userData.air = true; m.frustumCulled = false; scene.add(m); return m; };
   for (const kind of trees ? ['tree', 'pine', 'bush'] : []) {
-    const n = Math.round(trees * share), [crown, stem] = plants(kind), mat = sway(new T.MeshStandardMaterial({ map: leafTexture(kind === 'pine'), alphaTest: 0.45, side: T.DoubleSide, roughness: 0.9 }), 0.012), a = many(crown, mat, n), b = many(stem, bark, n); leafMat[kind] = mat; a.castShadow = b.castShadow = true; a.receiveShadow = true; const c = new T.Color();
+    const n = Math.round(trees * share), [crown, stem] = plants(kind), mat = sway(new T.MeshStandardMaterial({ map: leafTexture(kind === 'pine'), alphaTest: 0.45, side: T.DoubleSide, roughness: 0.9 }), 0.012), a = many(crown, mat, n), b = many(stem, bark, n); leafMat[kind] = mat; a.castShadow = b.castShadow = true; a.userData.tree = b.userData.tree = true; a.receiveShadow = true; const c = new T.Color();
     spread(n, clear + 5, 95, 40, { gap: 2.6, min: kind === 'bush' ? 0.7 : 0.75, max: kind === 'bush' ? 1.6 : 1.5, put: (i, m, r) => { a.setMatrixAt(i, m); b.setMatrixAt(i, m); a.setColorAt(i, c.setHSL(0, 0, 0.62 + 0.38 * r())); } }); kinds[kind] = [a, b];
   }
   const lawn = grass ? many(blades(), sway(new T.MeshStandardMaterial({ side: T.DoubleSide, roughness: 0.9 }), 0.16), Math.round(grass * share)) : null;
@@ -227,7 +227,7 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
       if (e.camera) vec(e.camera, 'camera'); if (e.aim) vec(e.aim, 'aim'); const open = { ...s.open }; for (const [n, v] of Object.entries(e.open || {})) { known(n, `story entry ${i + 1}`); open[n] = { move: vec(v?.move || [0, 0, 0], `open ${n} move`), turn: vec(v?.turn || [0, 0, 0], `open ${n} turn`) }; }
       for (const n of e.seeThrough || []) glassy(known(n, `story entry ${i + 1}`));
       s = { ...s, blur: 0, seeThrough: [], ...Object.fromEntries(Object.entries(e).filter(([k, v]) => v !== undefined && k !== 'bring' && k !== 'open')), open, el, here: [...parts.keys()].filter((n) => !first.has(n) || first.get(n) <= i), bring: e.bring || [] }; steps.push(s);
-    }); setLook(steps[0].look, true); place(true);
+    }); setLook(steps[0].look, true); clearSight(); place(true);
     if (!phone && steps.some((x) => x.blur || x.lights)) { const b = blur, l = lit; passes(); blur = 0.5; lit = 0.5; draw(); blur = b; lit = l; } // made now: in the middle of scrolling it would stand still
     return api;
   }
@@ -236,11 +236,21 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
   let spin = 0, spinTo = 0, drag = null, at = 0, atTo = 0, held = null;
   const position = () => { const mid = innerHeight / 2, c = steps.map((s) => { const r = s.el.getBoundingClientRect(); return r.top + r.height / 2; }); if (mid <= c[0]) return 0; for (let i = 1; i < c.length; i++) if (mid < c[i]) return i - 1 + (mid - c[i - 1]) / Math.max(1, c[i] - c[i - 1]); return c.length - 1; };
   const A = new T.Vector3(), B = new T.Vector3(), aim = new T.Vector3(), P = new T.Spherical(), Q = new T.Spherical();
-  function place(quick) {
-    if (!steps.length) return; atTo = held ?? position(); at = quick || still ? atTo : mix(at, atTo, 0.14); if (Math.abs(at - atTo) < 0.0005) at = atTo; const i = Math.min(Math.floor(at), steps.length - 1), a = steps[i], b = steps[Math.min(i + 1, steps.length - 1)], f = at - i, t = ease(clamp((f - 0.18) / 0.64));
+  /** Puts the camera where it stands between two steps. */
+  function sight(a, b, t) {
     // round the thing, never through it: direction and distance from the aim change, not the place
     P.setFromVector3(A.set(...a.camera).sub(B.set(...a.aim))); Q.setFromVector3(A.set(...b.camera).sub(B.set(...b.aim))); aim.set(...a.aim).lerp(B.set(...b.aim), t);
     const round_ = ((Q.theta - P.theta + Math.PI * 3) % (Math.PI * 2)) - Math.PI; A.setFromSphericalCoords(mix(P.radius, Q.radius, t), mix(P.phi, Q.phi, t), P.theta + round_ * t).add(aim); const wide = cam.aspect, far = clamp(1.35 / wide, 1, 2.1); cam.position.copy(aim).addScaledVector(A.sub(aim), far); cam.position.y = Math.max(cam.position.y, hill(cam.position.x, cam.position.z) + 0.25); cam.lookAt(aim);
+  }
+  /** No tree stands between the camera and the thing, whatever the shape of the screen: on a phone the camera is farther back. */
+  function clearSight() {
+    const way = []; for (let i = 0; i < steps.length; i++) for (const t of i + 1 < steps.length ? [0, 0.25, 0.5, 0.75] : [0]) { sight(steps[i], steps[i + 1] || steps[i], t); way.push([cam.position.x, cam.position.z, aim.x, aim.z]); }
+    const m = new T.Matrix4(), v = new T.Vector3(), none = new T.Matrix4().makeScale(0, 0, 0);
+    for (const pair of Object.values(kinds)) { const home = pair[0].userData.home ||= pair[0].instanceMatrix.array.slice(); for (let i = 0; i < pair[0].userData.all; i++) { m.fromArray(home, i * 16); v.setFromMatrixPosition(m); const wide = 2.2 * m.getMaxScaleOnAxis() + 0.6, shut = way.some(([x, z, ax, az]) => { const dx = ax - x, dz = az - z, k = clamp(((v.x - x) * dx + (v.z - z) * dz) / (dx * dx + dz * dz || 1)); return Math.hypot(v.x - x - dx * k, v.z - z - dz * k) < wide; }); for (const one of pair) one.setMatrixAt(i, shut ? none : m); } for (const one of pair) one.instanceMatrix.needsUpdate = true; }
+  }
+  function place(quick) {
+    if (!steps.length) return; atTo = held ?? position(); at = quick || still ? atTo : mix(at, atTo, 0.14); if (Math.abs(at - atTo) < 0.0005) at = atTo; const i = Math.min(Math.floor(at), steps.length - 1), a = steps[i], b = steps[Math.min(i + 1, steps.length - 1)], f = at - i, t = ease(clamp((f - 0.18) / 0.64));
+    sight(a, b, t);
     const shift = (s) => s.text === 'left' ? -1 : s.text === 'right' ? 1 : 0, k = mix(shift(a), shift(b), t), W = innerWidth, H = innerHeight; if (small()) cam.setViewOffset(W, H, 0, H * 0.14 * Math.max(Math.abs(shift(a)) * (1 - t), Math.abs(shift(b)) * t), W, H); else cam.setViewOffset(W, H, W * 0.16 * k, 0, W, H);
     blur = mix(a.blur, b.blur, t); const s = t < 0.5 ? a : b; if (s.look !== wanted && !api.chosen) setLook(s.look); setLights(s.lights, quick);
     for (const [n, g] of parts) { // where each part is between the two steps
@@ -266,7 +276,7 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
     times.push(dt); if (times.length > 60) { times.shift(); const mid = [...times].sort((a, b) => a - b)[30]; slow = mid > 24 ? slow + 1 : 0; if (slow > 60 && quality > 0.75) { quality = Math.max(0.75, quality * 0.8); slow = 0; times.length = 0; size(); } }
   }
   if (turn) { const busy = (e) => e.target.closest?.('a, button, input, select, textarea, label'); addEventListener('pointerdown', (e) => { if (!busy(e)) drag = [e.clientX, spinTo]; }); addEventListener('pointermove', (e) => { if (drag) spinTo = drag[1] + (e.clientX - drag[0]) * 0.008; }); for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => { drag = null; }); let y = scrollY; addEventListener('scroll', () => { if (Math.abs(scrollY - y) > innerHeight * 0.35) { y = scrollY; spinTo = Math.round(spinTo / 6.28318) * 6.28318; } }, { passive: true }); }
-  addEventListener('resize', size); new IntersectionObserver((e) => { seen = e.at(-1).isIntersecting; }).observe(gl.domElement);
+  addEventListener('resize', () => { const was = cam.aspect; size(); if (Math.abs(was - cam.aspect) > 0.05) { clearSight(); place(true); } }); new IntersectionObserver((e) => { seen = e.at(-1).isIntersecting; }).observe(gl.domElement);
 
   // ---------- what is wrong with it, measured ----------
   /** Looks at every step of the story and says what a visitor would see wrong. */
