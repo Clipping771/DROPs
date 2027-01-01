@@ -1258,6 +1258,8 @@ def spots(points, horizon, eye=None, lens=35, res=(1920, 1080)):
         far = math.hypot(x - eye[0], y - eye[1]); tall = 0.0
         if len(q) > 2: t = ray(q[0], q[2]); tall = eye[2] + t.z * far / math.hypot(t.x, t.y) - z
         got[n] = (round(x, 1), round(y, 1), round(tall, 1)); said.append(f'{n} at ({x:.1f}, {y:.1f}), {far:.0f} m away' + (f', {tall:.1f} m high' if tall else ''))
+    way = sorted((v[:2] for n, v in got.items() if re.search('road|path|rasta', n, re.I)), key=lambda p: p[1])
+    if len(way) > 1: said.append(f'The road of the picture, nearest first, for kit.land: roads=[({way}, width)]. Keep its bends; if it has to be longer, go on in the direction of its last piece.')
     print('\n'.join(said) + '\nIf a height is not that of the real thing (a door is 2 m, a house 3 to 5, a coconut palm 8 to 15), change eye height or lens, not the points.'); return got
 def _places(cam, res):
     """Where the larger things are in the picture, as shares, to hold against the wanted one."""

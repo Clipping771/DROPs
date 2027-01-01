@@ -425,7 +425,7 @@ print('RESULT ' + json.dumps(R))
 `);
   const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
   const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
-  assert.match(R.none, /needs eye and target/); assert.ok(R.help > 100, 'the help can be cut'); assert.match(r.stdout, /Cloud[^\n]*LOWEST point/); assert.deepEqual(Object.keys(R.got), ['Pole_L', 'Pole_R']); assert.match(r.stdout, /Cloud: its foot at 0\.4 is not under the horizon/); assert.deepEqual(R.eye, [0, -24, 1.7], 'the picture is taken from there');
+  assert.match(R.none, /needs eye and target/); assert.ok(R.help > 100, 'the help can be cut'); assert.match(r.stdout, /Cloud[^\n]*LOWEST point/); assert.match(r.stdout, /roads=\[\(\[\(-?[\d.]+, -?[\d.]+\), \(-?[\d.]+, -?[\d.]+\)\], width\)\]/, 'the road through its points, ready to take over'); assert.deepEqual(Object.keys(R.got), ['Pole_L', 'Pole_R']); assert.match(r.stdout, /Cloud: its foot at 0\.4 is not under the horizon/); assert.deepEqual(R.eye, [0, -24, 1.7], 'the picture is taken from there');
   // A picture from above taken for one from a person's eyes made houses of 0.65 m.
   assert.ok(R.up > 3 && R.up < 7, `eye at ${R.up} m`); assert.ok(R.v.Palm_L[2] > 8 && R.v.Palm_L[2] < 16, `palm ${R.v.Palm_L[2]} m`); assert.ok(R.v.Road_5[1] - R.v.Road_1[1] > 20, `road ${R.v.Road_5[1] - R.v.Road_1[1]} m: 27 by geometry, 12 from a person's eyes`);
   for (const [name, ...want] of [['Pole_L', 0.1, 0.8, 0.1], ['Pole_R', 0.7, 0.7, 0.3]]) {
