@@ -1006,8 +1006,8 @@ def _curve(path, step=0.8):
         n = max(1, round((c - b).length / step))
         for i in range(n): t = i / n; out.append(tuple(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3)))
     return out + [tuple(p[-2])]
-def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None, road_material=None, into='Ground', step=None):
-    """Uneven ground of size_ (x, y) metres with roads lying in it. roads = [([(x, y), ...], width), ...]: each becomes name_Road_0, 1 ... with worn wheel tracks and ragged edges. flat = [(x, y, radius), ...] places that stay level, for houses. Called again under the same name it is replaced, and what stands on it goes along. hills = height of the unevenness."""
+def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None, road_material=None, into='Ground', step=None, horizon=True):
+    """Uneven ground of size_ (x, y) metres with roads lying in it. roads = [([(x, y), ...], width), ...]: each becomes name_Road_0, 1 ... with worn wheel tracks and ragged edges. flat = [(x, y, radius), ...] places that stay level, for houses. Called again under the same name it is replaced, and what stands on it goes along. hills = height of the unevenness. horizon: from 40 m on, name_Far carries the same ground on to the horizon, or the sky would show under the trees at its end."""
     sx, sy = size_; lines = [(_curve(p), w) for p, w in roads]; seed = sum(map(ord, name)) % 83; x0, y0, z0 = _v(at); step = step or max(0.5, max(sx, sy) / 160)
     def high(x, y):
         h = hills * (_wobble(x * 0.055, y * 0.055, 0, seed) + 0.25 * _wobble(x * 0.3, y * 0.3, 1, seed)); k = 1
@@ -1018,7 +1018,12 @@ def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None
     def dip(x, y): return min([0] + [-0.07 for l, w in lines if _near(l, x, y)[0] < w * 0.5 - step * 0.75])
     pts = [(x, y, high(x, y) + dip(x, y)) for y in Y for x in X]; faces = [(j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i) for j in range(ny) for i in range(nx)]
     old = [o for o in bpy.data.objects if o.get('drops_ground') and (o.name == name or o.name.startswith(name + '_Road_'))]; before = _tops(old) if old else []
-    wipe(*[o.name for o in bpy.data.objects if o.name == name or o.name.startswith(name + '_Road_')]); made = [_sheet(name, pts, faces, at, material, into)]
+    wipe(name + '_Far', *[o.name for o in bpy.data.objects if o.name == name or o.name.startswith(name + '_Road_')]); made = [_sheet(name, pts, faces, at, material, into)]
+    if horizon and min(sx, sy) >= 40:
+        rim = [(x, Y[0]) for x in X[:-1]] + [(X[-1], y) for y in Y[:-1]] + [(x, Y[-1]) for x in X[:0:-1]] + [(X[0], y) for y in Y[:0:-1]]; n = len(rim); far = []
+        for grow, fall in ((0, 1), (12, 0.6), (60, 0.2), (250, 0), (900, 0)):
+            for x, y in rim: l = math.hypot(x, y); far.append((x * (1 + grow / l), y * (1 + grow / l), (high(x, y) + dip(x, y)) * fall - (0.05 if grow > 200 else 0)))
+        o = _sheet(name + '_Far', far, [(a * n + i, a * n + n + i, a * n + n + (i + 1) % n, a * n + (i + 1) % n) for a in range(4) for i in range(n)], at, material, into); o['drops_far'] = True
     for r_, (l, w) in enumerate(lines):
         p, f = [], []; m = 16
         for i, (x, y) in enumerate(l):
@@ -1217,26 +1222,36 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
     def write(file, a, srgb):
         im = bpy.data.images.new('drops_tmp', a.shape[1], a.shape[0], alpha=True, float_buffer=False); im.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'; im.alpha_mode = 'CHANNEL_PACKED'; im.pixels.foreach_set(np.ascontiguousarray(a, np.float32).ravel()); im.filepath_raw = file; im.file_format = 'PNG'; im.save(); bpy.data.images.remove(im); return rel(file)
     tones = []
-    def toned(a, how):
-        # Hue, saturation and value of a Blender node, worked into the picture itself: Unity has no such node.
-        for h, s_, v in reversed(how):
-            q = np.clip(a[..., :3], 0, 1) ** 2.2; hi = q.max(-1); lo = q.min(-1); d = hi - lo; k = np.where(d > 1e-6, d, 1)
+    def toned(a, how, light=False):
+        # The colour nodes between picture and shader, worked into the picture itself: Unity has no such nodes. light: a sky, whose numbers are light already and may be above 1.
+        q = np.maximum(a[..., :3], 0) if light else np.clip(a[..., :3], 0, 1) ** 2.2
+        for kind, f, c in reversed(how):
+            if kind == 'multiply': q = q * (1 - f + f * np.array(c, np.float32)); continue
+            if kind == 'mix': q = q * (1 - f) + f * np.array(c, np.float32); continue
+            h, s_, v = c; hi = q.max(-1); lo = q.min(-1); d = hi - lo; k = np.where(d > 1e-6, d, 1)
             H = np.where(hi == q[..., 0], ((q[..., 1] - q[..., 2]) / k) % 6, np.where(hi == q[..., 1], (q[..., 2] - q[..., 0]) / k + 2, (q[..., 0] - q[..., 1]) / k + 4)) / 6
             H = (H + h + 0.5) % 1.0; S = np.clip(np.where(hi > 1e-6, d / np.where(hi > 1e-6, hi, 1), 0) * s_, 0, 1); V = hi * v
-            f = lambda n: V * (1 - S * np.clip(np.minimum((n + H * 6) % 6, 4 - (n + H * 6) % 6), 0, 1)); a = a.copy(); a[..., :3] = np.clip(np.stack([f(5), f(3), f(1)], -1), 0, 1) ** (1 / 2.2)
-        return a
-    def origin(sock):
+            g = lambda n: V * (1 - S * np.clip(np.minimum((n + H * 6) % 6, 4 - (n + H * 6) % 6), 0, 1)); q = np.stack([g(5), g(3), g(1)], -1)
+        a = a.copy(); a[..., :3] = q if light else np.clip(q, 0, 1) ** (1 / 2.2); return a
+    def origin(sock, colour=False):
         # The picture behind an input, through tint, normal map and split colour; and which channel of it.
         ch = None; tint = (1, 1, 1); tones.clear()
         while sock and sock.is_linked:
             l = sock.links[0]; n = l.from_node
-            if n.type == 'TEX_IMAGE': return n, ch, tint
-            if n.type == 'MIX': tint = tuple(a * b for a, b in zip(tint, n.inputs[7].default_value[:3])); sock = n.inputs[6]
+            if n.type in ('TEX_IMAGE', 'TEX_ENVIRONMENT'): return n, ch, tint
+            if n.type == 'MIX_RGB' or (n.type == 'MIX' and n.data_type == 'RGBA'):
+                x, y = (n.inputs[1], n.inputs[2]) if n.type == 'MIX_RGB' else (n.inputs[6], n.inputs[7]); f = 0.5 if n.inputs[0].is_linked else n.inputs[0].default_value; kind = n.blend_type.lower()
+                if not x.is_linked: x, y = y, x; f = f if kind != 'mix' else 1 - f
+                c = y.default_value[:3]; sock = x
+                if y.is_linked or kind not in ('multiply', 'mix'): continue
+                if kind == 'multiply' and not tones: tint = tuple(a * (1 - f + f * b) for a, b in zip(tint, c))
+                else: tones.append((kind, f, tuple(c)))
             elif n.type == 'NORMAL_MAP': sock = n.inputs['Color']
-            elif n.type == 'HUE_SAT': tones.append([float(n.inputs[k].default_value) for k in ('Hue', 'Saturation', 'Value')]); sock = n.inputs['Color']
+            elif n.type == 'HUE_SAT': tones.append(('tone', 1, [float(n.inputs[k].default_value) for k in ('Hue', 'Saturation', 'Value')])); sock = n.inputs['Color']
             elif n.type in ('GAMMA', 'BRIGHTCONTRAST'): sock = n.inputs['Color']
             elif n.type == 'SEPARATE_COLOR': ch = list(n.outputs).index(l.from_socket); sock = n.inputs[0]
-            else: return None, None, tint
+            else:  # a node Unity does not know: its colour change is lost, the picture is not
+                sock = next((i for i in n.inputs if i.type == 'RGBA' and i.is_linked), None) if colour else None
         return None, None, tint
     for o in obs:
         if not any(q.material for q in o.material_slots): paint(o, _usual(None, 'Plain_grey', (0.35, 0.33, 0.3), px=256))
@@ -1244,7 +1259,7 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
     for m in {s.material for o in obs for s in o.material_slots if s.material}:
         p = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if m.node_tree else None; e = dict(n=m.name, colour='', normal='', mask='', tint=[1, 1, 1], tile=1.0, metal=0.0, smooth=0.2, cut=False); mats.append(e)
         if not p: e['tint'] = list(m.diffuse_color[:3]); continue
-        c, _, t = origin(p.inputs['Base Color']); how = list(tones); a, ach, _ = origin(p.inputs['Alpha']); e['tint'] = list(t) if c else list(p.inputs['Base Color'].default_value[:3]); e['metal'] = p.inputs['Metallic'].default_value; e['smooth'] = 1 - p.inputs['Roughness'].default_value
+        c, _, t = origin(p.inputs['Base Color'], True); how = list(tones); a, ach, _ = origin(p.inputs['Alpha']); e['tint'] = list(t) if c else list(p.inputs['Base Color'].default_value[:3]); e['metal'] = p.inputs['Metallic'].default_value; e['smooth'] = 1 - p.inputs['Roughness'].default_value
         if c:
             v = c.inputs['Vector'].links[0].from_node if c.inputs['Vector'].is_linked else None; e['tile'] = v.inputs['Scale'].default_value[0] if v and v.type == 'MAPPING' else 1.0
             if a and a.image:
@@ -1285,7 +1300,11 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
     env = next((n for n in sc.world.node_tree.nodes if n.type == 'TEX_ENVIRONMENT' and n.image), None) if sc.world and sc.world.node_tree else None
     if env:
         f = bpy.path.abspath(env.image.filepath); to = os.path.join(tex, 'Sky' + os.path.splitext(f)[1])
-        if os.path.isfile(f): shutil.copyfile(f, to); data['sky'] = rel(to)
+        back = next((n for n in sc.world.node_tree.nodes if n.type == 'BACKGROUND'), None); q, _, t = origin(back.inputs['Color'], True) if back else (None, None, (1, 1, 1)); how = ([('multiply', 1, t)] if min(t) < 0.999 or max(t) > 1.001 else []) + tones if q else []
+        if how:
+            a = toned(grey(env.image, 4096), how, True); to = os.path.join(tex, 'Sky.hdr'); im = bpy.data.images.new('drops_tmp', a.shape[1], a.shape[0], float_buffer=True); im.colorspace_settings.name = 'Non-Color'; im.pixels.foreach_set(np.ascontiguousarray(a, np.float32).ravel()); im.filepath_raw = to; im.file_format = 'HDR'; im.save(); bpy.data.images.remove(im); data['sky'] = rel(to)
+        elif os.path.isfile(f): shutil.copyfile(f, to); data['sky'] = rel(to)
+    lit = 2 ** sc.view_settings.exposure; data['skyPower'] *= lit; data['sunPower'] *= lit  # Unity has no exposure of its own: less or more light is the same
     with open(os.path.join(home, name + '.drops.json'), 'w', encoding='utf-8') as f: json.dump(data, f)
     with open(os.path.join(root, 'Assets', 'Editor', 'DropsScene.cs'), 'w', encoding='utf-8') as f: f.write(_SCENE_CS)
     import glob
@@ -1300,7 +1319,8 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
         os.makedirs(os.path.dirname(pack), exist_ok=True)
         with open(pack, 'w', encoding='utf-8') as f: json.dump({'dependencies': need}, f, indent=1)
     how = f'& "{exe}" -batchmode -quit -projectPath "{root}" -executeMethod DropsScene.BuildAll -logFile "{os.path.join(root, "Logs", "drops-build.log")}"' + (' | Out-Null' if exe.endswith('.exe') else '') if exe else 'menu DROPs > Build scenes in Unity'
-    return f'{len(objs)} objects, {len(seen)} meshes, {len(mats)} materials are in Assets/{name}. Next step: ' + ('this project is open in Unity now, so use the menu DROPs > Build scenes there' if os.path.exists(os.path.join(root, 'Temp', 'UnityLockfile')) else f'let Unity build it with start_process, and wait for its end before anything else (the first time takes 3 to 10 minutes): {how}') + f'. Then look at Art/{name}-unity.png: Assets/Scenes/{name}.unity is done when that picture is there.'
+    said = f'{len(objs)} objects, {len(seen)} meshes, {len(mats)} materials are in Assets/{name}. Next step: ' + ('this project is open in Unity now, so use the menu DROPs > Build scenes there' if os.path.exists(os.path.join(root, 'Temp', 'UnityLockfile')) else f'let Unity build it with start_process, and wait for its end before anything else (the first time takes 3 to 10 minutes): {how}') + f'. Then look at Art/{name}-unity.png: Assets/Scenes/{name}.unity is done when that picture is there.'
+    print(said); return said  # a small model calls it without print() and then does not know how to go on
 def _keep(im, to, rel, write, grey, srgb):
     import shutil
     f = bpy.path.abspath(im.filepath) if im.filepath else ''
@@ -1358,7 +1378,7 @@ def scene():
 def _stands():
     dg = bpy.context.evaluated_depsgraph_get(); bpy.context.view_layer.update(); things = {}; same = {}
     for o in bpy.context.scene.objects:
-        if o.type not in {'MESH', 'CURVE'} or o.name.startswith('Studio'): continue
+        if o.type not in {'MESH', 'CURVE'} or o.name.startswith('Studio') or o.get('drops_far'): continue
         q = things.setdefault(_thing(o), dict(n=0, lo=[1e9] * 3, hi=[-1e9] * 3, kind=o.get('drops_sort', ''), where='', ground=False, at=_foot(_head(o)))); w = _world(o); q['n'] += 1; q['ground'] |= bool(o.get('drops_ground'))
         q['where'] = q['where'] or next((c.name for c in o.users_collection), '')
         for c in o.bound_box:

@@ -295,8 +295,18 @@ for q in (lambda: kit.view('reference.jpg', (0, -9, 2), (0, 0, 1)), lambda: kit.
     try: q(); R['over'] = 'written'
     except ValueError as e: R['over'] = R.get('over', '') + str(e)[:40]
 R['shot'] = [os.path.basename(kit._shot(q)) for q in ('Art/village_cam', 'a.jpg', 'refined.png')]; 
-kit.wipe([o.name for o in bpy.data.objects]); proj = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'proj'); os.makedirs(proj + '/ProjectSettings'); kit.surface('Blue', (.1, .1, .6), px=64, wear=0); kit.tone('Blue', saturation=.5); kit.tone('Blue', saturation=0.0, bright=.8, tint=(1, .5, .5)); kit.box('B', (1, 1, 1), material='Blue'); kit.box('Bare', (1, 1, 1), (3, 0, 0)); R['unity'] = kit.unity(proj, 'T')
-d = json.load(open(proj + '/Assets/T/T.drops.json')); m = next(x for x in d['mats'] if x['n'] == 'Blue'); im = bpy.data.images.load(os.path.join(proj, m['colour'])); q = list(im.pixels[:3]); R['tone'] = [round(max(q) - min(q), 2), [round(x, 1) for x in m['tint']], sum(1 for n in bpy.data.materials['Blue'].node_tree.nodes if n.get('drops_tone'))]; R['plain'] = all(x for o in d['objs'] for x in o['mats']); R['pack'] = os.path.exists(proj + '/Packages/manifest.json')
+kit.wipe([o.name for o in bpy.data.objects]); proj = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'proj'); os.makedirs(proj + '/ProjectSettings'); kit.surface('Blue', (.1, .1, .6), px=64, wear=0); kit.tone('Blue', saturation=.5); kit.tone('Blue', saturation=0.0, bright=.8, tint=(1, .5, .5)); kit.box('B', (1, 1, 1), material='Blue')
+def hand(name, kind, **v):
+    # Colour nodes a model puts in by hand, between the picture and the shader.
+    m = kit.surface(name, (.5, .5, .5), px=64, wear=0); t = m.node_tree; s = next(n for n in t.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Base Color']; src = s.links[0].from_socket; n = t.nodes.new(kind)
+    if 'blend' in v: n.blend_type = v['blend']; n.inputs[0].default_value = v['f']; n.inputs[2].default_value = (*v['c'], 1)
+    t.links.new(src, next(i for i in n.inputs if i.type == 'RGBA')); t.links.new(n.outputs[0], s); kit.box('B' + name, (1, 1, 1), (6, 0, 0), material=name)
+hand('ByMix', 'ShaderNodeMixRGB', blend='MULTIPLY', f=.5, c=(1, .4, 0)); hand('ByInvert', 'ShaderNodeInvert'); kit.tone('ByMix', saturation=1.0, tint=(1, 1, .5))
+kit.box('Bare', (1, 1, 1), (3, 0, 0))
+w = bpy.data.worlds.new('W'); bpy.context.scene.world = w; w.use_nodes = True; im = bpy.data.images.new('sky', 16, 8, float_buffer=True); im.pixels.foreach_set([2.0, 1.0, 1.0, 1.0] * 128); im.filepath_raw = proj + '/sky.hdr'; im.file_format = 'HDR'; im.save(); e = w.node_tree.nodes.new('ShaderNodeTexEnvironment'); e.image = im
+w.node_tree.links.new(e.outputs[0], next(n for n in w.node_tree.nodes if n.type == 'BACKGROUND').inputs[0]); kit.tone('sky', saturation=0.0, tint=(.5, 1, 1)); bpy.context.scene.view_settings.exposure = -1
+R['unity'] = kit.unity(proj, 'T')
+d = json.load(open(proj + '/Assets/T/T.drops.json')); m = next(x for x in d['mats'] if x['n'] == 'Blue'); im = bpy.data.images.load(os.path.join(proj, m['colour'])); q = list(im.pixels[:3]); R['tone'] = [round(max(q) - min(q), 2), [round(x, 1) for x in m['tint']], sum(1 for n in bpy.data.materials['Blue'].node_tree.nodes if n.get('drops_tone'))]; R['hand'] = {x['n']: [bool(x['colour']), [round(c, 2) for c in x['tint']]] for x in d['mats'] if x['n'].startswith('By')}; im = bpy.data.images.load(os.path.join(proj, next(x for x in d['mats'] if x['n'] == 'ByMix')['colour'] or m['colour'])); q = [c ** 2.2 for c in im.pixels[:3]]; R['mixed'] = [round(q[1] / q[0], 1), round(q[2] / q[0], 1)]; im = bpy.data.images.load(os.path.join(proj, d['sky'])); R['sky'] = [[round(c, 1) for c in im.pixels[:3]], d['skyPower']]; R['plain'] = all(x for o in d['objs'] for x in o['mats']); R['pack'] = os.path.exists(proj + '/Packages/manifest.json')
 try: kit.box('M', (1, 1, 1), material='Mud')
 except ValueError as e: R['stuff'] = str(e)
 kit.land('Land', (40, 40), hills=1, into='01_TERRAIN'); kit.box('Stone', (.3, .3, .3), (0, 0, 9)); R['said'] = kit.scatter('Stone', 'S', 5, (0, 60, 9, 70)); kit.house('H', 6, 4, 2.6, 4, at=(9, 7, 0)); R['list'] = [l for _, l in kit._stands()]
@@ -313,6 +323,9 @@ print('RESULT ' + json.dumps(R))
   assert.doesNotMatch(R.over, /written/); assert.match(R.over, /^reference\.jpg is the picture[\s\S]*Art\/wish\.png/); assert.deepEqual(R.shot, ['village_cam.png', 'a.png', 'refined.png']);
   assert.deepEqual(R.bare, [], 'no part without a material: Unity shows it pink');
   assert.deepEqual(R.tone, [0, [1, 0.5, 0.5], 2], 'toned colours go along to Unity, a second toning replaces the first');
+  assert.deepEqual(R.hand, { ByMix: [true, [1, 1, 0.5]], ByInvert: [true, [1, 1, 1]] }, 'a colour node made by hand never costs the picture');
+  assert.deepEqual(R.mixed, [0.7, 0.5], 'a half multiply counts half');
+  assert.deepEqual(R.sky, [[1, 2, 2], 0.5], 'toned sky and exposure go along too');
   assert.ok(R.plain && R.pack); assert.match(R.unity, /Next step: let Unity build it|menu DROPs/);
   assert.match(R.stuff, /no material 'Mud' yet[\s\S]*kit\.photo/);
   assert.match(R.said, /No ground at/); assert.ok(R.list.some((l) => /H at \(9\.0, 7\.0\)/.test(l)), R.list.join(' | '));
