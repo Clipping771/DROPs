@@ -85,3 +85,17 @@ test('browser and start_process before any edit count toward endlessReadingNote'
   const postEdit = browseSteps.map((u, i) => (endlessReadingNote({ todos }, afterEditRun, u, 1e6 + i * 40_000) ? i + 1 : 0)).filter(Boolean);
   assert.deepEqual(postEdit, [], 'browser verification after an edit is normal');
 });
+
+// One real run of a game: nine files of 2,000 lines before the first start, and "3 of 10" in the plan when steps 4 to 8 were written.
+test('a plan that stays behind the work is asked for, and much new code is started before more is written', () => {
+  const { driftNote } = require('../src/main/harness-discipline');
+  const write = (n, size = 9000) => [{ name: 'write_file', input: { path: `js/part${n}.js`, content: 'x'.repeat(size) } }], look = [{ name: 'read_file', input: { path: 'a.js' } }];
+  const data = { mode: 'yolo', todos: [{ content: 'Build the city', status: 'in_progress' }, { content: 'Cars', status: 'pending' }] }, run = {}, said = [];
+  for (let i = 1; i <= 14; i++) { const note = driftNote(data, run, write(i)); if (note) said.push([i, note]); assert.equal(driftNote(data, run, look), null, 'reading is no progress'); }
+  assert.deepEqual(said.map(([i]) => i), [4, 13]);
+  assert.match(said[0][1], /4 files are written and nothing was started/); assert.match(said[1][1], /12 steps changed files, but the plan still says "Build the city"/);
+  // A plan kept in step, work that is tried, and small work hear nothing.
+  const kept = {}; for (let i = 1; i <= 30; i++) { data.todos[0].content = `part ${Math.floor(i / 8)}`; assert.equal(driftNote(data, kept, i % 3 ? write(1, 50) : [{ name: 'browser', input: {} }]), null); }
+  assert.equal(driftNote({ mode: 'plan', todos: data.todos }, {}, write(1)), null);
+  const none = {}; for (let i = 1; i <= 14; i++) assert.equal(driftNote({ mode: 'yolo', todos: [] }, none, write(1, 50)), null);
+});

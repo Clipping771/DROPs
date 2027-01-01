@@ -996,13 +996,14 @@ async function toolBatchStep(session, t, uses) {
   // results first): two user turns in a row are refused by some model APIs.
   const readingNote = run.light ? null : discipline.endlessReadingNote(session.data, run, uses);
   if (readingNote) session.emit('notice', { internal: true, message: 'Several steps in a row only read files; reminding the agent to make the change.' });
+  const drift = signal.aborted ? null : discipline.driftNote(session.data, run, uses);
   const servers = session.deps.mcp?.servers || new Map(), craft = require('./craft-3d');
   const hidden = craft.hiddenCopy(run, uses, servers) || craft.scriptBeside(run, uses, servers, t.text);
   const ticked = signal.aborted ? '' : discipline.tickPassedCheck(session, run, uses);
   const told = ticked ? results.findLast((r) => typeof r?.content === 'string') : null;
   if (told) told.content += ticked;
   const lastCheck = signal.aborted ? null : require('./agent-completion').earlyLastCheck(session, t, uses, !!ticked);
-  session.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...[readingNote, hidden, lastCheck].filter(Boolean).map((text) => ({ type: 'text', text }))] });
+  session.data.messages.push({ role: 'user', content: [...results, ...toolImages, ...[readingNote, drift, hidden, lastCheck].filter(Boolean).map((text) => ({ type: 'text', text }))] });
   if (signal.aborted) throw new Error('aborted');
   const loopStop = run.guard?.exactStopReason?.();
   if (loopStop && !session.steerQueue.length) {

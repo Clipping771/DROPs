@@ -700,4 +700,27 @@ function endlessReadingNote(data, run, uses, now = Date.now()) {
   return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${steps} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
 }
 
-module.exports = { canUseImages, endlessReadingNote, runningDevUrl, noteMcpWork, mcpLookArgs, pickMcpLook, mcpLookMessage, isLookTool, screenStats, savedPictures, designFindings, needsPlan, goesOn, planGate, planLateNote, tickPassedCheck, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };
+const BEHIND_AFTER = 12, UNRUN_FILES = 4, UNRUN_CHARS = 25_000, CODE_FILE = /\.(?:[cm]?[jt]sx?|py|cs|java|kt|go|rs|php|rb|html?|vue|svelte)$/i;
+/**
+ * Two ways a long job goes astray, seen in one real run: 2,000 lines of a game were written in nine files before it was started
+ * once, and the plan still said "step 3 of 10" when the work of steps 4 to 8 was written. Advice only, nothing is refused.
+ */
+function driftNote(data, run, uses) {
+  if (!run || run.light || /^(?:plan|architect|review)$/.test(String(data.mode || ''))) return null;
+  const todos = data.todos || [], open = todos.find((x) => x.status === 'in_progress') || todos.find((x) => x.status === 'pending'), notes = [];
+  const drift = run.drift ||= { plan: '', steps: 0, files: new Set(), chars: 0, ran: false, told: false };
+  const plan = todos.map((x) => `${x.content}:${x.status}`).join('|');
+  if (plan !== drift.plan) { drift.plan = plan; drift.steps = 0; } else if (uses.some((u) => EDIT_TOOLS.has(u.name))) drift.steps++;
+  if (open && drift.steps && drift.steps % BEHIND_AFTER === 0 && uses.some((u) => EDIT_TOOLS.has(u.name))) {
+    notes.push(`[DROPs plan] ${drift.steps} steps changed files, but the plan still says "${String(open.content || '').slice(0, 120)}". The user reads it to see how far the work is. Send todo_write together with your next call: what is done completed, what you are at in_progress.`);
+  }
+  if (run.ranBehaviorCheck || uses.some((u) => ['browser', 'start_process', 'verify_build'].includes(u.name))) drift.ran = true;
+  for (const u of uses) if (u.name === 'write_file' && CODE_FILE.test(String(u.input?.path || ''))) { drift.files.add(u.input.path); drift.chars += String(u.input.content || '').length; }
+  if (!drift.ran && !drift.told && drift.files.size >= UNRUN_FILES && drift.chars >= UNRUN_CHARS) {
+    drift.told = true;
+    notes.push(`[DROPs] ${drift.files.size} files are written and nothing was started yet. Before the next part, connect what is there to the smallest version that starts, run it and use it once. Then add one part at a time and try each one: a mistake is found at once instead of under everything else.`);
+  }
+  return notes.length ? notes.join('\n\n') : null;
+}
+
+module.exports = { driftNote, canUseImages, endlessReadingNote, runningDevUrl, noteMcpWork, mcpLookArgs, pickMcpLook, mcpLookMessage, isLookTool, screenStats, savedPictures, designFindings, needsPlan, goesOn, planGate, planLateNote, tickPassedCheck, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };
