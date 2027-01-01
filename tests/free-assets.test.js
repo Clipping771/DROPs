@@ -128,10 +128,14 @@ test('delete_file takes away a folder the library filled, and nothing of the use
   assert.ok(!asked.some((u) => u.includes('secret_house')), 'the name of an own folder is never sent out');
 });
 
-test('a small model has the tool at hand with Blender or Unity connected, and not in other work', () => {
-  const names = (/** @type {any} */ mcp, model = 'ollama:qwen3:4b') => new AgentSession(/** @type {any} */ ({ id: 'a', projectDir: os.tmpdir(), messages: [], turns: [], mode: 'ask' }), /** @type {any} */ ({ send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'k', getProviderKey: () => 'k', mcp })).toolDefs(model).map((d) => d.name);
+test('a small model has the tool at hand with Blender or Unity connected, or in a Unity project, and not in other work', (t) => {
+  const names = (/** @type {any} */ mcp, model = 'ollama:qwen3:4b', projectDir = os.tmpdir()) => new AgentSession(/** @type {any} */ ({ id: 'a', projectDir, messages: [], turns: [], mode: 'ask' }), /** @type {any} */ ({ send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'k', getProviderKey: () => 'k', mcp })).toolDefs(model).map((d) => d.name);
   const with3d = { servers: new Map([['Blender', { status: 'connected', tools: [] }]]), toolDefs: () => [], resourceServers: () => [] };
   assert.ok(names(with3d).includes('free_asset'));
   assert.ok(names(with3d, 'claude-opus-5-6').includes('free_asset'));
   assert.ok(!names(undefined).includes('free_asset') && !names(undefined, 'claude-opus-5-6').includes('free_asset'));
+  // A Unity project needs it before Unity is open; without it a model copied one surface and gave it another's name.
+  assert.ok(names(undefined, undefined, folder(t, true).root).includes('free_asset'));
+  const plain = folder(t).root;
+  assert.ok(!names(undefined, undefined, plain).includes('free_asset'));
 });
