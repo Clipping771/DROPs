@@ -438,7 +438,7 @@ const withoutJsPatterns = (cmd) => cmd.replace(INLINE_JS, (_all, run, code) => {
 });
 
 // Every part of the line is a command that only reads, and nothing in it can start something else: no block, no "$(...)".
-const LOOKS = /^(?:(?:Get-ChildItem|gci|dir|ls|Get-Item|Test-Path|Resolve-Path|Select-Object|Sort-Object|Measure-Object|Select-String|where\.exe)(?=\s|$)|(?:ForEach-Object|%)\s+(?:Full)?Name$|[\w.-]+\s+--version$)/i;
+const LOOKS = /^(?:(?:Get-ChildItem|gci|dir|ls|Get-Item|Test-Path|Resolve-Path|Select-Object|Sort-Object|Measure-Object|Select-String|Get-Content|gc|cat|type|echo|Write-Output|Write-Host|Format-Table|Format-List|where\.exe)(?=\s|$)|(?:ForEach-Object|%)\s+(?:Full)?Name$|[\w.-]+\s+--version$)/i;
 const onlyLooks = (cmd) => !/[{}()`&<>]/.test(cmd) && cmd.split(/[;|\r\n]+/).map((part) => part.trim()).filter(Boolean).every((part) => LOOKS.test(part));
 
 // A write-type command that names an absolute path outside the project (and outside temp).

@@ -419,12 +419,15 @@ except ValueError as e: R['none'] = str(e)
 kit.land('Ground', (120, 120), hills=0); m = kit.surface('Stuff', (.5, .5, .5), px=64, wear=0)
 g = kit.spots({'Pole_L': (.1, .1, .8), 'Pole_R': (.7, .7, .3), 'Cloud': (.5, .4)}, horizon=.6, eye=(0, -24, 1.7)); R['got'] = g
 for n in ('Pole_L', 'Pole_R'): x, y, h = g[n]; kit.box(n, (.3, .3, h), (x, y, h / 2), material=m)
-bpy.data.images.new('w', 64, 36).save(filepath=D + '/wanted.png'); R['said'] = kit.view('b.png', like='wanted.png', res=(320, 180), samples=4); cam = bpy.data.objects['Scene_Camera']; R['eye'] = [round(c, 1) for c in cam.location]
+v = kit.spots({'Palm_L': (.12, .8, .04), 'Palm_R': (.82, .82, .06), 'Palm_mid': (.29, .74, .38), 'House_L': (.1, .74, .66), 'House_R': (.93, .77, .65), 'Tree_1': (.36, .72, .54), 'Road_1': (.7, .98), 'Road_5': (.42, .69)}, horizon=.53); R['v'] = v; R['up'] = bpy.data.objects['Scene_Camera'].location.z
+kit.spots({'Pole_L': (.1, .1, .8)}, horizon=.6, eye=(0, -24, 1.7)); bpy.data.images.new('w', 64, 36).save(filepath=D + '/wanted.png'); R['said'] = kit.view('b.png', like='wanted.png', res=(320, 180), samples=4); cam = bpy.data.objects['Scene_Camera']; R['eye'] = [round(c, 1) for c in cam.location]
 print('RESULT ' + json.dumps(R))
 `);
   const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
   const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
   assert.match(R.none, /needs eye and target/); assert.ok(R.help > 100, 'the help can be cut'); assert.match(r.stdout, /Cloud[^\n]*LOWEST point/); assert.deepEqual(Object.keys(R.got), ['Pole_L', 'Pole_R']); assert.match(r.stdout, /Cloud: its foot at 0\.4 is not under the horizon/); assert.deepEqual(R.eye, [0, -24, 1.7], 'the picture is taken from there');
+  // A picture from above taken for one from a person's eyes made houses of 0.65 m.
+  assert.ok(R.up > 3 && R.up < 7, `eye at ${R.up} m`); assert.ok(R.v.Palm_L[2] > 8 && R.v.Palm_L[2] < 16, `palm ${R.v.Palm_L[2]} m`); assert.ok(R.v.Road_5[1] - R.v.Road_1[1] > 20, `road ${R.v.Road_5[1] - R.v.Road_1[1]} m: 27 by geometry, 12 from a person's eyes`);
   for (const [name, ...want] of [['Pole_L', 0.1, 0.8, 0.1], ['Pole_R', 0.7, 0.7, 0.3]]) {
     const at = new RegExp(`${name} \\(([\\d.-]+), ([\\d.-]+), ([\\d.-]+)\\)`).exec(R.said); assert.ok(at, R.said);
     want.forEach((w, i) => assert.ok(Math.abs(Number(at[i + 1]) - w) < 0.04, `${name}: ${at[0]} instead of ${want}`));

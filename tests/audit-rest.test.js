@@ -109,8 +109,8 @@ test('functions without a door have one now', () => {
 
 test('looking outside the project with the errors dropped is no writing; anything that may write stays held', () => {
   const { writesOutsideRoot } = require('../src/main/shell'), root = 'C:\\work\\shop', far = "'C:\\Program Files\\Unity\\Hub\\Editor'";
-  for (const cmd of [`Get-ChildItem ${far} -ErrorAction SilentlyContinue | ForEach-Object FullName; where.exe Unity 2>$null; python --version`, `Get-ChildItem ${far} 2>$null | Select-Object -First 5`, `Test-Path ${far} 2>&1`])
+  for (const cmd of [`Get-ChildItem ${far} -ErrorAction SilentlyContinue | ForEach-Object FullName; where.exe Unity 2>$null; python --version`, `Get-ChildItem ${far} 2>$null | Select-Object -First 5`, `Test-Path ${far} 2>&1`, `Get-ChildItem Assets -Name; echo ---; cat ProjectSettings/v.txt; ls *.exe 2>$null; Get-ChildItem ${far} | Format-Table -AutoSize`])
     assert.equal(writesOutsideRoot(cmd, root), false, cmd);
-  for (const cmd of [`Get-ChildItem ${far} 2>$null > C:\\other\\list.txt`, `Get-ChildItem ${far} 2>$null; Remove-Item C:\\other\\a.txt`, `cd C:\\other; npm run build 2>&1`, `Get-ChildItem ${far} 2>$null | ForEach-Object { & C:\\other\\run.exe }`, `Get-ChildItem ${far} 2>$null\nC:\\other\\run.exe`, `Get-ChildItem C:\\other 2>$null | % Delete`, `Get-ChildItem C:\\other 2>$null | ForEach-Object Delete`, `Get-ChildItem $(C:\\other\\run.exe) 2>$null`])
+  for (const cmd of [`Get-ChildItem ${far} 2>$null > C:\\other\\list.txt`, `echo hi 2>$null | Out-File C:\\other\\a.txt`, `cat a.txt 2>$null | Set-Content C:\\other\\a.txt`, `Get-ChildItem ${far} 2>$null; Remove-Item C:\\other\\a.txt`, `cd C:\\other; npm run build 2>&1`, `Get-ChildItem ${far} 2>$null | ForEach-Object { & C:\\other\\run.exe }`, `Get-ChildItem ${far} 2>$null\nC:\\other\\run.exe`, `Get-ChildItem C:\\other 2>$null | % Delete`, `Get-ChildItem C:\\other 2>$null | ForEach-Object Delete`, `Get-ChildItem $(C:\\other\\run.exe) 2>$null`])
     assert.equal(writesOutsideRoot(cmd, root), true, cmd);
 });
