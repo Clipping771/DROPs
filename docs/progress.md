@@ -188,4 +188,9 @@ Colab. Same order and model for the mud house: 7 minutes and a broken roof befor
 - Mistakes of the model that DROPs now names: a beam through the roof, a thing pulled apart because parent and parts were moved (`kit.mend`), a picture that is older than the work. A sound scene is called sound: asking for faults after every step made the model break a good roof.
 - Short paths count from the project. Before, Blender saved beside itself and the model judged the picture of an older run.
 - Errors out of Blender arrive as one line. Many like steps take one line in the chat. A refused address opens no empty panel.
-- Weak: people and animals only for the middle distance; the gain is measured on one scene with one model, not against a simple loop.
+- The model lost the thread: 20 of 34 steps of one run only looked around. DROPs now tells it what stands in the scene after each step that changed something, keeps that list through a compaction, and names the open plan step after three steps without work.
+- It wrote its own house, palm, camera or colour nodes although a tool exists. That code is held back once, with the one line that does it. `kit.tone` corrects the colours of a material or the sky in one line; made again, grass keeps them.
+- A finished picture is shown beside the wanted one. Same order, same model: no picture after 15 minutes before, a first picture after 8 to 9.5 minutes now.
+- The whole village went into Unity by DROPs and qwen4 alone: order, `kit.unity`, build, look, report (`C:/DROPS/village`, 3,180 objects, build exit code 0). The first time the ground, road and walls came out white: colour nodes made by hand cost the picture, and the colours of the sky and the exposure were lost. All of it now goes along; each has a test in a real Blender that failed before.
+- `kit.land` goes on to the horizon; before, the sky showed under the trees at its end.
+- Weak: 49 of 100 like the wanted picture in colour and light; nothing moves in Unity yet; not tried in play mode; people and animals only for the middle distance; the last steps were ordered one by one, not in one go; one scene with one model, not against a simple loop.
