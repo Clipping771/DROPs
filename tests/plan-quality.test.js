@@ -477,3 +477,30 @@ test('a helper that runs out of steps is told in time, and the check of the step
   assert.equal(end.status, 'completed'); assert.equal(calls, 40, 'one helper, not two'); assert.equal(checks, 1);
   assert.equal(told.length, 2); assert.match(told[0], /20 steps are left.*stop now and answer with a short report/);
 });
+
+// Three helpers of a real run read everything, thought for 90 s and ended with no file; that counted as their report.
+for (const [kind, cut] of /** @type {const} */ ([['only thinks', false], ['is cut off while it thinks', true], ['announces the file and writes none', false]])) {
+  test(`a helper that ${kind} is asked for the file, with its own thoughts`, async (t) => {
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), providers = require('../src/main/providers'), cli = require('../src/cli'), { AgentSession } = require('../src/main/agent');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-think-')), real = providers.callModel;
+    const agent = new AgentSession(cli.initSessionData({ project: root, mode: 'yolo' }), { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }), getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}) });
+    t.after(async () => { providers.callModel = real; await agent.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
+    let calls = 0, asked = '';
+    providers.callModel = async ({ messages, emit }) => {
+      calls++; const say = (content, stop_reason = 'end_turn') => ({ content, model: 'claude-haiku-5-5', stop_reason, usage: {} });
+      if (calls === 1) {
+        if (kind.startsWith('announces')) return say([{ type: 'text', text: 'Now I will write ai.js.' }]);
+        emit('thinking-delta', { text: 'The walkers turn at the crossing, 12 of them.' });
+        if (cut) throw Object.assign(new Error('terminated'), { partialStream: true });
+        return say([]);
+      }
+      if (calls === 2) { asked = JSON.stringify(messages.at(-1)); return say([{ type: 'tool_use', id: 'w', name: 'write_file', input: { path: 'ai.js', content: 'const a = 1;\n' } }], 'tool_use'); }
+      return say([{ type: 'text', text: 'ai.js is written.' }]);
+    };
+    const run = { editedFiles: new Set(), diagErrors: new Map(), cross: null, verify: null }, ctx = agent.makeCtx({ at: Date.now(), files: {} }, new AbortController().signal);
+    const input = { mode: 'edit', description: 'ai', prompt: 'Write ai.js', allowedFiles: ['ai.js'] };
+    const result = await agent.runWorker({ id: 'w1', name: 'task', input }, { name: 'task', input, status: 'running', output: '' }, { model: 'claude-haiku-5-5' }, ctx, run);
+    assert.equal(result.is_error, undefined, result.content); assert.ok(fs.existsSync(path.join(root, 'ai.js')), 'the file is there'); assert.equal(calls, 3);
+    assert.match(asked, kind.startsWith('announces') ? /No file was changed, and this part needs one/ : /turn at the crossing, 12 of them.*take the next step now/);
+  });
+}

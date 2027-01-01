@@ -44,6 +44,7 @@ function followAnswer(signal, { canWrite = false } = {}) {
         if (!text && !called && thinking.length - looked >= CHECK_EVERY) { looked = thinking.length; if (repeatsItself(thinking)) circle.abort(); else if (canWrite && draftsCode(thinking)) { drafting = true; circle.abort(); } }
       }
     },
+    thoughts: () => thinking,
     /** The error of a cut answer, with what was written so far. */
     explain(err) {
       if (circle.signal.aborted && !signal?.aborted) {
@@ -81,4 +82,41 @@ const LONG_SILENCE_MS = 100_000;
 const SMALL_PARTS = '[DROPs resume] The connection was cut after minutes without a sign. That happens when one tool call is very long. '
   + 'Keep every tool call short: write a long file in parts of at most 80 lines, the first with write_file, each further part added with edit_file. Do not write the whole file in one call.';
 
-module.exports = { LONG_SILENCE_MS, SMALL_PARTS, draftsCode, followAnswer, repeatsItself, thoughtsNote };
+/**
+ * One request of a helper, with the care the lead has for its own. In a real run three helpers read everything, thought for
+ * 90 seconds and 10,000 tokens, and their part ended there with no file: the lead had to do it all again.
+ * Returns the message, or null when the helper is asked once more. `state` lives as long as the helper; `part` says
+ * that files are expected of it and whether it has changed any.
+ */
+async function helperAnswer(ask, messages, state, signal, part) {
+  const answer = followAnswer(signal, { canWrite: (state.drafts || 0) < 2 });
+  const note = (text) => { const last = messages.at(-1); if (last?.role === 'user' && Array.isArray(last.content)) last.content.push({ type: 'text', text }); else messages.push({ role: 'user', content: [{ type: 'text', text }] }); };
+  let message;
+  try {
+    message = await ask({ signal: answer.signal, emit: answer.note, ...(state.drafted ? { effort: 'low' } : {}) });
+  } catch (cause) {
+    const err = signal?.aborted ? cause : answer.explain(cause);
+    if (signal?.aborted || !err?.partialStream) throw err;
+    state.drafted = err.code === 'ETHINKDRAFT';
+    if (state.drafted) state.drafts = (state.drafts || 0) + 1;
+    else if ((state.cuts = (state.cuts || 0) + 1) > 3) throw err;
+    if (err.partialText?.trim()) messages.push({ role: 'assistant', content: [{ type: 'text', text: err.partialText }] });
+    note(err.partialText?.trim() || !err.partialThinking?.trim() ? '[DROPs resume] The answer was cut off. Go on from where it stopped, without repeating finished work.' : thoughtsNote(err, { again: state.drafts > 1 }));
+    if (err.silentMs >= LONG_SILENCE_MS) note(SMALL_PARTS);
+    return null;
+  }
+  state.cuts = 0; state.drafted = false;
+  const said = message.content.some((b) => b.type === 'text' && b.text.trim()), called = message.content.some((b) => b.type === 'tool_use');
+  const cut = message.stop_reason === 'max_tokens';
+  if (called || message.stop_reason === 'refusal' || (state.asked || 0) >= 2 || !(cut || !said || (part.expected && !part.edited && !state.asked))) return message;
+  state.asked = (state.asked || 0) + 1;
+  const thoughts = answer.thoughts().trim();
+  if (said) messages.push({ role: 'assistant', content: message.content.filter((b) => b.type === 'text') });
+  note(!said && thoughts ? thoughtsNote({ partialThinking: thoughts, ...(draftsCode(thoughts) ? { code: 'ETHINKDRAFT' } : {}) })
+    : cut ? '[DROPs resume] Your answer reached its length limit. Go on with a tool call; write a long file in parts of at most 150 lines.'
+      : part.edited ? '[DROPs] Your answer was empty. Go on, or finish with a short report.'
+        : '[DROPs] No file was changed, and this part needs one. Write it now with a tool. If it is already there and right, say so in one sentence.');
+  return null;
+}
+
+module.exports = { helperAnswer, LONG_SILENCE_MS, SMALL_PARTS, draftsCode, followAnswer, repeatsItself, thoughtsNote };

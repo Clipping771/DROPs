@@ -2169,13 +2169,16 @@ class AgentSession {
     };
     const ctx = { ...leadCtx, readFiles: new Map(leadCtx.readFiles), onTodos: () => {}, canReadToolOutput: false };
     const subState = { compat: this.state.compat };
+    const resume = {};
     let stopHooks = 0, outOfSteps = false;
     try {
       for (let i = 0; i < 40; i++) {
         if (signal.aborted) throw new Error('aborted');
         const defs = this.toolDefs(opts.model, run.loadedMcp).filter((d) => !NO_WORKER.has(d.name) &&
           (!allowedFiles || (!MCP_RESOURCE_TOOLS.has(d.name) && d.name !== 'search_tools' && !d.name.startsWith('mcp__'))));
-        const m = await this.requestModel('Edit subagent', { model: opts.model, system, messages, tools: defs, effort: opts.effort, signal, emit: () => {}, deps: this.deps, state: subState });
+        const m = await require('./partial-answer').helperAnswer((how) => this.requestModel('Edit subagent', { model: opts.model, system, messages, tools: defs, effort: opts.effort, deps: this.deps, state: subState, ...how }),
+          messages, resume, signal, { expected: Boolean(allowedFiles), edited: run.edited });
+        if (!m) continue;
         this.accountSubUsage(m.usage, m.model || opts.model);
         const msg = { role: 'assistant', content: m.content.length ? m.content : [{ type: 'text', text: '(no response)' }] };
         if (m.raw) { msg._gemini = m.raw; msg._geminiModel = m.model; }
