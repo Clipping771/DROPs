@@ -30,12 +30,16 @@ test('a plan that says the opposite of the order does not replace it: the own wo
 });
 
 test('with a wanted picture of a place DROPs itself has the places read off it, as a ready call, and never hands on nonsense', async () => {
-  const read = { horizon: 0.54, things: { 'Palm L': [0.13, 0.8, 0.04], House_R1: [0.92, 0.66, 0.76], Cloud: [0.5, 0.2, 0.1], Bad: ['x'] }, road: [[0.64, 0.98], [0.52, 0.8], [0.42, 0.7]] };
+  const read = { horizon: 0.54, things: { 'Palm L': [0.13, 0.8, 0.04], House_R1: [0.92, 0.66, 0.76], Cloud: [0.5, 0.2, 0.1], Bad: ['x'] }, road: [[0.64, 0.98], [0.52, 0.8], [0.453, 0.7]] };
   const s = chat(JSON.stringify({ ...BRIEF, thing: 'village scene' }), [{ role: 'user', content: [{ type: 'text', text: 'eirokom gram banao' }, PICTURE] }]), plain = s.requestModel;
   s.requestModel = async (label, body) => (/horizon/.test(JSON.stringify(body.messages)) ? (s.asked.push(body), { content: [{ type: 'text', text: JSON.stringify(read) }], usage: {} }) : plain(label, body));
   const told = await study.before(s, {}, hit(), { model: 'm', look, build: true });
-  assert.match(told.text, /kit\.spots\(\{'Palm_L': \(0\.13, 0\.8, 0\.04\), 'House_R1': \(0\.92, 0\.76, 0\.66\), 'Road_1': \(0\.64, 0\.98\), 'Road_2': \(0\.52, 0\.8\), 'Road_3': \(0\.42, 0\.7\)\}, horizon=0\.54\)/, told.text);
+  assert.match(told.text, /kit\.spots\(\{'Palm_L': \(0\.13, 0\.8, 0\.04\), 'House_R1': \(0\.92, 0\.76, 0\.66\), 'Road_1': \(0\.64, 0\.98\), 'Road_2': \(0\.52, 0\.8\), 'Road_3': \(0\.453, 0\.7\)\}, horizon=0\.54\)/, told.text);
   assert.ok(s.asked.at(-1).messages[0].content.some((b) => b.type === 'image'), 'it looks at the picture');
+  assert.doesNotMatch(told.text, /road in the picture bends/, 'a straight road stays straight in a picture');
+  // "bekano" (bent) was taken for "straight" in the plan, and the road was built straight although the picture shows its bends.
+  s.data.lastUserGoal = { text: 'x', at: 8 }; read.road = [[0.62, 0.98], [0.58, 0.87], [0.5, 0.78], [0.45, 0.73], [0.41, 0.7]];
+  assert.match((await study.before(s, {}, hit(), { model: 'm', look, build: true })).text, /road in the picture bends[^.]*straight[^.]*wrong/);
   s.data.lastUserGoal = { text: 'x', at: 9 }; s.requestModel = async (label, body) => (/horizon/.test(JSON.stringify(body.messages)) ? { content: [{ type: 'text', text: 'no idea' }], usage: {} } : plain(label, body));
   assert.match((await study.before(s, {}, hit(), { model: 'm', look, build: true })).text, /kit\.spots first/, 'no usable answer: the model is asked to read it');
 });

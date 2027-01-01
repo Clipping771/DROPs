@@ -18,7 +18,7 @@ const SYSTEM = 'You find out what a user really needs before anything is built i
 const QUESTION = `Above is what the user wrote, oldest first; the last message counts, the earlier ones tell what it is about. A short complaint ("bad", "not like this") means: the last result is rejected, make the same thing again in a clearly better design.
 Reply with one JSON object:
 {"new": true when an object or scene is to be made or made anew, false for a small change to what is there, a question or a clean-up,
- "asked": ["every shape, number, colour and place the user names, one by one: the user's own word = the same in English, such as 'gol = round'; at most 14"],
+ "asked": ["every shape, number, colour and place the user names, one by one: the user's own word = the same in English, such as 'gol = round', 'bekano = curved'; at most 14"],
  "thing": "what to make, in English, with the style the user wants or, when none is named, the style most people buy today",
  "size": [width, depth, height] of the whole thing in metres as a number each, null for a scene,
  "purpose": "who uses it for what, and what that demands of its size and shape, with real measurements in metres",
@@ -175,8 +175,15 @@ async function places(session, model, signal, picture) {
   }
   if (rows.length < 2) return '';
   const road = (Array.isArray(j.road) ? j.road : []).filter((p) => Array.isArray(p) && p.length === 2 && p.every(share) && p[1] > horizon + 0.01).slice(0, 7);
-  return `places = kit.spots({${[...rows, ...road.map((p, i) => `'Road_${i + 1}': (${p[0]}, ${p[1]})`)].join(', ')}}, horizon=${horizon})`;
+  return `places = kit.spots({${[...rows, ...road.map((p, i) => `'Road_${i + 1}': (${p[0]}, ${p[1]})`)].join(', ')}}, horizon=${horizon})${bends(road) ? ' . The road in the picture bends: where the list above calls it straight, that is wrong; lay it through the Road points' : ''}`;
 }
+
+/** A straight road is a straight line in a picture too, whatever the perspective. */
+const bends = (/** @type {number[][]} */ road) => {
+  if (road.length < 3) return false;
+  const [a, b] = [road[0], road[road.length - 1]];
+  return a[1] !== b[1] && road.some(([x, y]) => Math.abs(a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) - x) > 0.02);
+};
 
 /** The picture the user sent with the newest words. */
 function ownPicture(messages) {
