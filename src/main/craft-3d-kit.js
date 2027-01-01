@@ -702,6 +702,11 @@ def _maps(folder):
         if hit: got[key] = hit[0]
     if 'colour' not in got: raise ValueError(f'No colour picture (..._diff_...) in {folder}. Files: {[os.path.basename(f) for f in files][:12]}')
     return got
+def _earthy(file):
+    """How much a photographed surface looks like bare earth, 0 for not at all: brown to ochre, strong enough in colour, and even."""
+    import colorsys
+    i = bpy.data.images.load(file, check_existing=False); i.scale(16, 16); a = np.empty(1024, np.float32); i.pixels.foreach_get(a); bpy.data.images.remove(i); a = a.reshape(-1, 4)[:, :3]; h, s, v = colorsys.rgb_to_hsv(*(float(x) for x in a.mean(0))); l = a.mean(1)
+    return v if 0.03 < h < 0.13 and s > 0.33 and l.std() / max(l.mean(), 1e-3) < 0.07 else 0
 def photo(name, folder, metres=2.0, tint=None):
     """A material from a folder of photographed pictures (what free_asset saved): colour, normal, roughness, metal, see-through. metres = how wide one picture is on the wall."""
     got = _maps(folder); m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear(); m.pop('drops_toned', None)
@@ -720,6 +725,14 @@ def photo(name, folder, metres=2.0, tint=None):
             if key in pic: t.links.new(pic[key], s.inputs[to])
     if 'clear' in pic: t.links.new(pic['clear'], s.inputs['Alpha'])
     i = bpy.data.images.load(got['colour'], check_existing=True); k = i.copy(); k.scale(1, 1); m.diffuse_color = (*[max(0.0, v) ** 2.2 for v in k.pixels[:3]], 1); bpy.data.images.remove(k)
+    if re.search(r'mud|clay|earth|adobe|(?:^|_)mati', str(name), re.I) and not _earthy(got['colour']):  # chosen by its name: a mud wall of grey plaster with holes
+        here = os.path.normpath(_lib(folder)); lib = os.path.dirname(here); better = []
+        for d in sorted(os.listdir(lib))[:60]:
+            if not os.path.isdir(os.path.join(lib, d)) or os.path.join(lib, d) == here or re.search('iron|metal|roof|plank|wood|grass|puresky', d, re.I): continue
+            try: e = _earthy(_maps(os.path.join(lib, d))['colour'])
+            except (ValueError, RuntimeError): continue
+            if e: better.append((e, d))
+        print(f'{os.path.basename(here)} does not look like earth: it is grey or blotched.' + (f" For {name} take {', '.join(d for _, d in sorted(better, reverse=True)[:3])}: kit.photo({name!r}, {max(better)[1]!r}, metres=3)" if better else ' Take a picture of soil, sand or clay, or tint it.'))
     return m
 def _grown(name, sort, height, width, at, turn, into, seed):
     # A wood of single trees filled the memory and took minutes: after five of a sort the next ones share their meshes, turned and sized differently.

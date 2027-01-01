@@ -475,6 +475,27 @@ print('RESULT ' + json.dumps(R))
   assert.ok(R.flat.every((z) => Math.abs(z) < 0.02), `level there: ${R.flat}`); assert.deepEqual(R.walk.map(Math.round).map((n) => n + 0), [0, -10], 'who walks on it finds it there');
 });
 
+test('in a real Blender: a mud wall made of grey, blotched plaster is told at once, with the picture that looks like earth', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-mud-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
+  fs.writeFileSync(path.join(dir, 'run.py'), String.raw`
+import sys, os, bpy, numpy as np
+D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D); import drops_kit as kit
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def pic(n, c, spot=None):
+    a = np.ones((64, 64, 4), np.float32); a[:, :, :3] = c
+    if spot: a[8:28, 8:28, :3] = spot; a[40:60, 30:50, :3] = spot
+    os.makedirs(f'{D}/lib/{n}'); i = bpy.data.images.new(n, 64, 64); i.pixels.foreach_set(a.ravel()); i.filepath_raw = f'{D}/lib/{n}/{n}_diff_2k.png'; i.file_format = 'PNG'; i.save()
+pic('worn_plaster', (.5, .5, .46), (.3, .25, .2)); pic('sandy_soil', (.57, .42, .3)); pic('rusty_iron', (.34, .15, .1)); pic('lawn', (.3, .45, .2))
+for n, f in (('Mud_Wall', 'worn_plaster'), ('MudWall', 'sandy_soil'), ('Plaster', 'worn_plaster')): print('NOW', n); kit.photo(n, f'{D}/lib/{f}')
+print('END')
+`);
+  const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
+  const said = /NOW Mud_Wall([\s\S]*)NOW MudWall([\s\S]*)NOW Plaster([\s\S]*)END/.exec(r.stdout); assert.ok(said, r.stdout.slice(-1500) + r.stderr.slice(-800));
+  assert.match(said[1], /worn_plaster does not look like earth[^\n]*sandy_soil/); assert.doesNotMatch(said[1], /rusty|lawn/);
+  assert.doesNotMatch(said[2] + said[3], /does not look like/);
+});
+
 test('in a real Blender: a tree has leaves cut out of a picture, few faces, and a wood stands closed on the ground', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-wood-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
