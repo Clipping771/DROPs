@@ -37,7 +37,7 @@ function listen() {
   };
   eye.solid = solid; eye.at = at;
   hub.addEventListener('observe', (e) => {
-    const r = e.detail; if (!r || r.isScene || !('domElement' in r)) return;
+    const r = /** @type {any} */ (e).detail; if (!r || r.isScene || !('domElement' in r)) return;
     const hook = () => {
       const draw = r.render; if (typeof draw !== 'function' || r.__dropsSeen) return;
       Object.defineProperty(r, '__dropsSeen', { value: true });
