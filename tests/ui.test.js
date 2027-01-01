@@ -6162,9 +6162,8 @@ test('many steps of one kind take one line: the one at work, a question always, 
 
 test('the live panel can be dragged wide while work goes on, and the chat keeps its room', async () => {
   await playedChat('ui-live-wide');
-  const before = await win.evaluate(() => [innerWidth, innerHeight]);
   try {
-    await win.setViewportSize({ width: 1516, height: 816 });
+    await resizeWindow(1536, 816);
     await win.evaluate(() => {
       const v = currentView(), c = document.createElement('canvas'); c.width = 1280; c.height = 800; const x = c.getContext('2d');
       const show = (i) => { x.fillStyle = `hsl(${i * 40} 60% 50%)`; x.fillRect(0, 0, 1280, 800); v.browserFrame = { data: c.toDataURL('image/jpeg', 0.6), url: 'http://localhost:1/' }; window.Shell.refresh(); };
@@ -6176,10 +6175,10 @@ test('the live panel can be dragged wide while work goes on, and the chat keeps 
     assert.ok(wide > 600, `it stopped at ${wide} px: too narrow to see a page in`); assert.ok(chat >= 420, `the chat keeps ${chat} px`);
     const [most, least] = await drag(-900); assert.ok(most >= wide && least >= 420, `as wide as it goes: panel ${most}, chat ${least}`);
     assert.equal(await win.locator('.live-pic img').getAttribute('draggable'), 'false', 'the picture itself is not carried away');
-    await win.setViewportSize({ width: 1200, height: 816 }); await win.waitForTimeout(200);
+    await resizeWindow(1240, 816); await win.waitForTimeout(200);
     assert.ok(await win.evaluate(() => document.querySelector('#threadWrap').offsetWidth) >= 420, 'also after the window became smaller');
     await win.locator('#liveResize').dblclick();
-  } finally { await win.evaluate(() => { clearInterval(window.liveTick); currentView().browserFrame = null; window.Shell.refresh(); }); await win.setViewportSize({ width: before[0], height: before[1] }); const cdp = await win.context().newCDPSession(win); await cdp.send('Emulation.clearDeviceMetricsOverride'); await cdp.detach(); await endPlayed(); } // the page has the size of its window again
+  } finally { await win.evaluate(() => { clearInterval(window.liveTick); currentView().browserFrame = null; window.Shell.refresh(); }); await endPlayed(); }
 });
 
 test('the thoughts of a step take one line: the newest, and opened it brings the earlier ones', async () => {
@@ -6290,8 +6289,8 @@ test('the chat uses the width of the window, and the wheel goes through all of i
     });
     const at = () => win.evaluate(() => { const w = document.querySelector('#threadWrap'); return { asked: [...document.querySelectorAll('.flow-head .bubble')].find((e) => e.offsetParent)?.textContent.trim(), top: w.scrollTop, end: w.scrollHeight - w.clientHeight }; });
     await win.waitForFunction(() => { const w = document.querySelector('#threadWrap'); return w.scrollHeight > w.clientHeight + 300 && w.scrollHeight - w.clientHeight - w.scrollTop < 3; });
-    const wide = await win.evaluate(() => { const r = (s) => [...document.querySelectorAll(s)].find((e) => e.offsetParent).getBoundingClientRect(), a = r('.thread .md'), c = r('.composer'), d = r('.flow-deck'); return { share: a.width / d.width, left: Math.abs(a.left - c.left), right: Math.abs(a.right - c.right) }; });
-    assert.ok(wide.share > 0.85, `the answer fills the room: ${wide.share}`);
+    const wide = await win.evaluate(() => { const r = (s) => [...document.querySelectorAll(s)].find((e) => e.offsetParent).getBoundingClientRect(), a = r('.thread .md'), c = r('.composer'), d = r('.flow-deck'); return { page: innerWidth, answer: a.width, deck: d.width, sides: getComputedStyle([...document.querySelectorAll('.thread')].find((e) => e.offsetParent)).padding, list: document.querySelector('.sidebar').offsetWidth, state: document.body.className, share: a.width / d.width, left: Math.abs(a.left - c.left), right: Math.abs(a.right - c.right) }; });
+    assert.ok(wide.share > 0.85, `the answer fills the room: ${JSON.stringify(wide)}`);
     assert.ok(wide.left < 14 && wide.right < 14, `answer and message box stand on the same edges: ${JSON.stringify(wide)}`);
     const box = await win.locator('#threadWrap').boundingBox();
     await win.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
