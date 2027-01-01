@@ -44,7 +44,7 @@ test('craft-3d giveKit sets __file__ and linecache so inspect.getsource(drops_ki
   let sent = '';
   const mcp = {
     servers: new Map([['blender', { tools: [{ name: 'execute_blender_code', inputSchema: { properties: { code: {} } } }] }]]),
-    call: async (_n, a) => { sent = a.code; return { text: 'DROPS_KIT ready' }; },
+    call: async (_n, a) => { sent += `${a.code}\n`; return { text: 'DROPS_KIT ready' }; },
   };
   const ok = await giveKit({}, mcp, 'blender', 'mcp__blender__execute_blender_code', null);
   assert.equal(ok, true);
@@ -106,7 +106,7 @@ print(json.dumps(out))
 
 test('the notes for Blender name the tools for downloaded surfaces and models', () => {
   const { KIT } = require('../src/main/craft-3d');
-  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm', 'house', 'hut', 'wheel', 'cart', 'land', 'drop', 'scatter', 'place', 'mend', 'grass', 'daylight', 'view']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
+  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm', 'house', 'hut', 'wheel', 'cart', 'land', 'drop', 'scatter', 'place', 'mend', 'grass', 'daylight', 'view', 'unity']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
 });
 
 test('a step that builds by hand what the kit has is told so, each tool once, and never when the kit is used', () => {
@@ -155,7 +155,7 @@ test('the kit fits through the connection: DROPs refuses a call over 64 KB, and 
   const { giveKit } = require('../src/main/craft-3d');
   let bytes = 0;
   const mcp = { servers: new Map([['blender', { tools: [{ name: 'execute_blender_code', inputSchema: { properties: { code: {} } } }] }]]),
-    call: async (/** @type {string} */ _n, /** @type {any} */ a) => { bytes = Buffer.byteLength(JSON.stringify(a)); if (bytes > 64 * 1024) throw new Error('MCP tool arguments must be a JSON object within 64 KB.'); return { text: 'DROPS_KIT ready' }; } };
+    call: async (/** @type {string} */ _n, /** @type {any} */ a) => { bytes = Math.max(bytes, Buffer.byteLength(JSON.stringify(a))); if (bytes > 64 * 1024) throw new Error('MCP tool arguments must be a JSON object within 64 KB.'); return { text: 'DROPS_KIT ready' }; } };
   assert.equal(await giveKit({}, mcp, 'blender', 'mcp__blender__execute_blender_code', null), true);
   assert.ok(bytes < 48 * 1024, `room to grow: ${bytes} bytes`);
 });
@@ -173,12 +173,6 @@ test('a sound scene is called sound, and a beam through the roof is named', () =
   const bad = measured({ parts: 15, size: [6, 4, 4], unsaved: true, through: [{ part: 'Joist_1', roof: 'House_Roof', up: 1.48 }] }, false);
   assert.match(bad, /comes out through the roof: Joist_1 stands 1\.48 m above House_Roof/); assert.match(bad, /Repair what/); assert.doesNotMatch(bad, /Leave these/);
   assert.match(SHOWN, /what is right stays as it is/);
-});
-
-test('the kit fits into one call with room to spare', async () => {
-  const sent = [], craft = require('../src/main/craft-3d'), tool = { name: 'execute_blender_code', inputSchema: { type: 'object', properties: { code: { type: 'string' } } } };
-  await craft.giveKit({}, { servers: new Map([['blender', { tools: [tool] }]]), call: async (_n, input) => { sent.push(JSON.stringify(input)); return { text: 'DROPS_KIT ready' }; } }, 'blender', 'mcp__blender__execute_blender_code');
-  assert.ok(Buffer.byteLength(sent[0]) < 60 * 1024, `${Buffer.byteLength(sent[0])} bytes`);
 });
 
 test('an error of a 3D program arrives as what went wrong and where in the own script, without the path through the program', () => {
@@ -199,4 +193,11 @@ test('things pulled apart by a loop that moved parent and parts are named, and t
   const { measured, kitNote } = require('../src/main/craft-3d');
   assert.match(measured({ parts: 482, size: [44, 96, 17], split: [{ of: 'Hut1_Wall', parts: 9, far: 14.2 }] }, false), /pulled apart[\s\S]*9 parts of Hut1_Wall 14\.2 m off\. kit\.mend\(/);
   assert.match(kitNote({}, "import drops_kit as kit\nfor o in parts:\n    o.location.x += dx; o.location.y += dy\nkit.picture('A', 'a.png')"), /kit\.place\(/);
+});
+
+test('the way into Unity carries the script that rebuilds the scene there', () => {
+  const kit = require('../src/main/craft-3d-kit'), cs = /_SCENE_CS = r'''([\s\S]+?)'''/.exec(kit)[1];
+  assert.equal(cs, require('../src/main/craft-unity-scene'), 'whole, nothing in it ends the text early');
+  assert.match(cs, /public static void BuildAll\(\)/); assert.match(cs, /UniversalRenderPipelineAsset/);
+  for (const key of ['name', 'sky', 'fbx', 'mats', 'objs', 'eye', 'look', 'up', 'sun', 'sunColour', 'fov', 'sunPower', 'skyPower', 'skyTurn']) assert.match(kit, new RegExp(`\\b${key}=|data\\['${key}'\\]`), `${key} is written by the kit`);
 });

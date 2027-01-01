@@ -267,6 +267,7 @@ def house(name, length, width, height, ridge, at=(0, 0, 0), thick=0.3, doors=(('
 def hut(name, across=3.5, height=1.8, top=3.4, at=(0, 0, 0), door=(0.8, 1.6), over=0.45, turn=0, wall_material=None, thatch_material=None, wood_material=None, into='Model'):
     """A round hut: mud wall with a real doorway (width, height) at the front (-Y, turned by 'turn' degrees), posts, and a roof of thatch in ragged layers of single bundles. height = top of the wall, top = tip of the roof. Give each hut its own name and a little other size: the name also changes its unevenness."""
     wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); R = across / 2; base = _v(at); seed = sum(map(ord, name)) % 97; rng = np.random.default_rng(seed); made = []; k = dict(into=into); turn_ = Matrix.Rotation(math.radians(turn), 3, 'Z')
+    door = (min(door[0], across * 0.5), min(door[1], height - 0.12))
     w = wall(name + '_Wall', 2 * math.pi * R, height, 0.2, (0, 0, 0), 'X', [(0, 0, door[0], door[1])], rough=0.03, material=wall_material, **k)
     for v in w.data.vertices: a = v.co.x / R; d = R - 0.1 - v.co.y; v.co = turn_ @ Vector((d * math.sin(a), -d * math.cos(a), v.co.z))
     w.location = base; w.data.update(); made.append(w); rise = top - height; out = R + over; slope = rise / R; low = height - slope * over
@@ -1019,6 +1020,86 @@ def _shares(cam, res):
     if bare + sky > 720 * 0.72: text += f'. Bare ground and sky fill {round((bare + sky) / 7.2)}%, everything you built only {round(things / 7.2)}%: bring the buildings and plants nearer (3 to 12 m from the eye), cover the ground (kit.grass), or go nearer with the eye and take a longer lens'
     return text
 
+_SCENE_CS = r'''@@DROPS_CS@@'''
+def unity(project, name='Scene', leave=('Studio', 'Collision')):
+    """The whole scene into a Unity project: every mesh once in an .fbx, and every object, photographed material, sun, sky and camera, rebuilt there by Assets/Editor/DropsScene.cs (menu DROPs > Build scenes). Needs kit.daylight and kit.view before. Leaves out the collections in 'leave'."""
+    import json, shutil
+    root = os.path.abspath(project); home = os.path.join(root, 'Assets', name); tex = os.path.join(home, 'Textures')
+    if not os.path.isdir(os.path.join(root, 'ProjectSettings')): raise ValueError(f'{root} is no Unity project (no ProjectSettings folder)')
+    os.makedirs(tex, exist_ok=True); os.makedirs(os.path.join(root, 'Assets', 'Editor'), exist_ok=True); rel = lambda f: os.path.relpath(f, root).replace(os.sep, '/'); bpy.context.view_layer.update(); sc = bpy.context.scene
+    out = {o for c in leave if bpy.data.collections.get(c) for o in bpy.data.collections[c].all_objects}
+    obs = [o for o in sc.objects if o.type == 'MESH' and o not in out and not o.hide_render and o.data.polygons]
+    if not obs: raise ValueError('There is nothing in the scene to take to Unity')
+    def grey(im, size=1024):
+        k = im.copy(); w, h = im.size
+        if max(w, h) > size: k.scale(max(1, int(w * size / max(w, h))), max(1, int(h * size / max(w, h))))
+        a = np.empty(k.size[0] * k.size[1] * 4, np.float32); k.pixels.foreach_get(a); q = a.reshape(k.size[1], k.size[0], 4); bpy.data.images.remove(k); return q
+    def write(file, a, srgb):
+        im = bpy.data.images.new('drops_tmp', a.shape[1], a.shape[0], alpha=True, float_buffer=False); im.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'; im.alpha_mode = 'CHANNEL_PACKED'; im.pixels.foreach_set(np.ascontiguousarray(a, np.float32).ravel()); im.filepath_raw = file; im.file_format = 'PNG'; im.save(); bpy.data.images.remove(im); return rel(file)
+    def origin(sock):
+        # The picture behind an input, through tint, normal map and split colour; and which channel of it.
+        ch = None; tint = (1, 1, 1)
+        while sock and sock.is_linked:
+            l = sock.links[0]; n = l.from_node
+            if n.type == 'TEX_IMAGE': return n, ch, tint
+            if n.type == 'MIX': tint = tuple(n.inputs[7].default_value[:3]); sock = n.inputs[6]
+            elif n.type == 'NORMAL_MAP': sock = n.inputs['Color']
+            elif n.type == 'SEPARATE_COLOR': ch = list(n.outputs).index(l.from_socket); sock = n.inputs[0]
+            else: return None, None, tint
+        return None, None, tint
+    mats = []; clean = lambda n: re.sub(r'[^\w-]', '_', n)
+    for m in {s.material for o in obs for s in o.material_slots if s.material}:
+        p = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if m.node_tree else None; e = dict(n=m.name, colour='', normal='', mask='', tint=[1, 1, 1], tile=1.0, metal=0.0, smooth=0.2, cut=False); mats.append(e)
+        if not p: e['tint'] = list(m.diffuse_color[:3]); continue
+        c, _, t = origin(p.inputs['Base Color']); a, ach, _ = origin(p.inputs['Alpha']); e['tint'] = list(t) if c else list(p.inputs['Base Color'].default_value[:3]); e['metal'] = p.inputs['Metallic'].default_value; e['smooth'] = 1 - p.inputs['Roughness'].default_value
+        if c:
+            v = c.inputs['Vector'].links[0].from_node if c.inputs['Vector'].is_linked else None; e['tile'] = v.inputs['Scale'].default_value[0] if v and v.type == 'MAPPING' else 1.0
+            if a and a.image:
+                q = grey(c.image, 2048); k = grey(a.image, 2048); q[..., 3] = (k[..., 3] if a.image == c.image and ach is None else k[..., ach or 0]) if k.shape == q.shape else 1; e['cut'] = True; e['colour'] = write(os.path.join(tex, clean(m.name) + '_colour.png'), q, True)
+            else: e['colour'] = _keep(c.image, os.path.join(tex, clean(m.name) + '_colour'), rel, write, grey, True)
+        n, _, _ = origin(p.inputs['Normal'])
+        if n: e['normal'] = _keep(n.image, os.path.join(tex, clean(m.name) + '_normal'), rel, write, grey, False)
+        r, rc, _ = origin(p.inputs['Roughness']); mt, mc, _ = origin(p.inputs['Metallic'])
+        if r:
+            q = grey(r.image); k = np.ones_like(q); k[..., 3] = 1 - q[..., rc or 0]; k[..., 1] = q[..., 0] if rc == 1 else 1; k[..., 0] = e['metal']; k[..., 2] = 0
+            if mt: g = grey(mt.image); k[..., 0] = g[..., mc or 0] if g.shape == q.shape else 0
+            e['mask'] = write(os.path.join(tex, clean(m.name) + '_mask.png'), k, False)
+    C = Matrix(((-1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1))); Ci = C.inverted(); dg = bpy.context.evaluated_depsgraph_get(); tmp = bpy.data.collections.new('drops_unity'); sc.collection.children.link(tmp); seen = {}; objs = []
+    for o in obs:
+        key = (o.data.name, any(m.show_render for m in o.modifiers) and o.name)
+        if key not in seen:
+            me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); nm = f'M{len(seen):04d}'; me.name = nm; q = bpy.data.objects.new(nm, me); tmp.objects.link(q); seen[key] = nm
+        top = o
+        while top.parent: top = top.parent
+        col = next((c.name for c in o.users_collection), 'Scene'); w = C @ _world(o) @ Ci; big = max(o.dimensions)
+        objs.append(dict(n=o.name, mesh=seen[key], group=col, part='' if top is o and not o.children else re.sub(r'_(Wall.*|Bed|Rim)$', '', top.name), mats=[s.material.name if s.material else '' for s in o.material_slots] or [''], m=[round(v, 6) for r_ in w for v in r_], solid=bool(big > 0.5 and not o.get('drops_copy') and not re.search(r'Thatch|Blades|Tuft|Leaves|Frond|Nuts|Shutter', o.name))))
+    was = [o for o in bpy.context.selected_objects]; act = bpy.context.view_layer.objects.active
+    for o in was: o.select_set(False)
+    try:
+        bpy.context.view_layer.update()
+        for q in tmp.objects: q.select_set(True)
+        bpy.context.view_layer.objects.active = tmp.objects[0]
+        bpy.ops.export_scene.fbx(filepath=os.path.join(home, name + '.fbx'), use_selection=True, object_types={'MESH'}, axis_forward='-Z', axis_up='Y', bake_space_transform=True, apply_scale_options='FBX_SCALE_ALL', mesh_smooth_type='OFF', use_mesh_modifiers=False, path_mode='STRIP', bake_anim=False, use_tspace=False)
+    finally:
+        for q in list(tmp.objects): d = q.data; bpy.data.objects.remove(q); bpy.data.meshes.remove(d)
+        bpy.data.collections.remove(tmp)
+        for o in was: o.select_set(True)
+        bpy.context.view_layer.objects.active = act
+    u = lambda v: [round(c, 5) for c in C.to_3x3() @ Vector(v)]; data = dict(name=name, fbx=name + '.fbx', mats=mats, objs=objs, sky='', skyPower=1.0, skyTurn=0.0); cam = sc.camera; cm = _world(cam) if cam else Matrix.Translation((0, -10, 1.6)) @ Matrix.Rotation(math.pi / 2, 4, 'X')
+    data.update(eye=u(cm.translation), look=u(cm.to_3x3() @ Vector((0, 0, -1))), up=u(cm.to_3x3() @ Vector((0, 1, 0))), fov=math.degrees(2 * math.atan(math.tan(cam.data.angle / 2) * 9 / 16)) if cam else 45)
+    sun = next((o for o in sc.objects if o.type == 'LIGHT' and o.data.type == 'SUN'), None); data.update(sun=u(_world(sun).to_3x3() @ Vector((0, 0, 1))) if sun else [0.5, 0.6, -0.4], sunColour=list(sun.data.color) if sun else [1, 0.93, 0.8], sunPower=min(3.0, sun.data.energy * 0.45) if sun else 1.6)
+    env = next((n for n in sc.world.node_tree.nodes if n.type == 'TEX_ENVIRONMENT' and n.image), None) if sc.world and sc.world.node_tree else None
+    if env:
+        f = bpy.path.abspath(env.image.filepath); to = os.path.join(tex, 'Sky' + os.path.splitext(f)[1])
+        if os.path.isfile(f): shutil.copyfile(f, to); data['sky'] = rel(to)
+    with open(os.path.join(home, name + '.drops.json'), 'w', encoding='utf-8') as f: json.dump(data, f)
+    with open(os.path.join(root, 'Assets', 'Editor', 'DropsScene.cs'), 'w', encoding='utf-8') as f: f.write(_SCENE_CS)
+    return f'{len(objs)} objects, {len(seen)} meshes, {len(mats)} materials are in Assets/{name}. Unity builds Assets/Scenes/{name}.unity from it: DROPs > Build scenes, or Unity -batchmode -quit -projectPath "{root}" -executeMethod DropsScene.BuildAll'
+def _keep(im, to, rel, write, grey, srgb):
+    import shutil
+    f = bpy.path.abspath(im.filepath) if im.filepath else ''
+    if f and os.path.isfile(f) and f.lower().endswith(('.jpg', '.jpeg', '.png')): to += os.path.splitext(f)[1].lower(); shutil.copyfile(f, to); return rel(to)
+    return write(to + '.png', grey(im, 2048), srgb)
 def collision(what, name=None, into='Collision'):
     """Simplified box collision mesh (UCX_<name>) for game engines; hidden from renders, kept in its own collection."""
     lo, hi, s = size(what)
@@ -1055,4 +1136,4 @@ def save(blend=None, glb=None, collection=None, fbx=None):
             if i.source == 'FILE' and not i.packed_file and i.users and os.path.exists(bpy.path.abspath(i.filepath)): i.pack()
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(blend)); out['blend'] = os.path.getsize(blend)
     return out
-`;
+`.replace('@@DROPS_CS@@', () => require('./craft-unity-scene'));

@@ -440,9 +440,9 @@ test('the building tools are in the program before the first code, once, and com
   assert.equal(await craft.giveKit(run, mcp, 'blender', name), true);
   assert.equal(await craft.giveKit(run, mcp, 'blender', name), false);
   assert.equal(await craft.giveKit(run, mcp, 'notes', 'mcp__notes__execute_code'), false, 'only for Blender');
-  assert.equal(sent.length, 1);
-  // The kit travels packed (a call carries 64 KB at most): what arrives is what counts.
-  const arrived = require('node:zlib').inflateSync(Buffer.from(/b64decode\('([^']+)'\)/.exec(sent[0])[1], 'base64')).toString('utf8');
+  assert.equal(sent.filter((c) => /types\.ModuleType\('drops_kit'\)/.test(c)).length, 1, 'set up once, however many calls carried it');
+  // The kit travels packed and in parts (a call carries 64 KB at most): what arrives is what counts.
+  const arrived = require('node:zlib').inflateSync(Buffer.from(sent.map((c) => /'([A-Za-z0-9+/=]{1000,})'/.exec(c)[1]).join(''), 'base64')).toString('utf8');
   assert.match(arrived, /def loft\(/);
   assert.equal(craft.noKit("ModuleNotFoundError: No module named 'drops_kit'"), true);
   assert.equal(await craft.giveKit(run, mcp, 'blender', name, undefined, true), true);
