@@ -93,7 +93,8 @@ function findings(got) {
   if (!got) return [];
   if (got.empty) return [{ severe: true, text: 'the 3D scene never started: Scene3D.create was not reached. Read the first error on the page' }];
   const out = (got.problems || []).slice(0, 10).map((text) => ({ severe: true, text: `3D: ${text}` }));
-  if (got.ms > 40) out.push({ severe: false, text: `3D: one picture takes ${got.ms} ms (${got.calls} drawing calls, ${got.triangles} triangles): fewer trees and grass, or fewer small shapes` });
+  // A computer without a graphics card says nothing about the page.
+  if (got.ms > 40 && !got.weak) out.push({ severe: false, text: `3D: one picture takes ${got.ms} ms (${got.calls} drawing calls, ${got.triangles} triangles): fewer trees and grass, or fewer small shapes` });
   return out;
 }
 

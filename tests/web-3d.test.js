@@ -64,3 +64,19 @@ test('in a real browser: a good scene has no findings, a hidden part, a floating
   page(car + "s.story([{ at: '#a', bring: ['motor'] }]);");
   const said = await browser.act('web3d', { action: 'open', url: `http://127.0.0.1:${server.address().port}/?again` }); assert.match(JSON.stringify(said), /names the part \\*"motor\\*", which was never added\. Parts: body, wheels/, 'the error says what there is');
 });
+
+test('without a graphics card the page stays alive: a small plain picture, drawn only when something changed', { skip: browser.available() ? false : 'needs a browser', timeout: 120000 }, async (t) => {
+  const dir = place(t), { chromium } = require('playwright-core'), { pathToFileURL } = require('node:url'), args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+  fs.copyFileSync(web.KIT, path.join(dir, 'scene3d.js'));
+  fs.writeFileSync(path.join(dir, 'index.html'), `<!doctype html><meta charset=utf-8><style>section{min-height:140vh}</style><div id=stage></div><section id=a>A</section><section id=b>B</section><script src=scene3d.js></script><script>const s = Scene3D.create('#stage', { look: 'jungle' }); s.add('body', Scene3D.box([1.8, .8, 4], '#c8102e'), [0, .8, 0]); s.story([{ at: '#a', camera: [5, 2, 6], aim: [0, .8, 0] }, { at: '#b', camera: [-5, 2, 6], aim: [0, .8, 0] }]);</script>`);
+  let b = null; for (const how of [{}, { channel: 'msedge' }, { channel: 'chrome' }]) { try { b = await chromium.launch({ ...how, args }); break; } catch { /* the next one */ } }
+  if (!b) return t.skip('no browser could be started'); t.after(() => b.close());
+  const page = await b.newPage({ viewport: { width: 1000, height: 700 } }); await page.goto(pathToFileURL(path.join(dir, 'index.html')).href, { timeout: 90000 });
+  const software = await page.evaluate(() => { const g = globalThis['document'].createElement('canvas').getContext('webgl2'), i = g?.getExtension('WEBGL_debug_renderer_info'); return !!i && /swiftshader|llvmpipe|basic render|software/i.test(g.getParameter(i.UNMASKED_RENDERER_WEBGL)); });
+  if (!software) return t.skip('this browser does not draw in software');
+  const frames = () => page.evaluate(() => new Promise((done) => { let n = 0; const from = performance.now(), again = globalThis['requestAnimationFrame'], f = () => { n++; if (performance.now() - from > 2000) done(n / 2); else again(f); }; f(); }));
+  await page.waitForTimeout(1500); const idle = await frames(); assert.ok(idle > 10, `${idle} turns a second while nothing moves`);
+  const look = await page.evaluate(() => { const c = globalThis.__scene3d.check(); return { weak: c.weak, steps: c.steps.length }; }); assert.deepEqual(look, { weak: true, steps: 2 });
+  assert.deepEqual(web.findings({ problems: [], ms: 900, weak: true }), [], 'a slow computer is no fault of the page'); assert.equal(web.findings({ problems: [], ms: 900, calls: 1, triangles: 1 }).length, 1);
+  const before = await page.evaluate(() => globalThis.__scene3d.camera.position.x); await page.mouse.wheel(0, 9000); await page.waitForFunction((x) => Math.abs(globalThis.__scene3d.camera.position.x - x) > 5, before, { timeout: 40000 });
+});

@@ -2245,7 +2245,11 @@ test('the end of a job shows the pictures of the work in order, what is left, wh
     await card.locator('.rc-view img.on').waitFor({ timeout: 8000 });
     const read = () => card.evaluate((c) => ({ shown: c.querySelector('.rc-view img.on').alt, steps: [...c.querySelectorAll('.rc-steps > *')].map((x) => [x.textContent, x.tagName === 'BUTTON']) }));
     assert.deepEqual(await read(), { shown: 'Night', steps: [['Road', true], ['Engine', true], ['Night', true], ['Add four places', false], ['', false]] }, 'a failed picture is left out');
+    // A mouse that only rests where the bars appear chooses nothing: the newest picture stays.
     await steps.first().hover(); assert.equal((await read()).shown, 'Road');
+    await card.evaluate((c) => { c._work = ''; window.Flow.openTurn(currentView(), currentView().data.turns.length - 1); }); await win.waitForTimeout(300);
+    assert.equal((await read()).shown, 'Night', 'the mouse did not move');
+    await steps.nth(1).hover(); assert.equal((await read()).shown, 'Engine');
     await steps.nth(1).focus(); assert.equal((await read()).shown, 'Engine', 'also by the keyboard');
     assert.equal(await card.locator('.rc-title').innerText(), 'The model server did not answer.');
     assert.equal(await card.locator('.rc-action').innerText(), 'Continue');
@@ -6175,7 +6179,7 @@ test('the live panel can be dragged wide while work goes on, and the chat keeps 
     await win.setViewportSize({ width: 1200, height: 816 }); await win.waitForTimeout(200);
     assert.ok(await win.evaluate(() => document.querySelector('#threadWrap').offsetWidth) >= 420, 'also after the window became smaller');
     await win.locator('#liveResize').dblclick();
-  } finally { await win.evaluate(() => { clearInterval(window.liveTick); currentView().browserFrame = null; window.Shell.refresh(); }); await win.setViewportSize({ width: before[0], height: before[1] }); await endPlayed(); }
+  } finally { await win.evaluate(() => { clearInterval(window.liveTick); currentView().browserFrame = null; window.Shell.refresh(); }); await win.setViewportSize({ width: before[0], height: before[1] }); const cdp = await win.context().newCDPSession(win); await cdp.send('Emulation.clearDeviceMetricsOverride'); await cdp.detach(); await endPlayed(); } // the page has the size of its window again
 });
 
 test('the thoughts of a step take one line: the newest, and opened it brings the earlier ones', async () => {

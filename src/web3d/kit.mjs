@@ -156,7 +156,11 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
   const host = typeof where === 'string' ? document.querySelector(where) : where; if (!host) fail(`there is no element "${where}" on the page. Load the script after it, or with defer`);
   if (!LOOKS[look]) fail(`no look "${look}". There are: ${Object.keys(LOOKS).join(', ')}`);
   const small = () => innerWidth < 760, phone = small() || matchMedia('(pointer: coarse)').matches, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const gl = new T.WebGLRenderer({ antialias: !phone, powerPreference: 'high-performance' }); gl.shadowMap.enabled = shadows; gl.shadowMap.type = T.PCFShadowMap; gl.toneMapping = T.ACESFilmicToneMapping; gl.domElement.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:pan-y'; gl.domElement.setAttribute('aria-hidden', 'true'); host.prepend(gl.domElement);
+  // Without a graphics card the processor draws: 1 to 3 seconds a picture, and the page stood still. Then it is drawn
+  // small and plain, and only when something changed.
+  const weak = (() => { const g = document.createElement('canvas').getContext('webgl2'), i = g?.getExtension('WEBGL_debug_renderer_info'), name = i ? String(g.getParameter(i.UNMASKED_RENDERER_WEBGL)) : ''; g?.getExtension('WEBGL_lose_context')?.loseContext(); return /swiftshader|llvmpipe|softpipe|basic render|software/i.test(name); })();
+  if (weak) shadows = false;
+  const gl = new T.WebGLRenderer({ antialias: !phone && !weak, powerPreference: 'high-performance' }); gl.shadowMap.enabled = shadows; gl.shadowMap.type = T.PCFShadowMap; gl.toneMapping = T.ACESFilmicToneMapping; gl.domElement.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:pan-y'; gl.domElement.setAttribute('aria-hidden', 'true'); host.prepend(gl.domElement);
   const scene = new T.Scene(), cam = new T.PerspectiveCamera(38, 1, 0.1, 400), root = new T.Group(), parts = new Map(), steps = [], lamps = []; scene.add(root); scene.fog = new T.Fog('#fff', 30, 120);
   const sun = new T.DirectionalLight('#fff', 3), fill = new T.HemisphereLight('#fff', '#555', 1); sun.castShadow = true; sun.shadow.mapSize.setScalar(phone ? 1024 : 2048); Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 90 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = 4; scene.add(sun, sun.target, fill);
   const sky = new T.Mesh(new T.SphereGeometry(300, 32, 20), new T.ShaderMaterial({ side: T.BackSide, depthWrite: false, fog: false, uniforms: { a: { value: new T.Color() }, b: { value: new T.Color() }, s: { value: new T.Vector3(0, 1, 0) }, g: { value: new T.Color() }, low: { value: new T.Color() }, under: { value: 0 }, stars: { value: 0 } }, vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: `uniform vec3 a, b, s, g, low; uniform float stars, under; varying vec3 d;
@@ -179,7 +183,7 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
     lane = new T.Mesh(rGeo, new T.MeshStandardMaterial({ map: texture(paintPixels(512, (u, v) => { const k = 255 * clamp(0.35 + 0.65 * deep(u, v)); return [k, k, k, 255 * clamp((0.5 - Math.abs(u - 0.5) - 0.1 * edge(u, v)) * 14)]; })), roughnessMap: grey(256, (u, v) => 0.95 - 0.5 * rut(u) * n1(u, v)), bumpMap: grey(512, deep), bumpScale: 6, transparent: true, polygonOffset: true, polygonOffsetFactor: -1 })); lane.receiveShadow = true; scene.add(lane);
   }
   // plants: one drawing call for each kind, however many there are
-  const share = phone ? 0.35 : 1, kinds = {}, o = new T.Object3D(), bark = new T.MeshStandardMaterial({ color: '#4d4238', roughness: 1 }), leafMat = {};
+  const share = weak ? 0.12 : phone ? 0.35 : 1, kinds = {}, o = new T.Object3D(), bark = new T.MeshStandardMaterial({ color: '#4d4238', roughness: 1 }), leafMat = {};
   const spread = (n, near, far, seed, each) => { const r = dice(seed); let k = 0; for (let i = 0; i < n * 6 && k < n; i++) { const a = r() * 6.283, d = near + (far - near) * r() ** 0.75, x = Math.cos(a) * d, z = Math.sin(a) * d; if (road && Math.abs(x) < road / 2 + each.gap) continue; o.position.set(x, hill(x, z), z); o.rotation.set(0, r() * 6.283, 0); o.scale.setScalar(each.min + (each.max - each.min) * r()); o.updateMatrix(); each.put(k++, o.matrix, r); } return k; };
   const many = (geo, mat, n) => { const m = new T.InstancedMesh(geo, mat, n); m.userData.all = n; m.userData.air = true; m.frustumCulled = false; scene.add(m); return m; };
   for (const kind of trees ? ['tree', 'pine', 'bush'] : []) {
@@ -194,12 +198,13 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
   const now = {}, colour = (a, b, t) => new T.Color(a).lerp(new T.Color(b), t); let wanted = look, from = null, since = 0, lit = 0, litTo = 0, blur = 0, env = null; const pm = new T.PMREMGenerator(gl), skyOnly = new T.Scene();
   const state = (n) => { const l = LOOKS[n]; return { a: new T.Color(l.sky[0]), b: new T.Color(l.sky[1]), fog: new T.Color(l.fog[0]), near: l.fog[1], far: l.fog[2], sun: new T.Color(l.sun[0]), power: l.sun[1], high: l.sun[2], side: l.sun[3], up: new T.Color(l.fill[0]), down: new T.Color(l.fill[1]), fill: l.fill[2], ground: new T.Color(l.ground), road: new T.Color(l.road), plant: new T.Color(l.plant), trees: l.trees, grass: l.grass, stars: l.stars || 0, exposure: l.exposure }; };
   function show(s) {
-    Object.assign(now, s); const d = new T.Vector3().setFromSphericalCoords(1, (90 - s.high) * rad, s.side * rad); sun.position.copy(d).multiplyScalar(45); sun.color.copy(s.sun); sun.intensity = s.power; fill.color.copy(s.up); fill.groundColor.copy(s.down); fill.intensity = s.fill * 0.7; scene.fog.color.copy(s.fog); scene.fog.near = s.near; scene.fog.far = s.far; gl.toneMappingExposure = s.exposure;
+    Object.assign(now, s); const d = new T.Vector3().setFromSphericalCoords(1, (90 - s.high) * rad, s.side * rad); sun.position.copy(d).multiplyScalar(45); sun.color.copy(s.sun); sun.intensity = s.power; fill.color.copy(s.up); fill.groundColor.copy(s.down); fill.intensity = s.fill * (weak ? 1.9 : 0.7); scene.fog.color.copy(s.fog); scene.fog.near = s.near; scene.fog.far = s.far; gl.toneMappingExposure = s.exposure;
     const u = sky.material.uniforms; u.a.value.copy(s.a); u.b.value.copy(s.b); u.s.value.copy(d); u.g.value.copy(s.sun).multiplyScalar(Math.min(1, s.power / 3)); u.stars.value = s.stars; ground.material.color.copy(s.ground).multiplyScalar(1.25); if (lane) lane.material.color.copy(s.road).multiplyScalar(1.4); for (const m of Object.values(leafMat)) m.color.copy(s.plant).multiplyScalar(1.5); if (lawn) { lawn.material.color.copy(s.plant).multiplyScalar(1.35); lawn.count = Math.round(lawn.userData.all * clamp(s.grass)); }
   }
   function settle() { // what cannot be blended: kind of tree, painted pattern, reflections
     const l = LOOKS[wanted]; for (const [k, pair] of Object.entries(kinds)) for (const m of pair) { m.visible = k === l.kind && l.trees > 0; m.count = Math.round(m.userData.all * l.trees); }
     if (camoTexture) { camoTexture.image = camoCanvas(l.camo); camoTexture.needsUpdate = true; }
+    if (weak) return; // mirrors cost seconds there; the sky light does instead (show)
     const old = sky.parent, su = sky.material.uniforms; su.low.value.set(l.ground).multiplyScalar(0.55); su.under.value = 1; skyOnly.add(sky); env?.dispose(); env = pm.fromScene(skyOnly, 0.02, 0.1, 500); old.add(sky); su.under.value = 0; scene.environment = env.texture; scene.environmentIntensity = 0.75;
   }
   function setLook(name, quick) { if (!LOOKS[name]) fail(`no look "${name}". There are: ${Object.keys(LOOKS).join(', ')}`); if (name === wanted && from === null && !quick) return; from = quick || still ? null : { ...now }; wanted = name; since = performance.now(); if (!from) show(state(name)); settle(); api.look = name; }
@@ -228,7 +233,7 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
       for (const n of e.seeThrough || []) glassy(known(n, `story entry ${i + 1}`));
       s = { ...s, blur: 0, seeThrough: [], ...Object.fromEntries(Object.entries(e).filter(([k, v]) => v !== undefined && k !== 'bring' && k !== 'open')), open, el, here: [...parts.keys()].filter((n) => !first.has(n) || first.get(n) <= i), bring: e.bring || [] }; steps.push(s);
     }); setLook(steps[0].look, true); clearSight(); place(true);
-    if (!phone && steps.some((x) => x.blur || x.lights)) { const b = blur, l = lit; passes(); blur = 0.5; lit = 0.5; draw(); blur = b; lit = l; } // made now: in the middle of scrolling it would stand still
+    if (!phone && !weak && steps.some((x) => x.blur || x.lights)) { const b = blur, l = lit; passes(); blur = 0.5; lit = 0.5; draw(); blur = b; lit = l; } // made now: in the middle of scrolling it would stand still
     return api;
   }
   /** A part that is seen through somewhere gets materials of its own. */
@@ -262,17 +267,19 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
   }
 
   // ---------- drawing ----------
-  let composer = null, dof, bloom, quality = phone ? Math.min(devicePixelRatio, 1.5) : Math.min(devicePixelRatio, 2), seen = true, slow = 0, last = performance.now(); const times = [];
+  let composer = null, dof, bloom, quality = weak ? 0.4 : phone ? Math.min(devicePixelRatio, 1.5) : Math.min(devicePixelRatio, 2), seen = true, slow = 0, last = performance.now(); const times = [];
   function size() { const W = innerWidth, H = innerHeight; gl.setPixelRatio(quality); gl.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); composer?.setPixelRatio(quality); composer?.setSize(W, H); dof?.setSize(W * quality, H * quality); }
   function passes() { const t = new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType, samples: 4 }); composer = new EffectComposer(gl, t); composer.addPass(new RenderPass(scene, cam)); dof = new BokehPass(scene, cam, { focus: 8, aperture: 0, maxblur: 0.008 }); bloom = new UnrealBloomPass(new T.Vector2(256, 256), 0, 0.5, 0.95); composer.addPass(dof); composer.addPass(bloom); composer.addPass(new OutputPass()); size(); }
   function draw() {
-    for (const l of lamps) { l.face.emissiveIntensity = lit * 5 * l.glow; if (l.spot) { l.spot.intensity = lit * l.reach * 7; l.cone.uniforms.p.value = lit * clamp(1.4 - now.power * 0.35); } } const fancy = !phone && (blur > 0.02 || lit > 0.02);
+    for (const l of lamps) { l.face.emissiveIntensity = lit * 5 * l.glow; if (l.spot) { l.spot.intensity = lit * l.reach * 7; l.cone.uniforms.p.value = lit * clamp(1.4 - now.power * 0.35); } } const fancy = !phone && !weak && (blur > 0.02 || lit > 0.02);
     if (fancy) { composer || passes(); dof.enabled = blur > 0.02; dof.uniforms.focus.value = cam.position.distanceTo(aim); dof.uniforms.aperture.value = blur * 0.0012; bloom.enabled = lit > 0.02; bloom.strength = lit * 0.45; composer.render(); } else gl.render(scene, cam);
   }
+  let drawn = '';
   function frame(t) {
     requestAnimationFrame(frame); if (!seen || document.hidden) { last = t; return; } const dt = Math.min(t - last, 100); last = t; if (!still) wind.value += dt / 1000;
     if (from) { const k = clamp((t - since) / 900), e = state(wanted), m = {}; for (const [n, v] of Object.entries(e)) m[n] = v.isColor ? colour(from[n], v, ease(k)) : mix(from[n], v, ease(k)); show(m); if (k >= 1) from = null; }
-    lit = still ? litTo : mix(lit, litTo, 0.07); spin = mix(spin, spinTo, 0.12); root.rotation.y = spin; place(false); draw();
+    lit = still ? litTo : mix(lit, litTo, 0.07); spin = mix(spin, spinTo, 0.12); root.rotation.y = spin; place(false);
+    const sight_ = weak && !from && [at, spin, lit, wanted].map((x) => (typeof x === 'number' ? x.toFixed(3) : x)).join(); if (sight_ && sight_ === drawn) return; drawn = sight_ || ''; draw();
     times.push(dt); if (times.length > 60) { times.shift(); const mid = [...times].sort((a, b) => a - b)[30]; slow = mid > 24 ? slow + 1 : 0; if (slow > 60 && quality > 0.75) { quality = Math.max(0.75, quality * 0.8); slow = 0; times.length = 0; size(); } }
   }
   if (turn) { const busy = (e) => e.target.closest?.('a, button, input, select, textarea, label'); addEventListener('pointerdown', (e) => { if (!busy(e)) drag = [e.clientX, spinTo]; }); addEventListener('pointermove', (e) => { if (drag) spinTo = drag[1] + (e.clientX - drag[0]) * 0.008; }); for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => { drag = null; }); let y = scrollY; addEventListener('scroll', () => { if (Math.abs(scrollY - y) > innerHeight * 0.35) { y = scrollY; spinTo = Math.round(spinTo / 6.28318) * 6.28318; } }, { passive: true }); }
@@ -292,7 +299,7 @@ function create(where, { look = 'day', trees = 260, grass = 14000, rocks = 40, r
     // put together, every part must touch another one
     for (const g of parts.values()) { g.position.set(0, 0, 0); g.rotation.set(0, 0, 0); } const boxes = [...parts].map(([n, g]) => [n, bounds(g)]), low = boxes.reduce((m, [, b]) => Math.min(m, b.min.y), Infinity); if (parts.size > 1) for (const [n, b] of boxes) if (!boxes.some(([m, c]) => m !== n && c.clone().expandByScalar(0.06).intersectsBox(b))) problems.push(`"${n}" touches no other part: it floats at ${b.getCenter(new T.Vector3()).toArray().map((v) => v.toFixed(1)).join(', ')}`);
     if (low > 0.12) problems.push(`the thing floats ${low.toFixed(2)} m over the ground`); else if (low < -0.25) problems.push(`the thing stands ${(-low).toFixed(2)} m deep in the ground`);
-    held = keep; at = back.at; lit = back.lit; spin = back.spin; place(true); gl.render(scene, cam); return { problems, steps: shots, parts: [...parts.keys()], triangles: gl.info.render.triangles, calls: gl.info.render.calls, quality };
+    held = keep; at = back.at; lit = back.lit; spin = back.spin; place(true); gl.render(scene, cam); return { problems, steps: shots, parts: [...parts.keys()], triangles: gl.info.render.triangles, calls: gl.info.render.calls, quality, ...(weak ? { weak } : {}) };
   }
   /** Milliseconds for one picture, with the graphics card really finished. */
   function speed(n = 20) { const g = gl.getContext(), px = new Uint8Array(4), t = performance.now(); for (let i = 0; i < n; i++) { draw(); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); } return Math.round((performance.now() - t) / n * 10) / 10; }

@@ -301,7 +301,7 @@ window.Flow = (() => {
     const imgs = pics.map(([src, name], i) => { const img = h('img'); img.src = src; img.alt = name.replace(/^(?:before|after|আগে|পরে)\s*[:–—-]?\s*/i, '') || `${bn() ? 'ছবি' : 'Picture'} ${i + 1}`; img.onload = () => mark(img, 'tall', img.naturalHeight > img.naturalWidth); view.append(img); return img; });
     const now = h('div', 'rc-now'); now.setAttribute('aria-hidden', 'true'); // in a narrow chat the bars have no room for names
     const show = (i) => { now.textContent = imgs[i].alt; imgs.forEach((img, k) => mark(img, 'on', k === i)); [...bars.children].forEach((b, k) => { mark(b, 'on', k === i); if (b.tagName === 'BUTTON') b.setAttribute('aria-pressed', String(k === i)); }); };
-    imgs.forEach((img, i) => { const b = h('button', '', img.alt); b.type = 'button'; b.title = img.alt; b.onpointerenter = b.onfocus = b.onclick = () => show(i); bars.append(b); });
+    imgs.forEach((img, i) => { const b = h('button', '', img.alt); b.type = 'button'; b.title = img.alt; b.onfocus = b.onclick = () => show(i); b.onpointermove = (e) => { if (e.movementX || e.movementY) show(i); }; bars.append(b); });
     for (let i = 0; i < left; i++) bars.append(h('span', '', i ? '' : card._left.next));
     view.onclick = () => openImageLightbox(imgs.find((img) => img.classList.contains('on')), view);
     box.append(view); if (bars.children.length > 1) box.append(bars, now);
