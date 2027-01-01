@@ -1486,7 +1486,12 @@ async function prepare(ctx, name, input) {
       }
       if (st.isDirectory()) {
         const files = await scratchFolderFiles(abs, ctx.turn?.at);
-        if (!files) throw new Error(`${rel} is a directory that was not made in this task (or is too large); delete_file only deletes files and small folders of this task.${/(?:^|\/)(?:FreeAssets|assets)\/\w+$/.test(rel) ? ' If free_asset brought it: free_asset with action remove takes many away in one call, {"ids":[...]}.' : ''}`);
+        if (!files) {
+          const library = require('./free-assets');
+          if (!library.fetched(abs)) throw new Error(`${rel} is a directory that was not made in this task (or is too large); delete_file only deletes files and small folders of this task.`);
+          const q = await library.planRemove(root, { ids: [path.basename(abs)], folder: path.posix.dirname(rel) }, { signal: ctx.signal, resolve: (/** @type {string} */ r) => resolveInRoot(root, r) });
+          return { kind: 'edit', summary: `delete ${rel}/ (downloaded, can be fetched again)`, abs, scratchFolder: true, run: () => library.remove(q, { signal: ctx.signal }) };
+        }
         return {
           kind: 'edit', summary: `delete ${rel}/ (${files.length} files made in this task)`, abs, scratchFolder: true,
           run: async () => {

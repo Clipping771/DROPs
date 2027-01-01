@@ -109,6 +109,25 @@ test('assets the scene does not need go away in one call, but only the library\'
   await assert.rejects(assets.planRemove(root, { ids: ['house'] }, mine), /Nothing was removed/);
 });
 
+test('delete_file takes away a folder the library filled, and nothing of the user', async (t) => {
+  const { root, opts } = folder(t, true), net = require('../src/main/tools-net'), asked = [];
+  const sizes = structuredClone(FILES), walk = (/** @type {any} */ o) => { if (o?.url) o.size = body(o.url).length; for (const v of Object.values(o || {})) if (v && typeof v === 'object') walk(v); };
+  walk(sizes);
+  const mine = { ...opts, get: async (/** @type {string} */ url) => { const id = /\/files\/(\w+)$/.exec(url)?.[1]; return id && sizes[id] ? Buffer.from(JSON.stringify(sizes[id])) : get(url); } };
+  for (const id of ['lamp', 'mud']) await assets.save(await assets.plan(root, { id }, mine), mine);
+  const real = net.safeFetch; t.after(() => { net.safeFetch = real; });
+  net.safeFetch = /** @type {any} */ (async (/** @type {string} */ url) => { asked.push(url); const b = await mine.get(url); return { status: 200, bytes: async () => b }; });
+  const own = path.join(root, 'Assets/FreeAssets/secret_house'); fs.mkdirSync(own); fs.writeFileSync(path.join(own, 'house.fbx'), 'own work');
+  fs.writeFileSync(path.join(root, 'Assets/FreeAssets/mud/mine.txt'), 'x');
+  const ctx = /** @type {any} */ ({ root, cwd: root, readFiles: new Map(), turn: { at: Date.now() + 1e6, files: {} }, snapshot: async () => {} });
+  const p = await tools.prepare(ctx, 'delete_file', { path: 'Assets/FreeAssets/lamp' });
+  assert.match(await p.run(), /^Removed 1 asset: lamp\./);
+  assert.equal(fs.existsSync(path.join(root, 'Assets/FreeAssets/lamp')), false);
+  await assert.rejects(tools.prepare(ctx, 'delete_file', { path: 'Assets/FreeAssets/mud' }), /mine\.txt is not from the library/);
+  await assert.rejects(tools.prepare(ctx, 'delete_file', { path: 'Assets/FreeAssets/secret_house' }), /was not made in this task/);
+  assert.ok(!asked.some((u) => u.includes('secret_house')), 'the name of an own folder is never sent out');
+});
+
 test('a small model has the tool at hand with Blender or Unity connected, and not in other work', () => {
   const names = (/** @type {any} */ mcp, model = 'ollama:qwen3:4b') => new AgentSession(/** @type {any} */ ({ id: 'a', projectDir: os.tmpdir(), messages: [], turns: [], mode: 'ask' }), /** @type {any} */ ({ send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'k', getProviderKey: () => 'k', mcp })).toolDefs(model).map((d) => d.name);
   const with3d = { servers: new Map([['Blender', { status: 'connected', tools: [] }]]), toolDefs: () => [], resourceServers: () => [] };

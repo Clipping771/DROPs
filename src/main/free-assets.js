@@ -205,6 +205,11 @@ function foreign(dir, ours) {
   }
   return '';
 }
+/** Whether a folder looks like one that free_asset filled, told here on the computer: an own folder's name is never sent out. */
+function fetched(dir) {
+  const id = path.basename(dir);
+  try { return /^\w{2,80}$/.test(id) && fs.readdirSync(dir).some((n) => n.startsWith(`${id}_`) && /_[124]k\.\w+$/.test(n)); } catch { return false; }
+}
 /** Assets DROPs fetched can be fetched again, so they may go without the care a file of the user needs. Anything else stays. */
 async function planRemove(root, input, { get = real, signal, resolve } = /** @type {any} */ ({})) {
   const ids = [...new Set((Array.isArray(input.ids) ? input.ids : [input.ids || input.id]).map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 100);
@@ -238,4 +243,4 @@ async function remove(p, { signal } = /** @type {any} */ ({})) {
   return `Removed ${gone.length} asset${gone.length === 1 ? '' : 's'}: ${gone.join(', ')}. ${gathered(path.dirname(p.go[0].dir)).ids.length} are left in ${p.folder}. "get" brings one back.${kept.length ? `\nStayed:\n- ${kept.join('\n- ')}` : ''}`;
 }
 
-module.exports = { DEF, planRemove, remove, search, plan, save, rank, filesOf, checked, isUnity };
+module.exports = { DEF, fetched, planRemove, remove, search, plan, save, rank, filesOf, checked, isUnity };
