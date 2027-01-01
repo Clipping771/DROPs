@@ -232,13 +232,14 @@ test('what stands in the scene is told by DROPs: all at first, then only what ch
   const { standing, standsNote } = require('../src/main/craft-3d'), run = {};
   const a = [['H/House/house', 'H: House_1 at (1, 2)'], ['~light', 'Light: none']], b = [['H/House/house', 'H: House_1 at (5, 2)'], ['~light', 'Light: none']];
   const mcp = blender([a, b, b, b, b, [['~light', 'Light: none']]]), todos = [{ content: 'Houses', status: 'completed' }, { content: 'Ox cart', status: 'in_progress' }];
-  const say = () => standing(run, mcp, 'blender', undefined, { todos });
+  const say = (code = '') => standing(run, mcp, 'blender', undefined, { todos, code });
   assert.match(await say(), /stands in the scene now[\s\S]*House_1 at \(1, 2\)[\s\S]*Light/);
   const moved = await say();
   assert.match(moved, /changed[\s\S]*House_1 at \(5, 2\)/); assert.doesNotMatch(moved, /Light/);
   assert.equal(await say(), ''); assert.equal(await say(), '');
   assert.match(await say(), /last 3 steps changed nothing[\s\S]*Ox cart[\s\S]*House_1 at \(5, 2\)/);
   assert.match(await say(), /gone: H: House_1/);
+  for (const work of ["kit.tone('sky')", "kit.view('a.png')", 'bpy.ops.wm.save_as_mainfile()', "kit.tone('Mud')"]) assert.equal(await say(work), '', 'colours and saving are work');
   assert.match(standsNote(run), /open_scene[\s\S]*Light/); assert.equal(standsNote({}), ''); assert.equal(standsNote(undefined), '');
 });
 

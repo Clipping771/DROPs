@@ -225,7 +225,7 @@ const STILL = 3;
  * @param {any} run
  * @returns {Promise<string>}
  */
-async function standing(run, mcp, server, signal, { fullAuto = false, todos = /** @type {any[]} */ ([]), home = '' } = {}) {
+async function standing(run, mcp, server, signal, { fullAuto = false, todos = /** @type {any[]} */ ([]), home = '', code: ran = '' } = {}) {
   const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
   if (!run || !tool || (tool.annotations?.destructiveHint && !fullAuto)) return '';
   const name = `mcp__${server}__${tool.name}`, code = "import json, drops_kit as kit\nprint('DROPS_STANDS ' + json.dumps(kit._stands()))";
@@ -246,6 +246,8 @@ async function standing(run, mcp, server, signal, { fullAuto = false, todos = /*
     if (!was && !things) return '';
     return `\n\n[DROPs: ${was ? 'what changed in the scene' : 'what stands in the scene now. DROPs tells you after every step what changed, so do not write code to list objects, places, sizes or materials'}]\n- ${change.slice(0, 40).join('\n- ')}${change.length > 40 ? `\n- and ${change.length - 40} more: kit.scene()` : ''}`;
   }
+  // Colours, light, a picture and saving are work too, though nothing moves.
+  if (/\bkit\.(?:tone|paint|photo|surface|daylight|view|picture|save|unity|lods|collision)\(|save_as_mainfile|save_mainfile|\.default_value\s*=|render\.render/.test(ran)) { run.mcpStill = 0; return ''; }
   run.mcpStill = (run.mcpStill || 0) + 1;
   const next = todos.find((t) => t.status === 'in_progress') || todos.find((t) => t.status === 'pending');
   if (run.mcpStill % STILL) return '';

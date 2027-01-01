@@ -2578,7 +2578,7 @@ class AgentSession {
       const images = (res.images || []).map(({ media_type, data }) => ({ type: 'image', source: { type: 'base64', media_type, data }, _toolImage: true }));
       require('./harness-discipline').noteMcpWork(run, hit.server.name, hit.tool, !res.isError || !!res.stopped, !res.isError && images.length > 0);
       const shown = await this.showMcpScene(run, hit, res, images, ctx.signal) + (require('./craft-3d').codeTool([hit.tool], hit.server.name) ? require('./craft-3d').kitNote(run, Object.values(u.input || {}).filter((x) => typeof x === 'string').join('\n'), this.data.projectDir) : '')
-        + (trusted || this.alwaysAllow?.has('mcp:' + hit.server.name) ? await require('./craft-3d').standing(run, this.deps.mcp, hit.server.name, ctx.signal, { fullAuto: mode === 'yolo', todos: this.data.todos, home: this.data.projectDir }) : '');
+        + (trusted || this.alwaysAllow?.has('mcp:' + hit.server.name) ? await require('./craft-3d').standing(run, this.deps.mcp, hit.server.name, ctx.signal, { fullAuto: mode === 'yolo', todos: this.data.todos, home: this.data.projectDir, code: Object.values(u.input || {}).filter((x) => typeof x === 'string').join('\n') }) : '');
       meta.status = res.isError ? 'error' : 'done';
       meta.output = text.slice(0, 20000);
       this.emit('tool-end', { id: u.id, ok: !res.isError, output: meta.output, ...(images.length ? { images: images.map((b) => ({ source: b.source })) } : {}) });
