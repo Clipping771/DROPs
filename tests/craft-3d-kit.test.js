@@ -212,3 +212,47 @@ test('short paths of the kit count from the project, not from where Blender was 
   const py = `import os, types\nbpy = types.SimpleNamespace(path=types.SimpleNamespace(abspath=lambda p: p))\n${part}\nhere = os.path.abspath('proj')\nHOME = here\nassert _path('Art/a.png') == os.path.join(here, 'Art', 'a.png'), _path('Art/a.png')\nassert _path(os.path.abspath('b.png')) == os.path.abspath('b.png')\nprint('OK')\n`;
   const r = spawnSync('python', ['-'], { input: py, encoding: 'utf8' }); assert.match(r.stdout, /OK/, r.stderr);
 });
+
+const blender = (answers) => {
+  const sent = [], tool = { name: 'execute_blender_code', inputSchema: { type: 'object', properties: { code: { type: 'string' } } } };
+  return { sent, servers: new Map([['blender', { tools: [tool] }]]), call: async (name, { code }) => {
+    sent.push(code);
+    return { text: /DROPS_STANDS/.test(code) ? `done\nDROPS_STANDS ${JSON.stringify(answers.length > 1 ? answers.shift() : answers[0])}\n` : 'DROPS_KIT ready' };
+  } };
+};
+
+test('what stands in the scene is told by DROPs: all at first, then only what changed, and after steps that change nothing the open plan step', async () => {
+  const { standing, standsNote } = require('../src/main/craft-3d'), run = {};
+  const a = [['H/House/house', 'H: House_1 at (1, 2)'], ['~light', 'Light: none']], b = [['H/House/house', 'H: House_1 at (5, 2)'], ['~light', 'Light: none']];
+  const mcp = blender([a, b, b, b, b, [['~light', 'Light: none']]]), todos = [{ content: 'Houses', status: 'completed' }, { content: 'Ox cart', status: 'in_progress' }];
+  const say = () => standing(run, mcp, 'blender', undefined, { todos });
+  assert.match(await say(), /stands in the scene now[\s\S]*House_1 at \(1, 2\)[\s\S]*Light/);
+  const moved = await say();
+  assert.match(moved, /changed[\s\S]*House_1 at \(5, 2\)/); assert.doesNotMatch(moved, /Light/);
+  assert.equal(await say(), ''); assert.equal(await say(), '');
+  assert.match(await say(), /last 3 steps changed nothing[\s\S]*Ox cart[\s\S]*House_1 at \(5, 2\)/);
+  assert.match(await say(), /gone: H: House_1/);
+  assert.match(standsNote(run), /open_scene[\s\S]*Light/); assert.equal(standsNote({}), ''); assert.equal(standsNote(undefined), '');
+});
+
+test('the scene list: an empty scene, a server without a code tool and a program that fails say nothing', async () => {
+  const { standing } = require('../src/main/craft-3d');
+  assert.equal(await standing({}, blender([[['~light', 'Light: none']]]), 'blender'), '');
+  assert.equal(await standing({}, { servers: new Map([['notes', { tools: [] }]]) }, 'notes'), '');
+  const mcp = blender([[]]); mcp.call = async () => { throw new Error('closed'); };
+  assert.equal(await standing({}, mcp, 'blender'), '');
+  const asks = blender([[['a', 'b']]]); asks.servers.get('blender').tools[0].annotations = { destructiveHint: true };
+  assert.equal(await standing({}, asks, 'blender'), ''); assert.equal(asks.sent.length, 0, 'not behind the user\'s back');
+});
+
+test('a house built by hand is held once before it runs; sent again it runs, and looking or the kit itself is never held', () => {
+  const { byHand, kitNote } = require('../src/main/craft-3d'), run = {};
+  const own = 'import bpy\n# house walls\nbpy.ops.mesh.primitive_cube_add(size=1)';
+  assert.match(byHand(run, own), /Not run[\s\S]*kit\.house\(/);
+  assert.equal(byHand(run, own), '');
+  assert.doesNotMatch(kitNote(run, own), /kit\.house\(/, 'not told twice');
+  assert.equal(byHand({}, `import drops_kit as kit\nkit.house("A", 6, 5, 2.6, 4)\n${own}`), '');
+  assert.equal(byHand({}, 'print([o.name for o in bpy.data.objects if "house" in o.name])'), '');
+  assert.equal(byHand({}, '# car wheel\nbpy.ops.mesh.primitive_torus_add()'), '', 'a wooden cart wheel is no answer to every wheel');
+  assert.equal(byHand({}, undefined), '');
+});

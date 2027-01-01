@@ -27,8 +27,8 @@ const KIT = `Ready building tools (tested, use them instead of writing these ste
 - kit.tube(name, points, radius) | kit.strip(name, points, across, width, thick, out) band lying on a surface | kit.mesh(name, points, faces, at) free shape
 - kit.cut(obj, tool_objects) takes shapes out: wheel arches, openings, and the thin joints between panels, doors, lids | kit.region(obj, outline2D, material, sink=.004, axis='Y', side='both') cuts an outline into a skin and gives it another material: windows in a cabin so that roof and pillars stay, stripes, soles | kit.wrap(part, onto, axis) bends a flat panel(..., cells=8) onto a curved skin: lamps, badges, plates
 - Buildings and nature: kit.house(name, length, width, height, ridge, at, doors=[('front', middle, width, height)], windows=[('front', middle, bottom, width, height)], over=.4, wall_material=, roof_material=, wood_material=, slopes=2) a whole simple house with door, shutters, rafters and tin roof, all in place: start every house with it, slopes=1 for a roof with one slope, and change it by calling it again | kit.wall(name, length, height, thick, at, axis, openings=[(middle, bottom, width, height)], gable=0, rough=.02, material=) one solid wall with real door and window holes, 'at' is the middle of its foot (z = 0 on the ground), axis is the direction it runs, rough for mud; kit.tin(name, length, run, low, high, at, axis, both=True, material=) a roof of wavy metal sheets; kit.palm(name, height, at, lean, turn, seed=) a coconut palm, another seed for another tree; kit.tree(name, height, at, width=, trunk=.28, seed=, colour=) a leafy tree with a thick crown, trunk=.02 height=1.4 a bush; kit.hut(name, across, height, top, at, door=(width, height), turn=, wall_material=, thatch_material=, wood_material=) a round hut with a thatched roof; kit.cart(name, at, length, width, wheel_size, material=, iron=) an ox cart; kit.wheel(name, across, at, spokes, material=, iron=) one wooden wheel; kit.person(name, height, at, turn, stride=.3, shirt=, trousers=, load=) a walking person and kit.chicken(name, at, turn, pecking=, colour=) a hen, both for the middle distance
-- A whole place outdoors, in this order: kit.land(name, (x, y) metres, roads=[([(x, y), ...], width)], flat=[(x, y, radius)], hills=.25, material=, road_material=, into='Ground') uneven ground with roads in it, flat where houses stand | the houses, each with at=(x, y, 0) inside a flat place | kit.scatter(folder or object, name, count, (x0, y0, x1, y1), avoid=[(road points, width), (x, y, radius)], near=(road points, from, to), size_=(.8, 1.25), seed=) strews plants, stones or trees over the ground, hundreds at once | kit.place(name, x, y, turn=) moves one whole house, hut, cart or palm onto the ground there, kit.mend(name) puts pulled-off parts back | kit.drop('Ground', x, y) height of the ground there, for one thing you place yourself | kit.grass(name, (x0, y0, x1, y1), density=5, height=.45, dry=.5, avoid=, near=) thick grass where the eye stands near, height=1.2 dry=.8 for a field | kit.daylight(sky folder, height=28, turn=-50, warm=.45) photographed sky and sun | kit.view(path, eye, target, lens=35, like='reference.jpg') the picture from a standing person's eyes (1.6 m), compared with the wanted one in numbers: repair its biggest differences first. Short paths count from the project, kit.photo and kit.asset also take only the folder's name. Near the eye the eye sees most: put more plants and things there than far away
-- Into Unity: kit.unity(project folder, 'Village') takes the whole scene over with materials, sun, sky, camera, colliders and distances for small things; then Unity runs DropsScene.BuildAll (menu DROPs > Build scenes) and saves Assets/Scenes/Village.unity and a picture of it in Art/. Never an .fbx by hand: it arrives without its materials
+- A whole place outdoors, in this order: kit.land(name, (x, y) metres, roads=[([(x, y), ...], width)], flat=[(x, y, radius)], hills=.25, material=, road_material=, into='Ground') uneven ground with roads in it, flat where houses stand | the houses, each with at=(x, y, 0) inside a flat place | kit.scatter(folder or object, name, count, (x0, y0, x1, y1), avoid=[(road points, width), (x, y, radius)], near=(road points, from, to), size_=(.8, 1.25), seed=) strews plants, stones or trees over the ground, hundreds at once | kit.place(name, x, y, turn=) moves one whole house, hut, cart or palm onto the ground there, kit.mend(name) puts pulled-off parts back | kit.scene() prints what stands where (DROPs tells you the changes by itself) | kit.drop('Ground', x, y) height of the ground there, for one thing you place yourself | kit.grass(name, (x0, y0, x1, y1), density=5, height=.45, dry=.5, avoid=, near=) thick grass where the eye stands near, height=1.2 dry=.8 for a field | kit.daylight(sky folder, height=28, turn=-50, warm=.45) photographed sky and sun | kit.view(path, eye, target, lens=35, like='reference.jpg') the picture from a standing person's eyes (1.6 m), compared with the wanted one in numbers: repair its biggest differences first. Short paths count from the project, kit.photo and kit.asset also take only the folder's name. Near the eye the eye sees most: put more plants and things there than far away
+- Into Unity: kit.unity(project folder, 'Village') takes the whole scene over with materials, sun, sky, camera, colliders and distances for small things; its answer names the next command, with which Unity builds the scene (DropsScene.BuildAll, or menu DROPs > Build scenes) and saves Assets/Scenes/Village.unity and a picture of it in Art/. Never an .fbx by hand: it arrives without its materials
 - End wall of a curved cover: kit.panel with the cover's own side outline (points along the curve, then straight back)
 - kit.around(obj, count, axis, centre) spokes, bolts | kit.copies(obj, places) rivets | kit.twin(obj, new_name, axis='Y') other side | kit.hang(child, parent) | kit.move(what, (dx,dy,dz)) | kit.wipe(names)
 - kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.photo(name, folder, metres=2) a real photographed material from a folder that free_asset saved: take it before kit.surface for walls, roofs, wood, ground | kit.asset(folder, name, at, turn, scale) brings in a downloaded model with its pictures; call it again for more copies, only=0, 1 .. for one kind out of a set of plants | kit.glass(name) | kit.paint(obj, material)
@@ -202,6 +202,43 @@ async function sceneList(mcp, server, signal, fullAuto = false) {
   } catch (e) { if (signal?.aborted) throw e; return []; }
 }
 
+const STILL = 3;
+/**
+ * What stands in the open scene, told by the program instead of asked by the model: 20 of 34 steps of a small model only
+ * looked around. The whole list at the first step and after the chat was shortened, then only the lines that changed.
+ * @param {any} run
+ * @param {{ fullAuto?: boolean, todos?: { content: string, status: string }[], home?: string }} [options]
+ * @returns {Promise<string>}
+ */
+async function standing(run, mcp, server, signal, { fullAuto = false, todos = [], home = '' } = {}) {
+  const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
+  if (!run || !tool || (tool.annotations?.destructiveHint && !fullAuto)) return '';
+  const name = `mcp__${server}__${tool.name}`, code = "import json, drops_kit as kit\nprint('DROPS_STANDS ' + json.dumps(kit._stands()))";
+  let now;
+  try {
+    if (!run.mcpKit?.has(server)) await giveKit(run, mcp, server, name, signal, false, run.designSheet, home);
+    const text = String((await mcp.call(name, { code }, signal))?.text || ''), at = text.lastIndexOf('DROPS_STANDS ');
+    if (at < 0) return '';
+    now = new Map(JSON.parse(text.slice(at + 13).split(/\r?\n/)[0]));
+  } catch (e) { if (signal?.aborted) throw e; return ''; }
+  const was = run.mcpStands; run.mcpStands = now;
+  const things = [...now.keys()].filter((k) => !k.startsWith('~')).length;
+  const lines = [...now].filter(([k, line]) => !was || was.get(k) !== line).map(([, line]) => line);
+  const lost = was ? [...was].filter(([k]) => !now.has(k)).map(([, line]) => `gone: ${line.slice(0, 80)}`) : [];
+  const change = [...lines, ...lost];
+  if (change.length) {
+    run.mcpStill = 0;
+    if (!was && !things) return '';
+    return `\n\n[DROPs: ${was ? 'what changed in the scene' : 'what stands in the scene now. DROPs tells you after every step what changed, so do not write code to list objects, places, sizes or materials'}]\n- ${change.slice(0, 40).join('\n- ')}${change.length > 40 ? `\n- and ${change.length - 40} more: kit.scene()` : ''}`;
+  }
+  run.mcpStill = (run.mcpStill || 0) + 1;
+  const next = todos.find((t) => t.status === 'in_progress') || todos.find((t) => t.status === 'pending');
+  if (run.mcpStill % STILL) return '';
+  return `\n\n[DROPs] The last ${run.mcpStill} steps changed nothing in the scene.${next ? ` Open in your plan: ${next.content}.` : ''} Build or repair something with the next step. What stands:\n- ${[...now.values()].slice(0, 40).join('\n- ')}`;
+}
+/** The list for the shortened chat, '' without one. */
+const standsNote = (run) => (run?.mcpStands?.size ? `<open_scene>\nRead from the open program itself, true now:\n- ${[...run.mcpStands.values()].slice(0, 40).join('\n- ')}\n</open_scene>` : '');
+
 /** The tool that runs Python in the open Blender, when this server has one. */
 function codeTool(tools, server) {
   const tool = (tools || []).find((t) => /^execute_(?:blender_)?code$/.test(t.name) && t.inputSchema?.properties?.code);
@@ -302,6 +339,16 @@ const BY_HAND = [
   [/palm|coconut/i, /from_pydata|primitive_cylinder_add|bevel_depth/, 'kit.palm(name, height, at, lean, turn, seed) makes the tree'],
   [/import_scene|fbx_import/, /FreeAssets/, 'kit.asset(folder, name, at, turn, scale) brings the model in with its pictures'],
 ];
+/** What the kit surely makes better than a script: held before the first try, and run when the model sends it again. */
+const FIRST = /^kit\.(?:house|land|hut|palm|asset|view)\(/;
+function byHand(run, code) {
+  const text = String(code || '');
+  if (!run || !text || /\bkit\.(?!help|size|drop|scene)\w+\(/.test(text)) return '';
+  const held = (run.kitHeld ||= new Set());
+  const hits = BY_HAND.filter(([a, b, say]) => FIRST.test(say) && a.test(text) && b.test(text) && !held.has(say));
+  for (const h of hits) { held.add(h[2]); (run.kitTold ||= new Set()).add(h[2]); }
+  return hits.length ? `Not run, nothing has changed. A ready tool makes this whole and right in one line (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nWrite the step again with it. If it cannot make what the user wants, send your own code once more: then it runs.` : '';
+}
 /** An error out of Blender is a page of paths and ^^^^ signs: what counts is its last line and the line of the own script. */
 function plainError(text) {
   const at = String(text || '').indexOf('{"exception_type"');
@@ -341,4 +388,4 @@ function kitNote(run, code, projectDir = '') {
   return hits.length ? `\n\n[DROPs] You wrote this by hand. The ready tools do it better and shorter (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nUse them from the next step on, and to repair these parts: the same name replaces the old object.` : '';
 }
 
-module.exports = { kitNote, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { kitNote, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };

@@ -611,17 +611,17 @@ def _named(name):
     return obs or _objs(name)
 def mend(name):
     """Puts parts that were pulled off back where they belong on their parent."""
-    n = 0
-    for o in _named(name):
+    n = 0; obs = {o for p in _named(name) for o in [p, *_head(p).children_recursive]}
+    for o in sorted(obs, key=lambda o: len(_up(o))):
         if not o.parent or 'drops_rest' not in o: continue
         r = list(o['drops_rest']); m = Matrix([r[i:i + 4] for i in (0, 4, 8, 12)]); n += ((_world(o.parent) @ m).translation - _world(o).translation).length > 0.001
         o.matrix_basis = o.matrix_parent_inverse.inverted() @ m
-    bpy.context.view_layer.update(); return f'{n} parts of {name} put back'
+    bpy.context.view_layer.update(); return f'{n} parts of {name} put back' if n else f'Every part of {name} already sits right on its parent'
 def place(name, x, y, turn=None, ground='Ground', sink=0.0):
     """Moves one whole built thing (a house, hut, cart, palm by its name) so that its foot stands on the ground at x, y; turn = degrees it is turned further. Parts go along: never add to the location of single parts."""
     obs = _named(name)
     if not obs: raise ValueError(f'There is nothing called {name}')
-    heads = [o for o in obs if o.parent not in obs]; lo, hi, s = size(obs); main = heads[0]; at = _world(main).translation; c = Vector((at.x, at.y, lo[2])) if len(heads) == 1 else Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
+    heads = [o for o in obs if o.parent not in obs]; lo, hi, s = size(obs); main = heads[0]; at = _foot(main); c = Vector((at.x, at.y, lo[2])) if len(heads) == 1 or main.get('drops_foot') else Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
     mine = {o.name for o in obs}; there = not isinstance(ground, str) or bpy.data.collections.get(ground) or bpy.data.objects.get(ground) or ground == 'Ground' and any(o.get('drops_ground') for o in bpy.data.objects); under = [o for o in (_objs(ground) if there else []) if o.name not in mine]; z = drop(under, x, y, sink) if under else None
     m = Matrix.Translation((x, y, c.z if z is None else z)) @ Matrix.Rotation(math.radians(turn or 0), 4, 'Z') @ Matrix.Translation(-c)
     for o in heads: w = m @ _world(o); o.matrix_basis = (_world(o.parent) @ o.matrix_parent_inverse).inverted() @ w if o.parent else w
@@ -1194,7 +1194,19 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
         if os.path.isfile(f): shutil.copyfile(f, to); data['sky'] = rel(to)
     with open(os.path.join(home, name + '.drops.json'), 'w', encoding='utf-8') as f: json.dump(data, f)
     with open(os.path.join(root, 'Assets', 'Editor', 'DropsScene.cs'), 'w', encoding='utf-8') as f: f.write(_SCENE_CS)
-    return f'{len(objs)} objects, {len(seen)} meshes, {len(mats)} materials are in Assets/{name}. Unity builds Assets/Scenes/{name}.unity from it: DROPs > Build scenes, or Unity -batchmode -quit -projectPath "{root}" -executeMethod DropsScene.BuildAll'
+    import glob
+    pack = os.path.join(root, 'Packages', 'manifest.json'); ver = ''
+    try: ver = re.search(r'm_EditorVersion:\s*(\S+)', open(os.path.join(root, 'ProjectSettings', 'ProjectVersion.txt'), encoding='utf-8').read())[1]
+    except (OSError, TypeError): pass
+    exe = next(iter(glob.glob(f'C:/Program Files/Unity/Hub/Editor/{ver}/Editor/Unity.exe') + glob.glob(f'/Applications/Unity/Hub/Editor/{ver}/Unity.app/Contents/MacOS/Unity')), '') if ver else ''
+    if not os.path.exists(pack):  # a folder without packages opens without physics, pictures and a modern renderer
+        urp = next(iter(glob.glob(os.path.join(os.path.dirname(exe), 'Data', 'Resources', 'PackageManager', 'BuiltInPackages', 'com.unity.render-pipelines.universal', 'package.json')) + glob.glob(os.path.join(os.path.dirname(os.path.dirname(exe)), 'Resources', 'PackageManager', 'BuiltInPackages', 'com.unity.render-pipelines.universal', 'package.json'))), '') if exe else ''
+        need = {f'com.unity.modules.{m}': '1.0.0' for m in ('physics', 'audio', 'imageconversion', 'animation')}
+        if urp: need['com.unity.render-pipelines.universal'] = json.load(open(urp, encoding='utf-8'))['version']
+        os.makedirs(os.path.dirname(pack), exist_ok=True)
+        with open(pack, 'w', encoding='utf-8') as f: json.dump({'dependencies': need}, f, indent=1)
+    how = f'& "{exe}" -batchmode -quit -projectPath "{root}" -executeMethod DropsScene.BuildAll -logFile "{os.path.join(root, "Logs", "drops-build.log")}"' if exe else 'menu DROPs > Build scenes in Unity'
+    return f'{len(objs)} objects, {len(seen)} meshes, {len(mats)} materials are in Assets/{name}. Next step: ' + ('this project is open in Unity now, so use the menu DROPs > Build scenes there' if os.path.exists(os.path.join(root, 'Temp', 'UnityLockfile')) else f'let Unity build it with start_process (the first time takes 3 to 10 minutes): {how}') + f'. Then look at Art/{name}-unity.png: Assets/Scenes/{name}.unity is done when that picture is there.'
 def _keep(im, to, rel, write, grey, srgb):
     import shutil
     f = bpy.path.abspath(im.filepath) if im.filepath else ''
@@ -1236,4 +1248,60 @@ def save(blend=None, glb=None, collection=None, fbx=None):
             if i.source == 'FILE' and not i.packed_file and i.users and os.path.exists(bpy.path.abspath(i.filepath)): i.pack()
         bpy.ops.wm.save_as_mainfile(filepath=blend); out['blend'] = os.path.getsize(blend)
     return out
+
+def _head(o):
+    while o.parent: o = o.parent
+    return o
+def _foot(o):
+    # The 'at' a thing was made with: a house hangs on its front wall, whose own origin is not the middle of the house.
+    return _world(o) @ Vector(o['drops_foot']) if o.get('drops_foot') else _world(o).translation
+def _thing(o):
+    """The built thing a part belongs to: what the kit made in one call, or the top of its parents."""
+    t = _head(o); return o.get('drops_made') or t.get('drops_made') or t.name
+def scene():
+    """What stands in the open scene, one line for each built thing: name, sort, place, size, and how far it is off the ground. DROPs shows this by itself after a step."""
+    print('\n'.join(t for _, t in _stands())); return None
+def _stands():
+    dg = bpy.context.evaluated_depsgraph_get(); bpy.context.view_layer.update(); things = {}; same = {}
+    for o in bpy.context.scene.objects:
+        if o.type not in {'MESH', 'CURVE'} or o.name.startswith('Studio'): continue
+        q = things.setdefault(_thing(o), dict(n=0, lo=[1e9] * 3, hi=[-1e9] * 3, kind=o.get('drops_sort', ''), where='', ground=False, at=_foot(_head(o)))); w = _world(o); q['n'] += 1; q['ground'] |= bool(o.get('drops_ground'))
+        q['where'] = q['where'] or next((c.name for c in o.users_collection), '')
+        for c in o.bound_box:
+            v = w @ Vector(c)
+            for i in range(3): q['lo'][i] = min(q['lo'][i], v[i]); q['hi'][i] = max(q['hi'][i], v[i])
+    land = [o for o in bpy.context.scene.objects if o.get('drops_ground')]; key = tuple((o.name, len(o.data.vertices), tuple(o.matrix_basis.translation)) for o in land)
+    if land and _GROUND.get('key') != key: _GROUND.update(key=key, trees=_tops(land))
+    for n, q in things.items():
+        lo, hi = q['lo'], q['hi']; q['off'] = None
+        if land and not q['ground'] and q['kind'] not in ('grass', 'scatter'):
+            z = drop(_GROUND['trees'], (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2); q['off'] = None if z is None else round(lo[2] - z, 2)
+        stem = re.sub(r'[_\s.]*(?:\d+|[A-Z])$', '', n) if q['kind'] not in ('grass', 'scatter', 'land') else n; same.setdefault((q['where'], stem, q['kind']), []).append((n, q))
+    out = []; f = lambda v: f'{v:.1f}'.replace('-0.0', '0.0')
+    for (where, stem, kind), l in sorted(same.items()):
+        say = f'{where}: '; head = f' ({kind})' if kind else ''
+        if kind in ('grass', 'scatter') or len(l) > 14:
+            lo = [min(q['lo'][i] for _, q in l) for i in range(3)]; hi = [max(q['hi'][i] for _, q in l) for i in range(3)]
+            say += f"{stem}{head}: {sum(q['n'] for _, q in l) if kind in ('grass', 'scatter') else len(l)} pieces from ({f(lo[0])}, {f(lo[1])}) to ({f(hi[0])}, {f(hi[1])})"
+        else:
+            say += '; '.join(f"{n} at ({f(q['at'].x)}, {f(q['at'].y)}), {' x '.join(f(q['hi'][i] - q['lo'][i]) for i in range(3))} m" for n, q in l[:14]) + head
+        wrong = [(n, q['off']) for n, q in l if q['off'] is not None and (q['off'] > 0.12 or q['off'] < -0.6)]
+        if wrong and land: say += '. NOT ON THE GROUND: ' + ', '.join(f"{n} {abs(d)} m {'above' if d > 0 else 'under'} it" for n, d in wrong[:6]) + '. kit.place(name, x, y) stands a whole thing on it (fine when it hangs or lies on something)'
+        out.append((f'{where}/{stem}/{kind}', say))
+    sc = bpy.context.scene; cam = sc.camera; w = sc.world; sky = next((n.image.name for n in w.node_tree.nodes if n.type == 'TEX_ENVIRONMENT' and n.image), '') if w and w.node_tree else ''
+    out.append(('~light', f"Light: {'sky ' + sky if sky else 'no photographed sky (kit.daylight)'}, {', '.join(o.name for o in sc.objects if o.type == 'LIGHT') or 'no lamp'}. Camera: {f'{cam.name} at ({f(cam.location.x)}, {f(cam.location.y)}, {f(cam.location.z)})' if cam else 'none (kit.view makes it)'}"))
+    used = sorted({s_.material.name for o in sc.objects if o.type == 'MESH' for s_ in o.material_slots if s_.material}); out.append(('~materials', f"Materials in use: {', '.join(used[:40])}"))
+    return out
+_GROUND = {}
+def _marks(fn, sort):
+    import functools, inspect
+    @functools.wraps(fn)
+    def call(*a, **k):
+        given = inspect.signature(fn).bind(*a, **k); given.apply_defaults(); name, at = given.arguments.get('name'), given.arguments.get('at'); before = {o.as_pointer() for o in bpy.data.objects}; out = fn(*a, **k)
+        for o in bpy.data.objects:
+            if o.as_pointer() not in before or isinstance(name, str) and (o.name == name or o.name.startswith(name + '_') and o.get('drops_made') is None): o['drops_made'] = str(name); o['drops_sort'] = sort
+            if o.get('drops_made') == str(name) and not o.parent and at is not None: o['drops_foot'] = list(_world(o).inverted() @ _v(at))
+        return out
+    return call
+for _n, _s in dict(house='house', hut='hut', cart='cart', wheel='wheel', palm='palm', tree='tree', person='person', chicken='hen', land='land', grass='grass', scatter='scatter', asset='model').items(): globals()[_n] = _marks(globals()[_n], _s)
 `.replace('@@DROPS_CS@@', () => require('./craft-unity-scene'));

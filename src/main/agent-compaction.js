@@ -69,7 +69,9 @@ async function compactSession(session, opts, signal, reason, { inTurn = false } 
     if (r.context.length) preCompactNote = `\n\n<pre_compact_hook>\n${r.context.join('\n\n')}\n</pre_compact_hook>`;
   }
   session.emit('compact-start', { reason, messages: head.length });
-  const stateLines = buildExecutionLedger(data);
+  // What stands in an open 3D program is read from the program, not remembered by the summarizer.
+  const scene = require('./craft-3d').standsNote(session._activeRunState);
+  const stateLines = [...buildExecutionLedger(data), ...(scene ? [scene] : [])];
   const stateNote = stateLines.length ? `\n\n<session_state>\n${stateLines.join('\n')}\n</session_state>` : '';
   const focus = String(opts.compactFocus || '').trim().slice(0, 1000);
   const focusNote = focus ? `\n\n<user_focus>\nThe user asks to keep above all: ${focus}\n</user_focus>` : '';
