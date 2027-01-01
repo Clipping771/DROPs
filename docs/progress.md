@@ -236,3 +236,15 @@ The owner's order of 208 asks for a town to walk, drive and fight in; qwen4 on t
 - **The last game, played from outside with real keys:** after 33 minutes, before the last repairs: walked 0 m, no car could be entered. Continued with the repaired DROPs, after 64 minutes: walked 7.3 m in 3 s, entered a car, drove 25 m in 4 s, 15 of 25 cars moving, a star for taking a police car. Its own 19 checks pass.
 - Still weak: the player begins in a yard between walls and stands with stretched arms, surfaces are plain colours, parts of the order (several plan steps) were not done.
 - Not proven: the continued game also had more time, so the gain is not all from the repairs; one run each; `free_asset` with several ids was not used in a run; no comparison with a simple loop.
+
+### The same order with the repaired DROPs (branch `fix/game-run-5`, 2027-01-02)
+
+A new empty project, the same model. This run was slower than the one before: a plan of 16 steps, one helper for each. Found by watching it, each repaired with a test that failed before:
+
+- **A helper that thought for 90 seconds and wrote no file** counted as finished; its step failed and the next helper read everything again. Long answers of 8,000 to 10,000 tokens were lost like this, and `ai.js` was missing after several helpers. A helper now gets its own thoughts back and is asked for the file, as the lead always was. In the same run, continued with this repair, the next helper wrote `ai.js`.
+- **A helper at its limit of 40 steps** counted as failed although its file was ready and its check passed. Now the check decides, and it is told at 20 and 8 steps left.
+- **A step whose files were made before the plan was saved** got a helper all the same. Its check now runs first.
+- **The town asked for 1 GB**: the same pictures again for every lamp and tree, and the page froze. Nothing told the model. A look at a 3D page now says how much was asked for and which file how often.
+- Models too heavy for anything that moves stand last in a search and are marked.
+- `free_asset` with several ids was used here for the first time: 26 files in 5 calls.
+- Not finished: the game cannot be played yet, so there is no measure against the last one. Not repaired: a plan of 7 levels is refused twice before it is accepted, a mere syntax check is taken as the proof of a step, pictures of 2k for a browser game.

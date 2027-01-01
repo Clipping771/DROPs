@@ -82,6 +82,9 @@ const LONG_SILENCE_MS = 100_000;
 const SMALL_PARTS = '[DROPs resume] The connection was cut after minutes without a sign. That happens when one tool call is very long. '
   + 'Keep every tool call short: write a long file in parts of at most 80 lines, the first with write_file, each further part added with edit_file. Do not write the whole file in one call.';
 
+// "Now I will write ai.js." at the end of an answer without a call. A plain "Done." is a report: the check of the step judges it.
+const ANNOUNCES = /\b(?:I(?:'|’)?ll|I will|I am going to|I(?:'|’)m going to|let me|next,? I|now I)\b(?:[^.!?\n]|\.(?=\S)){0,160}[.:!…]*\s*$/i;
+
 /**
  * One request of a helper, with the care the lead has for its own. In a real run three helpers read everything, thought for
  * 90 seconds and 10,000 tokens, and their part ended there with no file: the lead had to do it all again.
@@ -106,9 +109,9 @@ async function helperAnswer(ask, messages, state, signal, part) {
     return null;
   }
   state.cuts = 0; state.drafted = false;
-  const said = message.content.some((b) => b.type === 'text' && b.text.trim()), called = message.content.some((b) => b.type === 'tool_use');
+  const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(), said = Boolean(text), called = message.content.some((b) => b.type === 'tool_use');
   const cut = message.stop_reason === 'max_tokens';
-  if (called || message.stop_reason === 'refusal' || (state.asked || 0) >= 2 || !(cut || !said || (part.expected && !part.edited && !state.asked))) return message;
+  if (called || message.stop_reason === 'refusal' || (state.asked || 0) >= 2 || !(cut || !said || (part.expected && !part.edited && !state.asked && ANNOUNCES.test(text)))) return message;
   state.asked = (state.asked || 0) + 1;
   const thoughts = answer.thoughts().trim();
   if (said) messages.push({ role: 'assistant', content: message.content.filter((b) => b.type === 'text') });
