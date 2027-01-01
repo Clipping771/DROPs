@@ -345,7 +345,7 @@ kit.land('Ground', (12, 12)); R['loose'] = ['_Load' in ''.join(o.name for o in k
 R['kept'] = [[round(n.inputs['Value'].default_value, 1) for n in bpy.data.materials[k].node_tree.nodes if n.get('drops_tone')] for k in ('Rice_Blades_0', 'Rice_Blades_1')]; kit.surface('Rice_Blades_0', (.1, .2, .1), px=64); R['fresh'] = [n.type for n in bpy.data.materials['Rice_Blades_0'].node_tree.nodes if n.get('drops_tone')]; kit.wipe('Rice', 'Ground')
 w = bpy.data.worlds.new('W'); bpy.context.scene.world = w; w.use_nodes = True; im = bpy.data.images.new('sky', 16, 8, float_buffer=True); im.pixels.foreach_set([2.0, 1.0, 1.0, 1.0] * 128); im.filepath_raw = proj + '/sky.hdr'; im.file_format = 'HDR'; im.save(); e = w.node_tree.nodes.new('ShaderNodeTexEnvironment'); e.image = im
 w.node_tree.links.new(e.outputs[0], next(n for n in w.node_tree.nodes if n.type == 'BACKGROUND').inputs[0]); kit.tone('sky', saturation=0.0, tint=(.5, 1, 1)); bpy.context.scene.view_settings.exposure = -1
-kit.land('Ground', (30, 30), roads=[([(0, -12), (0, 12)], 4)], at=(50, 0, 0)); kit.person('Ali', at=(51, 0, 0), turn=180); kit.chicken('Hen', at=(55, 0, 0), pecking=True); R['unity'] = kit.unity(proj, 'T')
+kit.land('Ground', (30, 30), roads=[([(50, -12), (50, 12)], 4)], at=(50, 0, 0)); kit.person('Ali', at=(51, 0, 0), turn=180); kit.chicken('Hen', at=(55, 0, 0), pecking=True); R['unity'] = kit.unity(proj, 'T')
 d = json.load(open(proj + '/Assets/T/T.drops.json')); m = next(x for x in d['mats'] if x['n'] == 'Blue'); im = bpy.data.images.load(os.path.join(proj, m['colour'])); q = list(im.pixels[:3]); R['tone'] = [round(max(q) - min(q), 2), [round(x, 1) for x in m['tint']], sum(1 for n in bpy.data.materials['Blue'].node_tree.nodes if n.get('drops_tone'))]; R['hand'] = {x['n']: [bool(x['colour']), [round(c, 2) for c in x['tint']]] for x in d['mats'] if x['n'].startswith('By')}; im = bpy.data.images.load(os.path.join(proj, next(x for x in d['mats'] if x['n'] == 'ByMix')['colour'] or m['colour'])); q = [c ** 2.2 for c in im.pixels[:3]]; R['mixed'] = [round(q[1] / q[0], 1), round(q[2] / q[0], 1)]; im = bpy.data.images.load(os.path.join(proj, d['sky'])); R['sky'] = [[round(c, 1) for c in im.pixels[:3]], d['skyPower']]; R['rigs'] = [[r['n'], r['kind'], r['path'][:1] + r['path'][2:3] + r['path'][-3:], sum(1 for o in d['objs'] if o['rig'] == r['n']) > 2, any(o['solid'] for o in d['objs'] if o['rig'])] for r in d['rigs']] if all(r['path'] for r in d['rigs'] if r['kind'] == 'person') else 'no path'; R['world'] = sorted(os.listdir(proj + '/Assets/DropsWorld')); R['plain'] = all(x for o in d['objs'] for x in o['mats']); R['pack'] = os.path.exists(proj + '/Packages/manifest.json')
 try: kit.box('M', (1, 1, 1), material='Mud')
 except ValueError as e: R['stuff'] = str(e)
@@ -453,6 +453,26 @@ bpy.context.view_layer.update(); exec(open(D + '/check.py', encoding='utf-8').re
   const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
   const line = /DROPS_CHECK (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
   assert.deepEqual(R.ground, ['Hill']); assert.deepEqual(R.loose.flatMap((g) => g.parts), ['Floats']);
+});
+
+test('in a real Blender: roads and level places lie where they were asked for, also when the land is not round the middle', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-land-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
+  fs.writeFileSync(path.join(dir, 'run.py'), String.raw`
+import sys, os, json, bpy
+from mathutils import Vector
+D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D); import drops_kit as kit
+bpy.ops.wm.read_factory_settings(use_empty=True); m = kit.surface('Stuff', (.5, .5, .5), px=64, wear=0)
+made = kit.land('Ground', (100, 100), at=(5, 20, 0), hills=2, roads=[([(0, -10), (0, 50)], 4.4)], flat=[(20, 0, 8)], material=m); bpy.context.view_layer.update()
+road = bpy.data.objects['Ground_Road_0']; w = [road.matrix_world @ v.co for v in road.data.vertices]
+R = dict(road=[min(v.y for v in w), max(v.y for v in w), (min(v.x for v in w) + max(v.x for v in w)) / 2], flat=[kit.drop('Ground', 20 + x, y) for x in (-6, 0, 6) for y in (-5, 0, 5)], walk=json.loads(made[0]['drops_roads'])[0][0][0])
+print('RESULT ' + json.dumps(R))
+`);
+  const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
+  const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
+  // at=(0, 20, 0) pushed the whole road 20 m away from the houses and the eye.
+  [-10, 50, 0].forEach((want, i) => assert.ok(Math.abs(R.road[i] - want) < 0.5, `the road from ${R.road[0]} to ${R.road[1]}, middle ${R.road[2]}`));
+  assert.ok(R.flat.every((z) => Math.abs(z) < 0.02), `level there: ${R.flat}`); assert.deepEqual(R.walk.map(Math.round).map((n) => n + 0), [0, -10], 'who walks on it finds it there');
 });
 
 test('in a real Blender: a tree has leaves cut out of a picture, few faces, and a wood stands closed on the ground', { skip: BLENDER ? false : 'needs Blender' }, (t) => {

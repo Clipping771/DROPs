@@ -1083,8 +1083,8 @@ def _curve(path, step=0.8):
         for i in range(n): t = i / n; out.append(tuple(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3)))
     return out + [tuple(p[-2])]
 def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None, road_material=None, into='Ground', step=None, horizon=True):
-    """Uneven ground of size_ (x, y) metres with roads lying in it. roads = [([(x, y), ...], width), ...]: each becomes name_Road_0, 1 ... with worn wheel tracks and ragged edges. flat = [(x, y, radius), ...] places that stay level, for houses. Called again under the same name it is replaced, and what stands on it goes along. hills = height of the unevenness. horizon: from 40 m on, name_Far carries the same ground on to the horizon, or the sky would show under the trees at its end."""
-    sx, sy = size_; lines = [(_curve(p), w) for p, w in roads]; seed = sum(map(ord, name)) % 83; x0, y0, z0 = _v(at); step = step or max(0.5, max(sx, sy) / 160)
+    """Uneven ground of size_ (x, y) metres with roads lying in it. roads = [([(x, y), ...], width), ...]: each becomes name_Road_0, 1 ... with worn wheel tracks and ragged edges. flat = [(x, y, radius), ...] places that stay level, for houses. Roads and flat are places of the scene, also when 'at' moves the middle of the land. Called again under the same name it is replaced, and what stands on it goes along. hills = height of the unevenness. horizon: from 40 m on, name_Far carries the same ground on to the horizon, or the sky would show under the trees at its end."""
+    sx, sy = size_; x0, y0, z0 = _v(at); lines = [(_curve([(q[0] - x0, q[1] - y0) for q in p]), w) for p, w in roads]; flat = [(q[0] - x0, q[1] - y0, q[2]) for q in flat]; seed = sum(map(ord, name)) % 83; step = step or max(0.5, max(sx, sy) / 160)
     def high(x, y):
         h = hills * (_wobble(x * 0.055, y * 0.055, 0, seed) + 0.25 * _wobble(x * 0.3, y * 0.3, 1, seed)); k = 1
         for l, w in lines: d = _near(l, x, y)[0]; k = min(k, max(0.25, min(1, (d - w * 0.5) / 3)))
