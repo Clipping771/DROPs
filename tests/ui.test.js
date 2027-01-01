@@ -6077,6 +6077,22 @@ async function playedChat(name) {
 }
 const endPlayed = () => win.evaluate(() => { const v = currentView(); v.waiting.clear(); v.busy = false; setWorking(v, false); setSplit(null); window.setStageHidden(true); });
 
+test('a page that is never opened opens no panel over the chat', async () => {
+  await playedChat('ui-no-page');
+  try {
+    const got = await win.evaluate(() => {
+      const v = currentView(), out = [], hidden = () => document.body.classList.contains('stage-hidden');
+      v._userHidPreviewStage = false; S.stageUserClickedAt = 0; window.setStageHidden(true);
+      ev('tool-start', { id: 'np1', name: 'browser', input: { action: 'open', url: 'file:///C:/village/reference.jpg' } }); out.push(hidden());
+      ev('tool-end', { id: 'np1', ok: false, output: 'open needs a valid http(s) url.' }); out.push(hidden());
+      ev('tool-start', { id: 'np2', name: 'browser', input: { action: 'open', url: 'http://localhost:1/' } }); out.push(hidden());
+      ev('tool-end', { id: 'np2', ok: true, output: 'x' });
+      return out;
+    });
+    assert.deepEqual(got, [true, true, false]);
+  } finally { await endPlayed(); }
+});
+
 test('many steps of one kind take one line: the one at work, a question always, and a button for all of them', async () => {
   await playedChat('ui-alike');
   try {

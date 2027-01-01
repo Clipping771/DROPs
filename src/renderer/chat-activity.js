@@ -638,7 +638,9 @@ function onEvent(ev) {
         }
       }
       if (cur) {
-        if (ev.name === 'browser') Panels.switchTab('browser', { auto: true });
+        // A file address is refused, so there is no page to show: the empty panel covered the chat.
+        const noPage = ev.name === 'browser' && ev.input?.action === 'open' && !/^https?:/i.test(String(ev.input.url || ''));
+        if (ev.name === 'browser') { if (!noPage) Panels.switchTab('browser', { auto: true }); }
         else if ($('#browserBody').hidden || (!v.browserFrame?.data && !v.previewStatus)) {
           if (isShellTool(ev.name) || ev.name === 'start_process') Panels.switchTab('terminal', { auto: true });
           else if (['edit_file', 'write_file', 'multi_edit', 'apply_patch'].includes(ev.name)) Panels.switchTab('changes', { auto: true });

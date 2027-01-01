@@ -1837,7 +1837,7 @@ async function prepare(ctx, name, input) {
       let host = browser.activeHost(root) || browserHosts.get(root) || 'page';
       let frameHostUsed = '';
       if ((input.action === 'open' || (input.action === 'new_tab' && input.url))) {
-        try { const u = new URL(input.url); if (!/^https?:$/.test(u.protocol)) throw new Error(); host = u.host.toLowerCase(); } catch { throw new Error(`${input.action} needs a valid http(s) url.`); }
+        try { const u = new URL(input.url); if (!/^https?:$/.test(u.protocol)) throw new Error(); host = u.host.toLowerCase(); } catch { throw new Error(`${input.action} needs a valid http(s) url.${/\.(?:png|jpe?g|webp|gif|bmp)$/i.test(String(input.url || '')) ? ' read_file shows you a picture of the project.' : /^file:|\.html?$/i.test(String(input.url || '')) ? ' Start a small server for the folder with start_process and open its http://localhost address.' : ''}`); }
       } else if (input.target && ['click', 'hover', 'drag', 'fill', 'select', 'check', 'press'].includes(input.action)) {
         const frameTarget = await browser.inspectActionTarget(root, input.target).catch(() => null);
         if (frameTarget?.frameHost && frameTarget.frameHost !== host) {

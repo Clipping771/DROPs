@@ -55,3 +55,13 @@ test('loop guard: a field that is not found does not lock the whole browser', ()
   }
   assert.match(String(blocked), /Loop guard/, 'the same failing click is still held back');
 });
+
+test('opening a picture or a file of the project in the browser says what to do instead', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), tools = require('../src/main/tools');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-open-'));
+  try {
+    const open = (/** @type {string} */ url) => tools.prepare(/** @type {any} */ ({ root, cwd: root, readFiles: new Map() }), 'browser', { action: 'open', url });
+    await assert.rejects(open('file:///C:/village/reference.jpg'), /valid http\(s\) url\. read_file shows you a picture/);
+    await assert.rejects(open('file:///C:/village/index.html'), /valid http\(s\) url\. .*start_process/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
