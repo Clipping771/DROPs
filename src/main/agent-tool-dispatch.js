@@ -307,26 +307,33 @@ function planTasks(session, { u, run, fail }, plan, rawSteps, earlier) {
     session.emit('tool-start', { id: u.id, name: 'save_plan', input: u.input, summary });
     return { failed: fail(`${message} Repair the plan and call save_plan again (attempt ${run.planRepairAttempts}/2).`) };
   };
+  const asked = session.data.lastUserGoal?.sections || session.data.lastUserGoal?.asks?.slice(0, 40);
+  const tooWeak = (problems) => `The plan was not saved; it is too weak to carry out:\n${problems.map((problem, index) => `${index + 1}. ${problem}`).join('\n')}\n`;
   takeOver();
   try {
     plannedTodos(tasks, { allowDeepLinear: !hasExplicitDeps });
-    const problems = planProblems(plan, tasks, session.data.lastUserGoal?.sections || session.data.lastUserGoal?.asks?.slice(0, 40));
+    const problems = planProblems(plan, tasks, asked);
     if (problems.length) {
-      const back = sendBack(`The plan was not saved; it is too weak to carry out:\n${problems.map((problem, index) => `${index + 1}. ${problem}`).join('\n')}\n`, 'weak plan');
+      const back = sendBack(tooWeak(problems), 'weak plan');
       if (back) return back;
       plan.warning = `The plan still has gaps: ${problems.map((problem) => problem.split('. ')[0].replace(/\s+/g, ' ')).join('; ')}`.slice(0, 400);
     }
     run.planRepairAttempts = 0;
   } catch (err) {
     const reason = String(err?.message || err);
+    // Too deep is the only fault: the steps can be carried out in order, with their files and checks. Such a plan was sent back
+    // twice before it was taken just so; a model wrote 15 steps out three times.
+    try {
+      plannedTodos(tasks, { allowDeepLinear: true });
+      const weak = planProblems(plan, tasks, asked);
+      const back = weak.length ? sendBack(tooWeak(weak), 'weak plan') : null;
+      if (back) return back;
+      run.planRepairAttempts = 0;
+      return { tasks };
+    } catch { /* the graph itself is broken */ }
     const back = sendBack(`Invalid task plan: ${reason}`, 'invalid plan');
     if (back) return back;
     run.planRepairAttempts = 0;
-    // Too deep is the only fault: the steps can be carried out in order, with their files and checks.
-    try {
-      plannedTodos(tasks, { allowDeepLinear: true });
-      return { tasks };
-    } catch { /* the graph itself is broken */ }
     const verifyReserve = plan.verification ? 1 : 0;
     const linearSteps = plan.steps.slice(0, Math.max(1, 40 - verifyReserve));
     tasks = decomposePlan({

@@ -178,6 +178,9 @@ function syncPlanTasks(session, tasks) {
 }
 
 /** Builds a focused worker prompt for a single DAG task. */
+// Every command of the check only looks whether the file can be read as code. In a real run nine steps of a game were "proved" so.
+const SYNTAX_ONLY = /^\s*(?:(?:node\s+(?:--check|-c)|(?:python3?|py)\s+-m\s+py_compile)\s+[^&;|]+(?:&&|;|$)\s*)+$/;
+
 function buildTaskPrompt(plan, task, retryError = '') {
   const parts = [
     `# Planned Task: ${task.id}`,
@@ -186,6 +189,7 @@ function buildTaskPrompt(plan, task, retryError = '') {
   ];
   if (task.files?.length) parts.push(`Target files (only edit what this task needs): ${task.files.join(', ')}`);
   if (task.acceptance) parts.push(`Acceptance check that will run after you finish: ${task.acceptance}`);
+  if (SYNTAX_ONLY.test(task.acceptance || '')) parts.push('That check reads only the syntax, it runs nothing. Before you report, run the code once yourself (a short script that imports it and calls its main functions, or the page in the browser) and repair what fails.');
   if (retryError) {
     parts.push(`# Previous attempt failed — fix this error:\n${retryError}`);
   }

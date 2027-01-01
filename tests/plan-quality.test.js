@@ -504,3 +504,17 @@ for (const [kind, cut] of /** @type {const} */ ([['only thinks', false], ['is cu
     assert.match(asked, kind.startsWith('announces') ? /No file was changed, and this part needs one/ : /turn at the crossing, 12 of them.*take the next step now/);
   });
 }
+
+// A game plan of 7 levels was refused twice and then taken just as it was: 15 steps written out three times.
+test('a plan whose only fault is its depth is taken at once; a helper hears when a check reads only the syntax', async () => {
+  const steps = Array.from({ length: 8 }, (_, i) => ({ id: `s${i}`, content: `Write part ${i}`, dependsOn: i ? [`s${i - 1}`] : [], files: [`p${i}.js`], acceptance: i ? OK : 'node --check p0.js' }));
+  let saves = 0, ref; const prompts = {};
+  await session({ lead: () => (saves++ ? say('Finished.') : save('deep', { goal: 'Eight parts', files: steps.map((s) => s.files[0]), verification: OK, steps })), worker: (messages) => {
+    const id = planned(messages); prompts[id] = JSON.stringify(messages.at(-1)); fs.writeFileSync(path.join(ref.projectDir, `p${id.slice(1)}.js`), 'const a = 1;'); return say('Done.');
+  } }, async ({ data, ask }) => {
+    ref = data; await ask('Build eight parts');
+    assert.doesNotMatch(textOf(data.messages), /levels deep/);
+    assert.equal(data.plan.tasks.filter((task) => /^s\d$/.test(task.id) && task.status === 'completed').length, 8);
+    assert.match(prompts.s0, /reads only the syntax.*run the code once yourself/); assert.doesNotMatch(prompts.s1, /reads only the syntax/);
+  });
+});
