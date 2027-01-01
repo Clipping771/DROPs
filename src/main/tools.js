@@ -1487,6 +1487,15 @@ async function prepare(ctx, name, input) {
       if (st.isDirectory()) {
         const files = await scratchFolderFiles(abs, ctx.turn?.at);
         if (!files) {
+          const inside = await fsp.readdir(abs, { withFileTypes: true, recursive: true });
+          if (abs !== path.resolve(root) && !(await fsp.lstat(abs)).isSymbolicLink() && inside.every((d) => d.isDirectory() && !d.isSymbolicLink())) {
+            // No file in it: nothing can be lost. rmdir refuses by itself when something came in meanwhile.
+            return { kind: 'edit', summary: `delete ${rel}/ (empty)`, abs, scratchFolder: true, run: async () => {
+              for (const d of inside.map((x) => path.join(x.parentPath, x.name)).sort((x, y) => y.length - x.length)) await fsp.rmdir(d);
+              await fsp.rmdir(abs);
+              return `Deleted ${rel}/ (it was empty).`;
+            } };
+          }
           const library = require('./free-assets');
           if (!library.fetched(abs)) throw new Error(`${rel} is a directory that was not made in this task (or is too large); delete_file only deletes files and small folders of this task.`);
           const q = await library.planRemove(root, { ids: [path.basename(abs)], folder: path.posix.dirname(rel) }, { signal: ctx.signal, resolve: (/** @type {string} */ r) => resolveInRoot(root, r) });

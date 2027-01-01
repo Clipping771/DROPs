@@ -128,6 +128,20 @@ test('delete_file takes away a folder the library filled, and nothing of the use
   assert.ok(!asked.some((u) => u.includes('secret_house')), 'the name of an own folder is never sent out');
 });
 
+test('delete_file takes away an old folder without a single file in it, and one with a file stays', async (t) => {
+  const { root } = folder(t), ctx = /** @type {any} */ ({ root, cwd: root, readFiles: new Map(), turn: { at: Date.now() + 1e6, files: {} }, snapshot: async () => {} });
+  fs.mkdirSync(path.join(root, 'old/textures'), { recursive: true }); fs.mkdirSync(path.join(root, 'kept/a'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'kept/a/x.txt'), 'x');
+  await assert.rejects(tools.prepare(ctx, 'delete_file', { path: 'kept' }), /was not made in this task/);
+  const p = await tools.prepare(ctx, 'delete_file', { path: 'old' });
+  fs.writeFileSync(path.join(root, 'old/textures/new.txt'), 'put there while the question was open');
+  await assert.rejects(p.run());
+  assert.ok(fs.existsSync(path.join(root, 'old/textures/new.txt')));
+  fs.rmSync(path.join(root, 'old/textures/new.txt'));
+  assert.match(await (await tools.prepare(ctx, 'delete_file', { path: 'old' })).run(), /^Deleted old\//);
+  assert.equal(fs.existsSync(path.join(root, 'old')), false);
+});
+
 test('a small model has the tool at hand with Blender or Unity connected, or in a Unity project, and not in other work', (t) => {
   const names = (/** @type {any} */ mcp, model = 'ollama:qwen3:4b', projectDir = os.tmpdir()) => new AgentSession(/** @type {any} */ ({ id: 'a', projectDir, messages: [], turns: [], mode: 'ask' }), /** @type {any} */ ({ send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'k', getProviderKey: () => 'k', mcp })).toolDefs(model).map((d) => d.name);
   const with3d = { servers: new Map([['Blender', { status: 'connected', tools: [] }]]), toolDefs: () => [], resourceServers: () => [] };
