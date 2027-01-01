@@ -70,7 +70,7 @@ public static class DropsScene
             var si = AssetImporter.GetAtPath(d.sky) as TextureImporter; if (si != null) { si.maxTextureSize = 4096; si.mipmapEnabled = false; si.wrapMode = TextureWrapMode.Repeat; si.SaveAndReimport(); }
             var sm = new Material(Shader.Find("Skybox/Panoramic")); sm.SetTexture("_MainTex", AssetDatabase.LoadAssetAtPath<Texture>(d.sky)); sm.SetFloat("_Exposure", d.skyPower); sm.SetFloat("_Rotation", d.skyTurn); AssetDatabase.CreateAsset(sm, dir + "/Materials/Sky.mat"); RenderSettings.skybox = sm;
         }
-        RenderSettings.ambientMode = AmbientMode.Skybox; RenderSettings.fog = true; RenderSettings.fogMode = FogMode.ExponentialSquared; RenderSettings.fogDensity = 0.006f; RenderSettings.fogColor = new Color(0.78f, 0.74f, 0.68f);
+        RenderSettings.ambientMode = AmbientMode.Skybox; RenderSettings.fog = true; RenderSettings.fogMode = FogMode.ExponentialSquared; RenderSettings.fogDensity = 0.003f; RenderSettings.fogColor = new Color(0.74f, 0.77f, 0.8f);
         var cam = new GameObject("Main Camera").AddComponent<Camera>(); cam.tag = "MainCamera"; cam.transform.SetPositionAndRotation(V(d.eye), Quaternion.LookRotation(V(d.look), V(d.up))); cam.fieldOfView = d.fov; cam.nearClipPlane = 0.05f; cam.farClipPlane = 1200; cam.allowHDR = true; cam.gameObject.AddComponent<AudioListener>();
         QualitySettings.shadowDistance = 90; DynamicGI.UpdateEnvironment();
         Directory.CreateDirectory("Assets/Scenes"); var to = "Assets/Scenes/" + d.name + ".unity"; EditorSceneManager.SaveScene(scene, to);

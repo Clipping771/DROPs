@@ -28,7 +28,7 @@ def wipe(*names):
     for a in names: flat += [a] if isinstance(a, str) or hasattr(a, 'name') else list(a)
     for name in [a if isinstance(a, str) else a.name for a in flat]:
         c = bpy.data.collections.get(name); one = bpy.data.objects.get(name)
-        for o in (list(c.all_objects) if c else []) + ([one] if one else []):
+        for o in set(c.all_objects if c else []) | ({one} if one else set()):
             d = o.data; bpy.data.objects.remove(o); n += 1
             if isinstance(d, bpy.types.Mesh) and not d.users: bpy.data.meshes.remove(d)
         if c: bpy.data.collections.remove(c)
@@ -681,7 +681,7 @@ def surface(name, colour, metallic=0.0, roughness=0.5, wear=0.08, bumps=0.15, gr
     h = small * bumps; gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 4; gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 4; z = 1 / np.sqrt(gx * gx + gy * gy + 1)
     rgb = np.array([c / 12.92 if c < 0 else (1.055 * c ** (1 / 2.4) - 0.055 if c > 0.0031308 else c * 12.92) for c in colour[:3]])
     pics = {'colour': np.clip(rgb * (1 + wear * mix[..., None]), 0, 1), 'roughness': np.clip(roughness + wear * mix, 0.02, 1)[..., None].repeat(3, 2), 'normal': np.stack([-gx * z, -gy * z, z], 2) * 0.5 + 0.5}
-    m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear()
+    m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear(); m.pop('drops_toned', None)
     out = t.nodes.new('ShaderNodeOutputMaterial'); s = t.nodes.new('ShaderNodeBsdfPrincipled'); t.links.new(s.outputs[0], out.inputs[0]); s.inputs['Metallic'].default_value = metallic
     uv = t.nodes.new('ShaderNodeUVMap'); mp = t.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (1 / metres,) * 3; t.links.new(uv.outputs[0], mp.inputs[0])
     for key, a in pics.items():
@@ -704,7 +704,7 @@ def _maps(folder):
     return got
 def photo(name, folder, metres=2.0, tint=None):
     """A material from a folder of photographed pictures (what free_asset saved): colour, normal, roughness, metal, see-through. metres = how wide one picture is on the wall."""
-    got = _maps(folder); m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear()
+    got = _maps(folder); m = bpy.data.materials.get(name) or bpy.data.materials.new(name); m.use_nodes = True; t = m.node_tree; t.nodes.clear(); m.pop('drops_toned', None)
     out = t.nodes.new('ShaderNodeOutputMaterial'); s = t.nodes.new('ShaderNodeBsdfPrincipled'); t.links.new(s.outputs[0], out.inputs[0])
     uv = t.nodes.new('ShaderNodeUVMap'); mp = t.nodes.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (1 / metres,) * 3; t.links.new(uv.outputs[0], mp.inputs[0]); pic = {}
     for key, f in got.items():
@@ -1098,7 +1098,9 @@ def grass(name, area, density=5, height=0.45, dry=0.5, ground='Ground', avoid=()
     """Thick natural grass over an area (x0, y0, x1, y1): tufts of curved blades on the ground, density = tufts for each square metre (2 thin, 5 a meadow, 9 thick). dry = 0 green to 1 straw. Tall and dry (height=1.2) makes a field. avoid and near as in kit.scatter. Take it where the eye stands near; 6000 tufts at most."""
     rng = np.random.default_rng(seed); wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g, d = np.array((0.06, 0.155, 0.012)), np.array((0.34, 0.25, 0.10)); tufts = []; x0, y0, x1, y1 = area
     for v in range(4):
+        was = (bpy.data.materials.get(f'{name}_Blades_{v % 2}') or {}).get('drops_toned')
         mat = surface(f'{name}_Blades_{v % 2}', tuple(float(c) for c in g + (d - g) * min(1, max(0, dry + (0.18 if v % 2 else -0.12)))), roughness=0.95, wear=0.35, bumps=0.05, px=128); pts, faces = [], []
+        if was: import json; tone(mat, **json.loads(was))  # made again after its colours were corrected: they stay
         for b in range(34):
             a = float(rng.uniform(0, 2 * math.pi)); q = 0.17 * math.sqrt(float(rng.uniform(0, 1))); h = height * float(rng.uniform(0.45, 1.1)); out = float(rng.uniform(0.1, 0.55)) * h; w = float(rng.uniform(0.005, 0.011)) * (1 + height); dirn = a + float(rng.uniform(-0.8, 0.8)); e = Vector((math.cos(dirn), math.sin(dirn), 0)); c = Vector((q * math.cos(a), q * math.sin(a), 0)); side = Vector((-e.y, e.x, 0)) * w; z = len(pts)
             for t in (0, 0.45, 0.8): m = c + e * out * t * t + Vector((0, 0, h * (t - 0.18 * t * t))); pts += [tuple(m - side * (1 - 0.6 * t)), tuple(m + side * (1 - 0.6 * t))]
@@ -1116,6 +1118,9 @@ def tone(what, saturation=1.0, bright=1.0, tint=None, hue=0.0):
     else:
         mats = [m for m in bpy.data.materials if m.name == what or m.name.startswith(str(what))] if isinstance(what, str) else [what]
         trees = [(m.node_tree, next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None), 'Base Color') for m in mats if m.node_tree]
+    if what != 'sky':
+        import json
+        for m in mats: m['drops_toned'] = json.dumps(dict(saturation=saturation, bright=bright, tint=list(tint) if tint else None, hue=hue))
     if not trees: raise ValueError(f'There is no material called {what!r}. Materials: {[m.name for m in bpy.data.materials][:30]}, or "sky"')
     for t, s_, k in trees:
         if not s_: continue
