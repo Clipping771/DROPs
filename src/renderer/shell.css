@@ -314,6 +314,8 @@ body:not(.is-home) .stage-panel .bp-stage:has(> .bp-shot:not([hidden])) { paddin
 #mapBody .map-shut { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; border-radius: 8px; }
 
 /* ---------- live panel ---------- */
+/* A wide live panel gives way before the chat does. */
+@media (min-width: 1181px) { body.live-open #body > .live-panel { flex-shrink: 1; } body.live-open #body > .sidebar { flex-shrink: 0; } body.live-open #body > .chat { min-width: 500px; } }
 .live-panel { display: none; position: relative; flex: 0 0 var(--live-w, 292px); width: var(--live-w, 292px); min-height: 0; flex-direction: column; border-left: 1px solid var(--sh-line); background: var(--sh-side); }
 body.live-open:not(.is-home):not(.page-open) .live-panel { display: flex; }
 .live-resize { position: absolute; z-index: 5; top: 0; bottom: 0; left: -5px; width: 10px; cursor: var(--resize-column-cursor); touch-action: none; }

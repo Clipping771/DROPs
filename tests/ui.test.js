@@ -6115,6 +6115,28 @@ test('many steps of one kind take one line: the one at work, a question always, 
   } finally { await endPlayed(); }
 });
 
+test('the live panel can be dragged wide while work goes on, and the chat keeps its room', async () => {
+  await playedChat('ui-live-wide');
+  const before = await win.evaluate(() => [innerWidth, innerHeight]);
+  try {
+    await win.setViewportSize({ width: 1516, height: 816 });
+    await win.evaluate(() => {
+      const v = currentView(), c = document.createElement('canvas'); c.width = 1280; c.height = 800; const x = c.getContext('2d');
+      const show = (i) => { x.fillStyle = `hsl(${i * 40} 60% 50%)`; x.fillRect(0, 0, 1280, 800); v.browserFrame = { data: c.toDataURL('image/jpeg', 0.6), url: 'http://localhost:1/' }; window.Shell.refresh(); };
+      let i = 0; show(i); window.liveTick = setInterval(() => show(++i), 150);
+    });
+    await win.locator('.live-pic').waitFor();
+    const drag = async (by) => { const g = await win.locator('#liveResize').boundingBox(), y = g.y + 160; await win.mouse.move(g.x + 5, y); await win.mouse.down(); await win.mouse.move(g.x + 5 + by, y, { steps: 8 }); await win.mouse.up(); return win.evaluate(() => [document.querySelector('#livePanel').offsetWidth, document.querySelector('#threadWrap').offsetWidth]); };
+    const [wide, chat] = await drag(-380);
+    assert.ok(wide > 600, `it stopped at ${wide} px: too narrow to see a page in`); assert.ok(chat >= 420, `the chat keeps ${chat} px`);
+    const [most, least] = await drag(-900); assert.ok(most >= wide && least >= 420, `as wide as it goes: panel ${most}, chat ${least}`);
+    assert.equal(await win.locator('.live-pic img').getAttribute('draggable'), 'false', 'the picture itself is not carried away');
+    await win.setViewportSize({ width: 1200, height: 816 }); await win.waitForTimeout(200);
+    assert.ok(await win.evaluate(() => document.querySelector('#threadWrap').offsetWidth) >= 420, 'also after the window became smaller');
+    await win.locator('#liveResize').dblclick();
+  } finally { await win.evaluate(() => { clearInterval(window.liveTick); currentView().browserFrame = null; window.Shell.refresh(); }); await win.setViewportSize({ width: before[0], height: before[1] }); await endPlayed(); }
+});
+
 test('the thoughts of a step take one line: the newest, and opened it brings the earlier ones', async () => {
   await playedChat('ui-thoughts');
   try {
