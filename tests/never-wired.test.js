@@ -22,6 +22,16 @@ test('a game whose cars wait for a driver nobody ever sets is sent back once, an
   assert.ok(card.open.some((x) => /can never run: car\.js:7/.test(x)), JSON.stringify(card));
 });
 
+// The game passed its own "pistol" test, because the test called giveWeapon() itself: in the game nobody could get one.
+test('what only a test calls is not connected', (t) => {
+  const files = { 'player.js': 'export class Player {\n  give(id) {\n    this.w = id;\n  }\n  walk() {\n    this.x++;\n  }\n}\n', 'main.js': "import { Player } from './player.js';\nnew Player().walk();\n" }, names = Object.keys(files);
+  for (const name of ['js/harness.js', 'tests/player.js', 'player.test.js']) {
+    const r = ask(project(t, { ...files, [name]: "new Player().give('pistol');\n" }), [...names, name]).text;
+    assert.match(r, /player\.js:2 give\(\) is called only by a test/); assert.doesNotMatch(r, /walk/);
+  }
+  assert.equal(ask(project(t, { ...files, 'latest.js': "p.give('pistol');\n" }), names).text, '');
+});
+
 test('connected code, code that stood there before, a package for others and words from outside are left alone', (t) => {
   const main = "import { Car } from './car.js';\nconst c = new Car(); c.enter(); c.update(1); c.paint(2);\n";
   assert.equal(ask(project(t, { 'car.js': CARS, 'main.js': `${main}c.driver = Math.random() > .5 ? 'ai' : null;\n` }), ['car.js', 'main.js']).text, '');
