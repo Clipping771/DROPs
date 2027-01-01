@@ -1272,10 +1272,10 @@ def spots(points, horizon, eye=None, lens=35, res=(1920, 1080)):
     way = sorted((v[:2] for n, v in got.items() if re.search('road|path|rasta', n, re.I)), key=lambda p: p[1])
     if len(way) > 1: said.append(f'The road of the picture, nearest first, for kit.land: roads=[({way}, width)]. Keep its bends; if it has to be longer, go on in the direction of its last piece.')
     print('\n'.join(said) + '\nIf a height is not that of the real thing (a door is 2 m, a house 3 to 5, a coconut palm 8 to 15), change eye height or lens, not the points.'); return got
-def _stood():
+def _stood(back=False):
     """The camera of the scene; one that kit.spots had set comes back after the scene was cleared."""
     cam = bpy.data.objects.get('Scene_Camera'); was = bpy.context.scene.get('drops_eye')
-    if not cam and was: cam = _camera(); cam.data.sensor_width = 36; cam.data.lens = was[0]; cam.location = was[1:4]; cam.rotation_mode = 'XYZ'; cam.rotation_euler = was[4:7]
+    if was and (back or not cam): cam = _camera(); cam.data.sensor_width = 36; cam.data.lens = was[0]; cam.location = was[1:4]; cam.rotation_mode = 'XYZ'; cam.rotation_euler = was[4:7]
     return cam
 def _places(cam, res):
     """Where the larger things are in the picture, as shares, to hold against the wanted one."""
@@ -1294,6 +1294,9 @@ def view(path, eye=None, target=None, lens=35, res=(1920, 1080), exposure=None, 
     """Renders the whole place as somebody standing there sees it: eye and target are points in metres (1.6 over the ground for a person); without them from where the camera stands. The camera stays as Scene_Camera, and the light of the last picture unless exposure is given. like = a picture to come close to (reference.jpg): the colours of both are compared place by place and the biggest differences are named."""
     shot = _shot(path, like); wipe('Studio'); sc = bpy.context.scene
     if eye is None and not _stood() or (eye is None) != (target is None): raise ValueError('kit.view needs eye and target: kit.view(path, (0, -24, 1.7), (0, 10, 2))')
+    was = sc.get('drops_eye')
+    if like and was and eye is not None and (_v(eye) - Vector(was[1:4])).length > 3:
+        _stood(True); eye = None; print(f'To be held against {os.path.basename(like)} this picture is taken from where kit.spots measured: {tuple(round(x, 1) for x in was[1:4])}. Without like= it is taken from your own place.')
     cam = _camera()
     if eye is not None: cam.data.lens = lens; cam.location = _v(eye); cam.rotation_euler = (_v(target) - _v(eye)).to_track_quat('-Z', 'Y').to_euler()
     sc.render.resolution_x, sc.render.resolution_y = res; sc.render.resolution_percentage = 100; ids = [e.identifier for e in type(sc.render).bl_rna.properties['engine'].enum_items]; sc.render.engine = next((e for e in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT') if e in ids), sc.render.engine)
