@@ -1282,14 +1282,15 @@ def match(like, seconds=100):
         own = {}
         def colour(name):
             """What the wanted picture shows where this material is, if it can be the same kind of thing there."""
-            at = tuple(np.array(seen[name]).T); mine, its = now[at], want[at]; hm, sm, _ = colorsys.rgb_to_hsv(*mine.mean(0)); hs = np.array([colorsys.rgb_to_hsv(*c) for c in its]); own.setdefault(name, (hm, sm)); firm = own[name][1] > (0.12 if 0.17 < own[name][0] < 0.45 else 0.28)  # a pale grey has no colour to keep, a pale green has
+            at = tuple(np.array(seen[name]).T); mine, its = now[at], want[at]; hm, sm, _ = colorsys.rgb_to_hsv(*mine.mean(0)); hs = np.array([colorsys.rgb_to_hsv(*c) for c in its]); own.setdefault(name, (hm, sm)); leafy = 0.16 < own[name][0] < 0.45; firm = own[name][1] > (0.12 if leafy else 0.28)  # a pale grey has no colour to keep, a pale green has
             if name == 'sky': ok = ((hs[:, 0] > 0.45) & (hs[:, 0] < 0.75)) | (hs[:, 1] < 0.2)
             else: away = np.abs((hs[:, 0] - hm + 0.5) % 1 - 0.5); ok = (away < (0.055 if firm else 0.3 if sm > 0.12 else 1)) & (hs[:, 1] > 0.5 * min(sm, 0.6)) & ~((hs[:, 0] > 0.45) & (hs[:, 0] < 0.75) & (hs[:, 1] > 0.1))
-            if ok.mean() < 0.15: return None
+            if leafy and firm: ok = (hs[:, 0] > own[name][0] - 0.01) & (hs[:, 0] < 0.45) & (hs[:, 1] > 0.15)  # plants may become greener, never sand
+            if ok.mean() < 0.08: return None
             old, new = np.maximum(mine.mean(0), 0.01), np.maximum(its[ok].mean(0), 0.01)
             h0, s0 = own[name]
             if name != 'sky' and firm:  # grass stays green and a clay wall clay: a better number is not worth another kind of thing
-                h1, s1, v1 = colorsys.rgb_to_hsv(*new); off = (h1 - h0 + 0.5) % 1 - 0.5; new = np.array(colorsys.hsv_to_rgb((h0 + max(-0.02, min(0.02, off))) % 1, max(s1, 0.75 * s0), v1))
+                h1, s1, v1 = colorsys.rgb_to_hsv(*new); off = (h1 - h0 + 0.5) % 1 - 0.5; new = np.array(colorsys.hsv_to_rgb((h0 + max(0 if leafy else -0.02, min(0.05 if leafy else 0.02, off))) % 1, max(s1, 0.75 * s0), v1))
             return (new / old) ** 2.2
         def get(name):
             try: old = json.loads((sc.world if name == 'sky' else bpy.data.materials[name]).get('drops_toned') or '{}')
