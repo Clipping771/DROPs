@@ -358,7 +358,7 @@ function createRunState(session, t) {
   run.light = session.light = session.data.lightWork = require('./light-mode').lightTurn(session, t);
   if (run.planOnly || run.noChange || run.light) run.planRequired = false;
   t.run = run;
-  t.maxSteps = s.maxSteps === 0 ? 0 : (s.maxSteps || (s.autonomousMode ? 2500 : 250));
+  t.maxSteps = stepLimit(s, session.data.lastUserGoal?.asks?.length);
   t.compactAtFor = (m) => providers.compactFrom(m, s);
   t.jsonRetries = 0;
   // Auto & Fusion routing: start on the optimal historical/phase model, route explore vs work phases,
@@ -449,11 +449,24 @@ async function drivePlan(session, t) {
   return session.applyPlanOutcome(planOutcome);
 }
 
+/**
+ * Most steps for one request. 250 is enough for a usual one, but an order of 208 points ended at step 250, in the middle of
+ * good work. The normal limit grows with the points of the order; a limit the user chose stays as it is.
+ */
+function stepLimit(s, points = 0) {
+  if (s.maxSteps === 0) return 0;
+  const base = s.maxSteps || (s.autonomousMode ? 2500 : 250);
+  return base === 250 ? Math.min(1000, 250 + 4 * Math.max(0, points - 30)) : base;
+}
+
 /** Stops the loop with an error the user sees (step limit, budget). */
 function stopWithError(session, t, runError, shown = runError) {
   t.runError = runError;
+  // The reason is kept like that of any other error: the card said only "An error ended the work", and the chat "interrupted by user".
+  const reason = String(runError.message || runError).split('\n')[0];
+  session.data.lastError = { message: reason.slice(0, 500), at: Date.now(), model: t.opts.model };
   session.emit('error', shown);
-  session.sealTranscript();
+  session.sealTranscript(`${STOPPED_BY_ERROR} ${reason.slice(0, 300)}`);
   return BREAK;
 }
 
@@ -1138,4 +1151,4 @@ async function runTurn(session, t, text, images, extra) {
   return concludeTurn(session, t);
 }
 
-module.exports = { recordModelOutcome, asksAboutMotion, runTurn, CONTINUE, BREAK };
+module.exports = { stepLimit, stopWithError, recordModelOutcome, asksAboutMotion, runTurn, CONTINUE, BREAK };
