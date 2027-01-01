@@ -247,4 +247,7 @@ A new empty project, the same model. This run was slower than the one before: a 
 - **The town asked for 1 GB**: the same pictures again for every lamp and tree, and the page froze. Nothing told the model. A look at a 3D page now says how much was asked for and which file how often.
 - Models too heavy for anything that moves stand last in a search and are marked.
 - `free_asset` with several ids was used here for the first time: 26 files in 5 calls.
-- Not finished: the game cannot be played yet, so there is no measure against the last one. Not repaired: a plan of 7 levels is refused twice before it is accepted, a mere syntax check is taken as the proof of a step, pictures of 2k for a browser game.
+- **A search for the start or the end of a line found nothing** in any file where the line was not the first or the last: `^` and `$` were taken for the ends of the file. 17 of 41 searches of this run came back empty, most of them for this reason, and the helpers read whole files of 40,000 characters instead. It was so in every kind of work, not only in games. Not yet measured how much time it saves.
+- A plan whose only fault is its depth is taken at once; before it was sent back twice and then taken as it was.
+- When the check of a step reads only the syntax, the helper is told to run the code once itself.
+- Not finished: the game cannot be played yet, so there is no measure against the last one. Not repaired: a mere syntax check still counts as the proof of a step, pictures of 2k for a browser game.

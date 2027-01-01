@@ -53,3 +53,20 @@ test('a search that starts with "(?i)" ignores upper and lower case', async () =
     assert.match(String(found?.text || found), /Bangladesh/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// 17 of 41 searches of a real run found nothing, most of them for "^  name(": ^ meant the start of the file. Each helper read
+// three files of 40,000 characters instead.
+test('a search for the start or the end of a line finds it anywhere in the file', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), tools = require('../src/main/tools'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-line-'));
+  try {
+    for (const [name, nl] of [['lf.js', '\n'], ['crlf.js', '\r\n']]) fs.writeFileSync(path.join(dir, name), ['// Sound', 'export default class AudioManager {', '  startSiren() {', '  }', '}', ''].join(nl));
+    const find = async (input) => (await tools.prepare({ root: dir }, 'grep', input)).run({});
+    for (const file of ['lf.js', 'crlf.js']) {
+      assert.match(await find({ path: file, pattern: '^export' }), /:2: export default class/);
+      assert.match(await find({ path: file, pattern: '^  (\\w+)\\(' }), /:3: {3}startSiren/);
+      assert.match(await find({ path: file, pattern: 'AudioManager \\{$' }), /:2: /);
+      assert.equal(await find({ path: file, pattern: '^class' }), 'No matches.');
+    }
+    assert.match(await find({ pattern: '^export', output_mode: 'files' }), /lf\.js/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
