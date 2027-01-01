@@ -6098,7 +6098,7 @@ test('many steps of one kind take one line: the one at work, a question always, 
   try {
     await win.evaluate(() => { for (let i = 1; i <= 24; i++) { ev('tool-start', { id: `fa${i}`, name: 'free_asset', input: { action: 'search', query: `thing ${i}` } }); if (i < 24) ev('tool-end', { id: `fa${i}`, ok: i !== 3, output: 'x' }); } });
     const rows = () => win.$$eval('.tool[data-name="free_asset"]', (l) => l.filter((x) => x.offsetParent).map((x) => x.querySelector('.tool-head').innerText.replace(/\s+/g, ' ').trim()));
-    const more = win.locator('.flow-more:visible');
+    const more = win.locator('.flow-alike:visible');
     await more.waitFor();
     assert.equal(await more.innerText(), 'Show all 24, 1 failed');
     const one = await rows();

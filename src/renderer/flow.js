@@ -281,7 +281,7 @@ window.Flow = (() => {
       if (!open) for (const t of run) if (t !== newest && !t.classList.contains('waiting')) visible.delete(t);
       let more = /** @type {HTMLButtonElement | null} */ (first._more || null);
       if (!more) {
-        more = first._more = h('button', 'flow-more'); more.type = 'button';
+        more = first._more = h('button', 'flow-alike'); more.type = 'button';
         more.onclick = () => { if (!opened.delete(first)) opened.add(first); refresh(); };
       }
       const bad = run.filter((t) => t.classList.contains('error') && !t.classList.contains('recovered')).length;
