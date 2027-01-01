@@ -2546,7 +2546,7 @@ class AgentSession {
       }
       const res = await this.withFileLocks(isReadOnlyMcp ? [] : ['*'], ctx.signal,
         async () => {
-          await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, false, run?.designSheet);
+          await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, false, run?.designSheet, this.data.projectDir);
           this.emit('mcp-call-start', { id: u.id, name: hit.tool.name });
           if (run) run.mcpCallAt = Date.now();
           return this.deps.mcp.call(u.name, require('./craft-3d').codeTool([hit.tool], hit.server.name) ? require('./craft-3d').withKit(u.input) : u.input, ctx.signal, { elicit: (request) => this.answerElicitation(u, request, ctx.signal),
@@ -2563,7 +2563,7 @@ class AgentSession {
           sessionId: this.data?.id,
         });
       }
-      const kitBack = !!res.isError && require('./craft-3d').noKit(res.text || '') && await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, true, run?.designSheet);
+      const kitBack = !!res.isError && require('./craft-3d').noKit(res.text || '') && await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, true, run?.designSheet, this.data.projectDir);
       const red = shell.redact(res.isError || res.stopped ? require('./craft-3d').plainError(res.text) : res.text);
       const text = red.text.length > 60000 ? red.text.slice(0, 60000) + '\n…(truncated)' : red.text;
       // With the text: only so the guard sees that a repaired script now fails for another reason (progress, not a loop).

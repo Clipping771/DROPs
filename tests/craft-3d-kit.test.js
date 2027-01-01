@@ -106,7 +106,7 @@ print(json.dumps(out))
 
 test('the notes for Blender name the tools for downloaded surfaces and models', () => {
   const { KIT } = require('../src/main/craft-3d');
-  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm', 'house', 'hut', 'wheel', 'cart', 'land', 'drop', 'scatter', 'place', 'mend', 'grass', 'daylight', 'view', 'unity']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
+  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm', 'tree', 'house', 'hut', 'wheel', 'cart', 'land', 'drop', 'scatter', 'place', 'mend', 'grass', 'daylight', 'view', 'unity']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
 });
 
 test('a step that builds by hand what the kit has is told so, each tool once, and never when the kit is used', () => {
@@ -200,4 +200,15 @@ test('the way into Unity carries the script that rebuilds the scene there', () =
   assert.equal(cs, require('../src/main/craft-unity-scene'), 'whole, nothing in it ends the text early');
   assert.match(cs, /public static void BuildAll\(\)/); assert.match(cs, /UniversalRenderPipelineAsset/);
   for (const key of ['name', 'sky', 'fbx', 'mats', 'objs', 'eye', 'look', 'up', 'sun', 'sunColour', 'fov', 'sunPower', 'skyPower', 'skyTurn']) assert.match(kit, new RegExp(`\\b${key}=|data\\['${key}'\\]`), `${key} is written by the kit`);
+});
+
+test('short paths of the kit count from the project, not from where Blender was started', async () => {
+  const sent = [], craft = require('../src/main/craft-3d'), tool = { name: 'execute_blender_code', inputSchema: { type: 'object', properties: { code: { type: 'string' } } } };
+  const mcp = { servers: new Map([['blender', { tools: [tool] }]]), call: async (_n, input) => { sent.push(input.code); return { text: 'DROPS_KIT ready' }; } };
+  await craft.giveKit({}, mcp, 'blender', 'mcp__blender__execute_blender_code', undefined, false, null, 'C:\\DROPS\\village');
+  assert.match(sent.at(-1), /_m\.HOME = "C:\/DROPS\/village"/);
+  if (spawnSync('python', ['--version']).status !== 0) return;
+  const part = kit.slice(kit.indexOf("HOME = ''"), kit.indexOf('def unwrap('));
+  const py = `import os, types\nbpy = types.SimpleNamespace(path=types.SimpleNamespace(abspath=lambda p: p))\n${part}\nhere = os.path.abspath('proj')\nHOME = here\nassert _path('Art/a.png') == os.path.join(here, 'Art', 'a.png'), _path('Art/a.png')\nassert _path(os.path.abspath('b.png')) == os.path.abspath('b.png')\nprint('OK')\n`;
+  const r = spawnSync('python', ['-'], { input: py, encoding: 'utf8' }); assert.match(r.stdout, /OK/, r.stderr);
 });

@@ -1013,7 +1013,7 @@ async function prepare(ctx, name, input) {
           if (media.imageType(real)) {
             const { bytes, ...block } = await media.readImage(real);
             ctx.readFiles.set(abs, st.mtimeMs);
-            return { text: `[image ${relOf(root, abs)}, ${(bytes / 1024).toFixed(0)} KB: shown below]`, images: [{ ...block, _toolImage: true }] };
+            return { text: `[image ${relOf(root, abs)}, ${(bytes / 1024).toFixed(0)} KB: shown below]${Date.now() - st.mtimeMs > 300000 ? ` It was last saved ${Math.round((Date.now() - st.mtimeMs) / 60000)} minutes ago: if you have just made it, it was written somewhere else.` : ''}`, images: [{ ...block, _toolImage: true }] };
           }
           if (media.isPdf(real)) { ctx.readFiles.set(abs, st.mtimeMs); return trunc(await media.readPdf(real, input.pages), 120000); }
           if (media.isAudioOrVideo(real)) {

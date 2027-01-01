@@ -123,7 +123,7 @@ test('in a program with DROPs\' tools the design is handed over ready to build, 
   assert.equal(run.designPicture, PICTURE);
   const sent = [], mcp = { servers: new Map([['blender', { tools: [{ name: 'execute_blender_code', inputSchema: { properties: { code: {} } } }] }]]), call: async (n, input) => { sent.push(input.code); return { text: 'DROPS_KIT ready' }; } };
   assert.equal(await craft.giveKit(run, mcp, 'blender', 'mcp__blender__execute_blender_code', undefined, false, run.designSheet), true);
-  assert.match(sent[0], /_m\.SHEETS\["PC_Desk"\] = _json\.loads\(/);
+  assert.match(sent.join('\n'), /_m\.SHEETS\["PC_Desk"\] = _json\.loads\(/);
 });
 
 test('work in another program counts as work for the plan, looking at it does not', () => {

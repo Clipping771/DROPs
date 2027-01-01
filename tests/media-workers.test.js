@@ -28,6 +28,17 @@ test('read_file: PDFs return text page by page, with page ranges', async () => {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('read_file: an old picture says how old it is, so it is not taken for the one just made', async () => {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'village.png'); fs.copyFileSync(path.join(__dirname, '..', 'src', 'assets', 'icon.png'), file);
+    const read = async () => (await (await tools.prepare({ root: dir, readFiles: new Map() }, 'read_file', { path: 'village.png' })).run()).text;
+    const at = (/** @type {number} */ min) => { const t = new Date(Date.now() - min * 60000); fs.utimesSync(file, t, t); };
+    at(0); assert.doesNotMatch(await read(), /last saved/);
+    at(14); assert.match(await read(), /last saved 14 minutes ago: if you have just made it, it was written somewhere else/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('read_file: images come back as image blocks', async () => {
   const dir = tmp();
   try {
