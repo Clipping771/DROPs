@@ -270,6 +270,43 @@ window.Flow = (() => {
     const answer = body.querySelector(':scope > .chat-answer');
     if (answer) answer.before(box); else body.append(box);
   }
+  /**
+   * The end of a job shows the work itself: its pictures in the order they were taken, one bar for each, and a faint bar for
+   * every step still open. Work without a picture shows its biggest change.
+   */
+  const BARS = 6;
+  function drawResult(turn, stops, card) {
+    const rows = turn.els.flatMap((el) => [...(el.matches('.chat-screenshot-gallery') ? [el] : el.querySelectorAll('.chat-screenshot-gallery'))]), names = new Map(), apart = new Set();
+    for (const row of rows) for (const img of row.querySelectorAll('figure img')) (row.matches('.is-comparison') ? apart.add(img.src) : names.set(img.src, img.alt));
+    const tools = stops.flatMap((s) => s.tools).filter((t) => !t.classList.contains('error') && !/This step has NOT run yet/.test(outputOf(t)));
+    const seen = new Map();
+    for (const t of tools) { const img = [...t.querySelectorAll(':scope > .tool-shots img')].at(-1); if (img?.src && !apart.has(img.src) && !seen.has(img.src)) seen.set(img.src, names.get(img.src) || t.dataset.shot || (nameOf(t).startsWith('mcp__') ? mcpWords(nameOf(t))[0] : '')); }
+    for (const [src, name] of names) if (src && !apart.has(src) && !seen.has(src)) seen.set(src, name);
+    let pics = [...seen]; if (pics.length > BARS) pics = Array.from({ length: BARS }, (_, i) => pics[Math.round(i * (pics.length - 1) / (BARS - 1))]);
+    for (const row of rows) mark(row, 'flow-in-work', !row.matches('.is-comparison') && [...row.querySelectorAll('figure img')].every((i) => seen.has(i.src)));
+    const diff = pics.length || apart.size ? null : tools.map((t) => t.querySelector('.diff')).filter((d) => d?.querySelector('.ln.d') || (d?.querySelector('.ln') && nameOf(d.closest('.tool')) !== 'write_file')).sort((a, b) => b.querySelectorAll('.ln.a').length - a.querySelectorAll('.ln.a').length)[0];
+    const key = pics.map(([src, name]) => `${src.length}${src.slice(-60)}${name}`).join('|') || (diff ? `d${diff.querySelectorAll('.ln').length}${diff.textContent.length}` : '');
+    if (card._work === key) return;
+    card._work = key; card.querySelector(':scope > .rc-film')?.remove();
+    if (!key) return;
+    const box = h('div', 'rc-film');
+    if (diff) {
+      const code = h('div', 'rc-view rc-code'), lines = [...diff.querySelectorAll('.ln')], first = Math.max(0, lines.findIndex((l) => l.matches('.a, .d')) - 2);
+      const file = diff.closest('.tool')?.dataset.path || diff.closest('.tool')?.dataset.sum || '';
+      const part = h('div', 'diff'); part.append(...lines.slice(first, first + 8).map((l) => { const c = /** @type {HTMLElement} */ (l.cloneNode(true)); c.removeAttribute('title'); return c; }));
+      code.append(h('p', '', `${bn() ? 'সবচেয়ে বড় বদল' : 'The biggest change'}${file ? `: ${file}` : ''}`), part);
+      box.append(code); card.prepend(box); return;
+    }
+    const view = h('button', 'rc-view'), bars = h('div', 'rc-steps'), left = card._left ? Math.min(card._left.n, 4) : 0; view.type = 'button'; view.setAttribute('aria-label', bn() ? 'ছবিটি বড় করে দেখুন' : 'See this picture larger');
+    const imgs = pics.map(([src, name], i) => { const img = h('img'); img.src = src; img.alt = name.replace(/^(?:before|after|আগে|পরে)\s*[:–—-]?\s*/i, '') || `${bn() ? 'ছবি' : 'Picture'} ${i + 1}`; img.onload = () => mark(img, 'tall', img.naturalHeight > img.naturalWidth); view.append(img); return img; });
+    const now = h('div', 'rc-now'); now.setAttribute('aria-hidden', 'true'); // in a narrow chat the bars have no room for names
+    const show = (i) => { now.textContent = imgs[i].alt; imgs.forEach((img, k) => mark(img, 'on', k === i)); [...bars.children].forEach((b, k) => { mark(b, 'on', k === i); if (b.tagName === 'BUTTON') b.setAttribute('aria-pressed', String(k === i)); }); };
+    imgs.forEach((img, i) => { const b = h('button', '', img.alt); b.type = 'button'; b.title = img.alt; b.onpointerenter = b.onfocus = b.onclick = () => show(i); bars.append(b); });
+    for (let i = 0; i < left; i++) bars.append(h('span', '', i ? '' : card._left.next));
+    view.onclick = () => openImageLightbox(imgs.find((img) => img.classList.contains('on')), view);
+    box.append(view); if (bars.children.length > 1) box.append(bars, now);
+    show(imgs.length - 1); card.prepend(box);
+  }
   /** Many steps of one kind in a row (24 searches) filled the whole screen with the same line. Only the one at work stays, with a button for all. */
   const ALIKE = 4;
   function foldAlike(tools, visible, opened) {
@@ -352,7 +389,9 @@ window.Flow = (() => {
       }
     }
     for (const el of turn.els) if (el.matches('.is-comparison') || el.querySelector?.('.is-comparison')) for (const g of el.matches('.is-comparison') ? [el] : el.querySelectorAll('.is-comparison')) compare(g);
-    drawMade(turn, stops, !busy);
+    const card = busy ? null : turn.els.filter((el) => el.classList.contains('result-card')).at(-1);
+    if (card) drawResult(turn, stops, card);
+    drawMade(turn, stops, !busy && !card?.querySelector('.rc-film'));
     mark(v.el, 'flow-side', !stop && turn.els.filter((el) => el.classList.contains('flow-compared')).length === 1);
     drawFilm(v, turn, stops, busy, shown, last);
     return stops;

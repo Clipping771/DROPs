@@ -691,18 +691,18 @@ test('the result card shows each state live and after reopening, with one place 
     return out;
   }, project);
   assert.equal(shown.live.length, 1);
-  assert.match(shown.live[0], /^Not tested \| 1 file changed \| The changed pages were never opened.*Open the page now\?.*Yes \| No$/);
+  assert.match(shown.live[0], /^Done, but nothing has tested it \| Not tested \| 1 file changed \| The changed pages were never opened.*Open the page now\?.*Yes \| No$/);
   assert.equal(shown.liveBoxes, 1, 'only the question, inside the card');
   assert.doesNotMatch(shown.liveText, /Treat the claims|Evidence: 1|Security check/);
   assert.equal(shown.saved.length, 8, 'a plain answer gets no card');
-  assert.match(shown.saved[6], /^Tried in a browser \| 1 file changed \| There is no automatic test for it\./);
-  assert.match(shown.saved[7], /^Not finished \| 9 files changed \| An error ended the work early\. Still to do: Fix sim scripts, and 2 more steps \| 8 checks passed, but not run again after the last change$/, 'one line, no commands');
+  assert.match(shown.saved[6], /^Done, and it worked in the browser \| Tried in a browser\. There is no automatic test for it\. \| 1 file changed/);
+  assert.match(shown.saved[7], /^An error ended the work \| Not finished\. Still to do: Fix sim scripts, and 2 more steps \| 9 files changed \| 8 checks passed, but not run again after the last change \| Continue$/, 'one line, no commands');
   assert.match(shown.opened, /^sim-ai\.mjs \| passed \| exp-pipe\.mjs \| passed \| Tests \| 12 passed \| .*and 2 more in Activity$/);
-  assert.match(shown.saved[0], /^Verified \| 2 files changed \| npm run test.*12 tests passed$/);
-  assert.match(shown.saved[2], /^Failed \| 3 files changed \| npm run build.*TS6133.*npm run lint.*before the last change.*2 possible security/);
-  assert.match(shown.saved[3], /^Not finished/);
-  assert.match(shown.saved[4], /^Stopped/);
-  assert.match(shown.saved[5], /^Not finished \| 4 files changed \| An error ended the work early\. Still to do: Fix the lighting, and 3 more steps \| npx tsc --noEmit.*before the last change.*browser$/);
+  assert.match(shown.saved[0], /^Done and checked \| Verified\. The checks ran after the last change\. \| 2 files changed \| npm run test.*12 tests passed$/);
+  assert.match(shown.saved[2], /^A check still fails \| Failed\. Do not use this yet\. \| 3 files changed \| npm run build.*TS6133.*npm run lint.*before the last change.*2 possible security/);
+  assert.match(shown.saved[3], /^Part of the work is missing \| Not finished/);
+  assert.match(shown.saved[4], /^Stopped before the end \| Stopped\. The work may be half done\./);
+  assert.match(shown.saved[5], /^An error ended the work \| Not finished\. Still to do: Fix the lighting, and 3 more steps \| 4 files changed \| npx tsc --noEmit.*before the last change.*browser$/);
   if (process.env.DROPS_SHOT) { await win.locator('.result-card').last().scrollIntoViewIfNeeded(); await win.screenshot({ path: process.env.DROPS_SHOT }); }
   assert.equal(shown.savedNotes, 1, 'the note is said once');
   assert.equal(shown.wide, false);
@@ -2230,6 +2230,47 @@ test('in-session mid-run reply: sending a message mid-run stays in the same sess
   }
 });
 
+test('the end of a job shows the pictures of the work in order, what is left, why it ended and one button; code alone shows its biggest change', async () => {
+  await playedChat('ui-film');
+  try {
+    await win.evaluate(() => {
+      const shot = (n) => { const c = document.createElement('canvas'); c.width = 1280; c.height = 720; const x = c.getContext('2d'); x.fillStyle = `hsl(${n * 70} 40% 45%)`; x.fillRect(0, 0, 1280, 720); return { type: 'image', source: { type: 'base64', media_type: 'image/png', data: c.toDataURL('image/png').split(',')[1] } }; };
+      const step = (i, t, end) => { ev('block-start', { index: i, blockType: 'tool_use', ...t }); ev('tool-start', { ...t, input: t.input }); ev('tool-end', { id: t.id, ok: true, output: 'ok', ...end }); };
+      ['Before — Road', 'After — Engine', 'Night'].forEach((label, i) => step(i, { id: `f${i}`, name: 'browser', input: { action: 'screenshot', label } }, { screenshotLabel: label, images: [shot(i)] }));
+      step(3, { id: 'f3', name: 'browser', input: { action: 'screenshot', label: 'Broken' } }, { ok: false, images: [shot(4)] });
+      ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text: 'The engine moves in.' }); ev('block-stop', { index: 0 });
+      ev('status', { busy: false }); ev('done', { result: { state: 'unfinished', files: 2, checks: [{ text: 'node a.js', name: 'a.js', ok: true, old: true }], open: [], error: true, why: 'The model server did not answer.', left: { done: 3, total: 5, next: 'Add four places' } } });
+    });
+    const card = win.locator('.result-card:visible'), steps = card.locator('.rc-steps > *');
+    await card.locator('.rc-view img.on').waitFor({ timeout: 8000 });
+    const read = () => card.evaluate((c) => ({ shown: c.querySelector('.rc-view img.on').alt, steps: [...c.querySelectorAll('.rc-steps > *')].map((x) => [x.textContent, x.tagName === 'BUTTON']) }));
+    assert.deepEqual(await read(), { shown: 'Night', steps: [['Road', true], ['Engine', true], ['Night', true], ['Add four places', false], ['', false]] }, 'a failed picture is left out');
+    await steps.first().hover(); assert.equal((await read()).shown, 'Road');
+    await steps.nth(1).focus(); assert.equal((await read()).shown, 'Engine', 'also by the keyboard');
+    assert.equal(await card.locator('.rc-title').innerText(), 'The model server did not answer.');
+    assert.equal(await card.locator('.rc-action').innerText(), 'Continue');
+    assert.equal(await win.locator('.chat-screenshot-gallery:visible').count(), 0, 'the same pictures are not shown a second time');
+    assert.match(await card.innerText(), /^Engine$/m, 'the name of the picture can be read in a narrow chat too');
+    const box = await card.evaluate((c) => { const v = c.querySelector('.rc-view').getBoundingClientRect(), t = c.querySelector('.rc-title').getBoundingClientRect(); return { view: v.height, width: v.width, wide: c.scrollWidth > c.clientWidth, under: t.top > v.bottom }; });
+    assert.ok(box.view >= 200 && box.width > 400 && !box.wide && box.under, JSON.stringify(box));
+    if (process.env.DROPS_SHOT) await win.screenshot({ path: process.env.DROPS_SHOT });
+    await card.locator('.rc-view').click(); await win.locator('.img-lightbox').waitFor(); await win.keyboard.press('Escape');
+  } finally { await endPlayed(); }
+  await playedChat('ui-film-code');
+  try {
+    await win.evaluate(() => {
+      const diff = (path, n) => ({ path, hunks: [{ header: '@@ -1,2 +1,9 @@', lines: [{ t: ' ', o: 1, n: 1, s: `in ${path}` }, { t: '-', o: 2, s: 'old' }, ...Array.from({ length: n }, (_, i) => ({ t: '+', n: 2 + i, s: `new ${i}` }))] }] });
+      [['small.js', 1], ['big.js', 20]].forEach(([file, n], i) => { const t = { id: `d${i}`, name: 'edit_file', input: { path: file } }; ev('block-start', { index: i, blockType: 'tool_use', ...t }); ev('tool-start', { ...t, diff: diff(file, n) }); ev('tool-end', { id: t.id, ok: true, output: 'ok' }); });
+      ev('iteration-start'); ev('block-start', { index: 0, blockType: 'text' }); ev('text-delta', { index: 0, text: 'Done.' }); ev('block-stop', { index: 0 });
+      ev('status', { busy: false }); ev('done', { result: { state: 'verified', files: 2, checks: [{ text: 'npm test', name: 'Tests', ok: true, tests: 3 }], open: [] } });
+    });
+    const code = win.locator('.result-card:visible .rc-code'); await code.waitFor({ timeout: 8000 });
+    assert.match(await code.innerText(), /big\.js[\s\S]*new 0/); assert.doesNotMatch(await code.innerText(), /small\.js/);
+    assert.ok(await code.locator('.ln').count() <= 8, 'a look, not the whole file');
+    if (process.env.DROPS_SHOT) await win.screenshot({ path: `${process.env.DROPS_SHOT}.code.png` });
+  } finally { await endPlayed(); }
+});
+
 test('the result offers one next move and lists the requirements on a click', async () => {
   const project = path.join(tmp, 'proj-result-next'); fs.mkdirSync(project, { recursive: true });
   const items = [{ text: 'Loads the saved game', status: 'open' }, { text: 'Sound can be muted', status: 'failed' }, { text: 'Pieces move', status: 'verified' }];
@@ -2253,7 +2294,7 @@ test('the result offers one next move and lists the requirements on a click', as
     renderHistory(v); showCurrent();
     return labels;
   }, { dir: project, items });
-  assert.deepEqual(out, ['', 'Test it now', 'Continue', 'Continue', '', '', '', 1, 2]);
+  assert.deepEqual(out, ['', 'Test it now', 'Continue', 'Continue', 'Continue', '', '', 1, 2]);
   try {
     const card = win.locator('.thread:not([hidden]) .result-card').last();
     const toggle = card.getByRole('button', { name: '1 of 3 requirements verified' });
