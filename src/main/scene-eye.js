@@ -6,6 +6,7 @@
 /** Runs in the page before its own scripts. */
 function listen() {
   if (typeof globalThis.__THREE_DEVTOOLS__ !== 'undefined') return;
+  try { performance.setResourceTimingBufferSize(3000); } catch { /* the usual 250 then */ }
   const eye = { renderer: null, scene: null, camera: null, frames: 0, last: 0, steps: [] };
   const hub = new EventTarget();
   Object.defineProperty(globalThis, '__THREE_DEVTOOLS__', { value: hub, configurable: true });
@@ -113,6 +114,21 @@ function walled() {
   return rays.filter((x) => x.wall && x.t < NEAR).length / rays.length;
 }
 
+/** Runs in the page: what it loaded since it was opened. */
+function loaded() {
+  const files = new Map(); let bytes = 0, count = 0;
+  for (const e of performance.getEntriesByType('resource')) { count++; bytes += e.decodedBodySize || 0; const n = e.name.split(/[?#]/)[0], f = files.get(n) || { n: 0, size: 0 }; f.n++; f.size = Math.max(f.size, e.decodedBodySize || 0); files.set(n, f); }
+  const again = [...files].filter(([, f]) => f.n > 2 && f.size > 100_000).sort((a, b) => b[1].n * b[1].size - a[1].n * a[1].size);
+  return { mb: bytes / 1e6, count, again: again.length, worst: again[0] ? { name: again[0][0].split('/').pop().slice(0, 60), times: again[0][1].n } : null };
+}
+/** A town loaded 1,038 MB, each picture once for every house, and froze after ten seconds. Nobody had told the model. */
+function loadedInWords(l) {
+  if (!l || (l.mb < 80 && !(l.again && l.mb > 30))) return '';
+  return ` The page loaded ${Math.round(l.mb)} MB in ${l.count} files: too much, it gets slow or freezes.`
+    + (l.worst ? ` ${l.again > 1 ? `${l.again} files were loaded again and again, the worst` : 'One file was loaded again and again:'} ${l.worst.name} ${l.worst.times} times: load every picture and model ONCE, keep it in a Map, and share the texture, material and geometry.` : '')
+    + (l.mb >= 80 ? ' For a game in the browser take pictures of 1k, and only those one sees.' : '');
+}
+
 /** The measurement in words: { line, issue }. */
 function inWords(m) {
   if (!m) return { line: '', issue: '' };
@@ -134,6 +150,7 @@ async function look(page) {
   try {
     const at = await holder(page), said = inWords(await at.evaluate(measured)), wall = said.line ? await at.evaluate(walled).catch(() => null) : null;
     if (wall != null && wall >= 0.85) said.line += ` ${Math.round(wall * 100)}% of the upper half of the picture is a wall less than 15 units away. If this is meant to be outside, the viewer stands in front of or between buildings: check the place and the direction it starts with.`;
+    if (said.line) said.line += loadedInWords(await at.evaluate(loaded).catch(() => null));
     return said;
   } catch { return { line: '', issue: '' }; }
 }
@@ -142,4 +159,4 @@ async function look(page) {
 const where = async (page) => (await holder(page)).evaluate(() => { const e = globalThis.__dropsEye; return e?.camera ? e.at(e.camera) : null; }).catch(() => null);
 const apart = (a, b) => (a && b ? Number(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]).toFixed(1)) : null);
 
-module.exports = { walled, where, apart, listen, measured, inWords, look };
+module.exports = { loaded, loadedInWords, walled, where, apart, listen, measured, inWords, look };

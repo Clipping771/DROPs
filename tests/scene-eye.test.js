@@ -88,3 +88,16 @@ test('a long wait ends when the page says that its test is done, and not for a l
   const done = await wait('/done'); assert.match(done.text, /The wait ended after \d+ seconds, because the page now says "QA DONE"/); assert.match(done.text, /PASS walk/); assert.ok(done.took < 12_000, `took ${done.took}`);
   for (const path of ['/talk', '/old']) { const { text, took } = await wait(path); assert.match(text, /Waited 16 seconds/, path); assert.ok(took >= 16_000, `${path} took ${took}`); }
 });
+
+// 1,038 MB for one town: every house loaded its pictures anew, and the page froze. No look at it had said so.
+test('a 3D page that loads the same large file again and again is told so, with its name', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const { loadedInWords } = require('../src/main/scene-eye'), big = Buffer.alloc(5_000_000, 1);
+  const loads = (n) => page(1).replace('</script>', `for (let i = 0; i < ${n}; i++) fetch('/wall_2k.jpg?i=' + i).then((r) => r.arrayBuffer());</script>`), pages = { '/many': loads(9), '/once': loads(1) };
+  const srv = http.createServer((q, r) => { if (q.url?.startsWith('/wall')) { r.setHeader('content-type', 'image/jpeg'); return r.end(big); } r.setHeader('content-type', 'text/html'); r.end(pages[q.url] || ''); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const see = async (path) => { await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}${path}` }); return (await browser.act('eye', { action: 'wait', seconds: 2 })).text; };
+  assert.match(await see('/many'), /The page loaded 45 MB in \d+ files.*wall_2k\.jpg 9 times: load every picture and model ONCE/);
+  assert.doesNotMatch(await see('/once'), /The page loaded/);
+  assert.match(loadedInWords({ mb: 1038, count: 400, again: 30, worst: { name: 'a.jpg', times: 24 } }), /1038 MB in 400 files.*30 files were loaded again and again, the worst a\.jpg 24 times.*pictures of 1k/);
+  assert.equal(loadedInWords({ mb: 60, count: 40, again: 0, worst: null }), '');
+});
