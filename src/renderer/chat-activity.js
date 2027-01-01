@@ -435,6 +435,7 @@ function onEvent(ev) {
   switch (ev.type) {
     case 'turn-start': {
       for (const b of v.el.querySelectorAll('.rc-action')) b.remove();
+      v.data.activeRun = null; // the turn that was cut off is over, whatever the user wrote next
       v.activity = [];
       v.activityTurnIndex = ev.turnIndex;
       v.proof = [];

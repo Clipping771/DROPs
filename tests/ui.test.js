@@ -6160,6 +6160,34 @@ test('many steps of one kind take one line: the one at work, a question always, 
   } finally { await endPlayed(); }
 });
 
+test('work that stopped because DROPs was closed ends like every other job: what happened, what is left, one button', async () => {
+  await playedChat('ui-cut-off');
+  try {
+    await win.evaluate(() => {
+      const v = currentView(), c = document.createElement('canvas'); c.width = 1280; c.height = 720; c.getContext('2d').fillRect(0, 0, 1280, 720);
+      const t = { id: 'cut0', name: 'browser', input: { action: 'screenshot', label: 'Road' } };
+      ev('block-start', { index: 0, blockType: 'tool_use', ...t }); ev('tool-start', t); ev('tool-end', { id: t.id, ok: true, output: 'ok', screenshotLabel: 'Road', images: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: c.toDataURL('image/png').split(',')[1] } }] });
+      v.busy = false; setWorking(v, false); place(v, noticeEl('info', 'Stopped by you'));
+      v.data.turns.at(-1).files = { 'a.js': {}, 'b.js': {} };
+      v.data.todos = [{ content: 'Lay the road', status: 'completed' }, { content: 'Plant the trees', status: 'in_progress' }, { content: 'Light the lamps', status: 'pending' }];
+      v.data.activeRun = { status: 'running', userText: 'Continue the work that stopped, and finish it.', completedTools: Array.from({ length: 165 }, () => ({ name: 'browser', ok: true })) };
+      showCurrent();
+    });
+    const card = win.locator('.result-card:visible'); await card.locator('.rc-view img.on').waitFor({ timeout: 8000 });
+    await win.evaluate(() => { showCurrent(); showCurrent(); }); assert.equal(await card.count(), 1, 'one card, however often the chat is drawn');
+    const text = (await card.innerText()).replace(/\s+/g, ' ');
+    assert.match(text, /DROPs closed before the work was done Interrupted\. Still to do: Plant the trees, and 1 more step 2 files changed 165 steps done Continue$/);
+    const all = await win.locator('.thread:visible').innerText(); assert.doesNotMatch(all, /mid-turn|tool steps|Stopped by you/, 'said once, in plain words, and not as the act of the user');
+    assert.equal(await win.locator('.crash-recovery-banner').count(), 0);
+    if (process.env.DROPS_SHOT) await win.screenshot({ path: process.env.DROPS_SHOT });
+    const sent = await win.evaluate(() => { const was = window.doSend, v = currentView(); let got = null; window.doSend = (_, t) => { got = t; }; try { v.el.querySelector('.is-interrupted .rc-action').click(); } finally { window.doSend = was; } return got; });
+    assert.equal(sent, 'Continue and finish the remaining tasks in the execution plan.');
+    // Also when the user writes something else instead: the next turn ends it, and it never comes back.
+    await win.evaluate(() => { const v = currentView(); v.data.messages.push({ role: 'user', content: 'Go on' }); v.data.turns.push({ msgIndex: v.data.messages.length - 1, files: {} }); appendUser(v, 'Go on', null); ev('turn-start', { turnIndex: 1 }); ev('status', { busy: true }); ev('status', { busy: false }); ev('done', {}); showCurrent(); });
+    assert.equal(await win.locator('.result-card.is-interrupted').count(), 0);
+  } finally { await endPlayed(); }
+});
+
 test('the live panel can be dragged wide while work goes on, and the chat keeps its room', async () => {
   await playedChat('ui-live-wide');
   try {

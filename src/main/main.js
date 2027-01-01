@@ -1261,19 +1261,6 @@ handle('session:revokeSpec', (sessionId) => {
   store.saveSession(d);
   return { ok: true };
 });
-handle('session:clearActiveRun', (sessionId) => {
-  const s = agents.get(sessionId);
-  if (s) {
-    s.data.activeRun = null;
-    s.save();
-    return { ok: true };
-  }
-  const d = store.loadSession(sessionId);
-  if (!d) return { ok: false };
-  d.activeRun = null;
-  store.saveSession(d);
-  return { ok: true };
-});
 handle('theme:set', (mode) => {
   const valid = ['system', 'light', 'dark'].includes(mode) ? mode : 'dark';
   store.setSettings({ theme: valid });

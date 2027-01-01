@@ -1050,6 +1050,7 @@ const RESULT_TEXT = {
   failed: ['Failed', 'ব্যর্থ হয়েছে', 'Do not use this yet.', 'এখনই ব্যবহার করবেন না।', 'A check still fails', 'একটি যাচাই এখনও ব্যর্থ'],
   unfinished: ['Not finished', 'শেষ হয়নি', '', '', 'Part of the work is missing', 'কাজের কিছু অংশ বাকি আছে'],
   stopped: ['Stopped', 'থামানো হয়েছে', 'The work may be half done.', 'কাজটি অর্ধেক হয়ে থাকতে পারে।', 'Stopped before the end', 'শেষ হওয়ার আগে থামানো হয়েছে'],
+  interrupted: ['Interrupted', 'মাঝপথে থেমেছে', 'What was done is kept.', 'যতটুকু হয়েছে তা আছে।', 'DROPs closed before the work was done', 'কাজ শেষ হওয়ার আগে DROPs বন্ধ হয়ে গেছে'],
 };
 function resultAction(v, r, say) {
   const failed = (r.checks || []).find((c) => !c.ok);
@@ -1059,7 +1060,7 @@ function resultAction(v, r, say) {
         : 'Something still fails in the last change. Find the cause, fix it, and check it again.' };
   }
   if (r.state === 'untested') return { label: say('Test it now', 'এখন পরীক্ষা করুন'), prompt: 'Test what you changed in the last answer, fix what fails, and tell me what you ran.' };
-  if (r.state === 'stopped' || r.state === 'unfinished') {
+  if (r.state === 'stopped' || r.state === 'unfinished' || r.state === 'interrupted') {
     return { label: say('Continue', 'চালিয়ে যান'), prompt: r.left ? 'Continue and finish the remaining tasks in the execution plan.' : 'Continue the work that stopped, and finish it.' };
   }
   return null;
@@ -1085,6 +1086,7 @@ function resultCard(v, r, box = null, live = false) {
     li.append(...content);
     list.appendChild(li);
   };
+  if (r.steps) line('ok', [h('span', '', say(`${r.steps} step${r.steps === 1 ? '' : 's'} done`, `${r.steps}টি ধাপ হয়েছে`))]);
   // What failed is said in full. What passed is one line; the list behind it is there for who wants it.
   const checks = r.checks || [], passed = checks.filter((c) => c.ok), unlisted = r.moreChecks || 0;
   const KIND = { Tests: 'টেস্ট', 'Type check': 'টাইপ যাচাই', Lint: 'লিন্ট', Build: 'বিল্ড', 'Quick script': 'ছোট স্ক্রিপ্ট', Command: 'কমান্ড' };

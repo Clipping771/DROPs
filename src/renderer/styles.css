@@ -7775,30 +7775,6 @@ body:not(.is-home) #body.browser-wide .chat {
   font-size: 12px !important;
   padding: 2px 7px !important;
 }
-.crash-recovery-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
-  border-radius: var(--r-card);
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  background: rgba(245, 158, 11, 0.08);
-  font-size: 12.5px;
-}
-.crb-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.crb-acts {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
 .ghost-predict-card {
   border-radius: var(--r-card);
   border: 1px solid var(--hairline);
