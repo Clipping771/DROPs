@@ -270,3 +270,42 @@ test('code sent under another name reaches the code tool, and nothing else is re
   for (const same of [{ code: 'a', command: 'b' }, { command: 'a', script: 'b' }, { user_prompt: 'x' }, {}]) assert.deepEqual(codeName(tool, same), same);
   assert.deepEqual(codeName({ inputSchema: { properties: { path: {} } } }, { command: 'a' }), { command: 'a' });
 });
+
+const BLENDER = ['C:/Program Files/Blender Foundation/Blender 5.3/blender.exe', '/Applications/Blender.app/Contents/MacOS/Blender'].find((f) => require('node:fs').existsSync(f));
+test('in a real Blender: whole things stand on the ground, turned, in few meshes, pulled-off parts go back, and a new ground takes them along', { skip: BLENDER ? false : 'no Blender here', timeout: 90000 }, (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-kit-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'drops_kit.py'), kit);
+  fs.writeFileSync(path.join(dir, 'run.py'), `import sys, os, bpy, json
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import drops_kit as kit
+bpy.ops.wm.read_factory_settings(use_empty=True); R = {}
+ground = lambda h: kit.land('Land', (40, 40), hills=h, into='01_TERRAIN'); ground(.6)
+def gap(n): lo, hi, _ = kit.size(kit._named(n)); o = kit._foot(kit._head(kit._named(n)[0])); return round(lo[2] - kit.drop('Ground', o.x, o.y), 2)
+kit.house('H', 6, 4, 2.6, 1.3, at=(9, 7, 0), turn=90); lo, hi, s = kit.size(kit._named('H')); R['house'] = [gap('H'), round(s[1] - s[0], 1), round((lo[0] + hi[0]) / 2), round((lo[1] + hi[1]) / 2)]
+kit.cart('C', at=(-9, 5, 0)); bpy.data.objects['C_Rails'].location.z += .6; R['mend'] = [kit.mend('C_Bed'), kit.mend('C')]
+for i in range(9): kit.tree(f'T_{i}', height=5, at=(-16 + i * 4, -9, 0), width=.8, seed=i)
+R['meshes'] = len([m for m in bpy.data.meshes if m.name.startswith('T_')]); R['tree'] = [gap('T_8'), round(float(kit.size(kit._named('T_8'))[2][0]), 1)]
+ground(3); R['after'] = [gap('H'), gap('C'), gap('T_8')]
+kit.wipe(['C', 'C_Bed']); kit.box('Stone', (.3, .3, .3), (0, 0, 1)); kit.palm('P', 8, at=(3, 3, 0)); [kit.place(o.name, o.location.x, o.location.y) for o in list(bpy.data.objects) if o.name.startswith('P') and o.type == 'MESH']; R['loop'] = kit.mend('P')
+for q in (lambda: kit.view('reference.jpg', (0, -9, 2), (0, 0, 1)), lambda: kit.view('Art/wish.png', (0, -9, 2), (0, 0, 1), like='Art/wish.jpg')):
+    try: q(); R['over'] = 'written'
+    except ValueError as e: R['over'] = R.get('over', '') + str(e)[:40]
+R['shot'] = [os.path.basename(kit._shot(q)) for q in ('Art/village_cam', 'a.jpg', 'refined.png')]; 
+try: kit.box('M', (1, 1, 1), material='Mud')
+except ValueError as e: R['stuff'] = str(e)
+R['said'] = kit.scatter('Stone', 'S', 5, (0, 60, 9, 70)); R['list'] = [l for _, l in kit._stands()]
+print('RESULT ' + json.dumps(R))
+`);
+  const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
+  const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800));
+  const R = JSON.parse(line[1]), near = (a, b, d = 0.13) => assert.ok(Math.abs(a - b) <= d, `${a} is not ${b}`);
+  near(R.house[0], 0); assert.ok(R.house[1] > 1, 'turned: now longer along Y'); near(R.house[2], 9, 1); near(R.house[3], 7, 1);
+  assert.match(R.mend[0], /^1 parts/); assert.match(R.mend[1], /already sits right/);
+  assert.equal(R.meshes, 15, 'five trees of three meshes, the others share them'); near(R.tree[0], 0); near(R.tree[1], 4, 1);
+  for (const g of R.after) near(g, 0);
+  assert.match(R.loop, /already sits right/, 'placing every part by its name keeps the thing together');
+  assert.doesNotMatch(R.over, /written/); assert.match(R.over, /^reference\.jpg is the picture[\s\S]*Art\/wish\.png/); assert.deepEqual(R.shot, ['village_cam.png', 'a.png', 'refined.png']);
+  assert.match(R.stuff, /no material 'Mud' yet[\s\S]*kit\.photo/);
+  assert.match(R.said, /No ground at/); assert.ok(R.list.some((l) => /H at \(9\.0, 7\.0\)/.test(l)), R.list.join(' | '));
+});

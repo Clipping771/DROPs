@@ -107,8 +107,15 @@ def shade(o, angle=30):
     if angle: m.set_sharp_from_angle(angle=math.radians(angle))
     m.update(); return o
 
+def _stuff(m):
+    # A material by its name; the name of a surface that free_asset saved is made into one on the spot.
+    if not isinstance(m, str): return m
+    if bpy.data.materials.get(m): return bpy.data.materials[m]
+    if os.path.isdir(_lib(m)): return photo(m, m)
+    have = [d for q in ('Assets/FreeAssets', 'assets') if HOME and os.path.isdir(os.path.join(HOME, q)) for d in sorted(os.listdir(os.path.join(HOME, q)))]
+    raise ValueError(f"There is no material {m!r} yet. Make it first: kit.photo({m!r}, folder, metres=2, tint=(r, g, b)){' with one of these folders: ' + ', '.join(have[:30]) if have else ', or kit.surface(name, colour)'}. Materials: {[x.name for x in bpy.data.materials][:20]}")
 def paint(o, material):
-    material = bpy.data.materials[material] if isinstance(material, str) else material
+    material = _stuff(material)
     for x in _objs(o) if not hasattr(o, 'data') else [o]: x.data.materials.clear(); x.data.materials.append(material)
     return o
 
@@ -341,6 +348,8 @@ def cart(name, at=(0, 0, 0), length=2.2, width=1.2, wheel_size=1.2, material=Non
     return made
 def palm(name, height=12, at=(0, 0, 0), lean=1.5, turn=0, fronds=25, length=3.6, nuts=6, seed=1, bark=None, leaf=None, nut=None, into='Model'):
     """A coconut palm: a curved ringed trunk and a crown of feathered leaves that hang. lean = how far the top stands beside the foot, another seed = another tree. Three objects: name, name_Leaves, name_Nuts."""
+    twin_ = _grown(name, f'palm {abs(lean) > 2.2}', height, height, at, turn, into, seed)
+    if twin_: return twin_
     rng = np.random.default_rng(seed); r = lambda a, b: float(rng.uniform(a, b)); t0 = math.radians(turn); q = lambda t: Vector((lean * t ** 1.7 * math.cos(t0), lean * t ** 1.7 * math.sin(t0), height * t))
     n = max(24, int(height * 5)); rings = []
     for i in range(n + 1):
@@ -367,7 +376,7 @@ def palm(name, height=12, at=(0, 0, 0), lean=1.5, turn=0, fronds=25, length=3.6,
             w += [c + Vector((0.11 * math.sin(math.pi * j / v) * math.cos(2 * math.pi * e / u), 0.11 * math.sin(math.pi * j / v) * math.sin(2 * math.pi * e / u), 0.14 * math.cos(math.pi * j / v))) for j in range(v + 1) for e in range(u)]; g += [[z + j * u + e, z + (j + 1) * u + e, z + (j + 1) * u + (e + 1) % u, z + j * u + (e + 1) % u] for j in range(v) for e in range(u)]
         parts.append(mesh(name + '_Nuts', w, g, at, smooth=80, into=into, material=nut))
     for o in parts[1:]: hang(o, trunk)
-    return parts
+    trunk['drops_grown'] = [f'palm {abs(lean) > 2.2}', str(height), str(height)]; return parts
 
 def _soft(limb, steps=4):
     # A flowing line through the stations instead of straight pieces with corners.
@@ -481,7 +490,7 @@ def _outline(b, w, line, axis, side):
     return lambda x, y, z, nx, ny, nz: inside((x, y, z)[u], (x, y, z)[v]) and abs((nx, ny, nz)[h]) > 0.05 and (side == 'both' or ((nx, ny, nz)[h] > 0) == (side == '+'))
 def region(o, where, material, sink=0.0, frame=0.0, axis='Y', side='both'):
     """Give a part of ONE skin another material: windows in a cabin, a stripe, a sole. where = outline [(a, b), ...] in world metres seen along axis (Y: (x, z), X: (y, z), Z: (x, y)), cut in with clean edges on side '+', '-' or 'both'; or a function (x, y, z, nx, ny, nz) -> True that picks whole faces. frame leaves a border of the old material, sink pushes the area inwards (0.004 looks like glass set in a frame)."""
-    m = o.data; w = _world(o); r = w.to_3x3(); material = bpy.data.materials[material] if isinstance(material, str) else material
+    m = o.data; w = _world(o); r = w.to_3x3(); material = _stuff(material)
     if material.name not in m.materials: m.materials.append(material)
     k = m.materials.find(material.name); b = bmesh.new(); b.from_mesh(m)
     if not callable(where): where = _outline(b, w, where, axis, side)
@@ -632,6 +641,7 @@ def place(name, x, y, turn=None, ground='Ground', sink=0.0):
     """Moves one whole built thing (a house, hut, cart, palm by its name) so that its foot stands on the ground at x, y; turn = degrees it is turned further. Parts go along: never add to the location of single parts."""
     obs = _named(name)
     if not obs: raise ValueError(f'There is nothing called {name}')
+    if all(o.parent for o in obs): top = _head(obs[0]); obs = [top, *top.children_recursive]  # a single part named in a loop: the whole thing goes, never the part alone
     heads = [o for o in obs if o.parent not in obs]; lo, hi, s = size(obs); main = heads[0]; at = _foot(main); c = Vector((at.x, at.y, lo[2])) if len(heads) == 1 or main.get('drops_foot') else Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
     mine = {o.name for o in obs}; there = not isinstance(ground, str) or bpy.data.collections.get(ground) or bpy.data.objects.get(ground) or ground == 'Ground' and any(o.get('drops_ground') for o in bpy.data.objects); under = [o for o in (_objs(ground) if there else []) if o.name not in mine]; z = drop(under, x, y, sink) if under else None
     m = Matrix.Translation((x, y, c.z if z is None else z)) @ Matrix.Rotation(math.radians(turn or 0), 4, 'Z') @ Matrix.Translation(-c)
@@ -707,12 +717,28 @@ def photo(name, folder, metres=2.0, tint=None):
     if 'clear' in pic: t.links.new(pic['clear'], s.inputs['Alpha'])
     i = bpy.data.images.load(got['colour'], check_existing=True); k = i.copy(); k.scale(1, 1); m.diffuse_color = (*[max(0.0, v) ** 2.2 for v in k.pixels[:3]], 1); bpy.data.images.remove(k)
     return m
+def _grown(name, sort, height, width, at, turn, into, seed):
+    # A wood of single trees filled the memory and took minutes: after five of a sort the next ones share their meshes, turned and sized differently.
+    wipe(name, *[o.name for o in bpy.data.objects if o.name.startswith(name + '_')])
+    like = [o for o in bpy.data.objects if o.get('drops_grown') and o['drops_grown'][0] == sort and 0.55 < height / float(o['drops_grown'][1]) < 1.8]
+    if len(like) < 5: return None
+    old = like[int(seed) % len(like)]; h, w = float(old['drops_grown'][1]), float(old['drops_grown'][2]); made = []
+    for o in [old, *old.children]:
+        q = o.copy(); q.name = name + o.name[len(old.name):]; _coll(into).objects.link(q); made.append(q)
+        for key in ('drops_grown', 'drops_made'):
+            if key in q: del q[key]
+        if o is not old: q.parent = made[0]; q.matrix_parent_inverse = o.matrix_parent_inverse.copy()
+    made[0].matrix_basis = Matrix.Translation(_v(at)) @ Matrix.Rotation(math.radians(turn + seed * 137.5), 4, 'Z') @ Matrix.Diagonal((width / w, width / w, height / h, 1)); bpy.context.view_layer.update(); return made
 def tree(name, height=6, at=(0, 0, 0), width=None, trunk=0.28, seed=1, colour=(0.035, 0.085, 0.012), bark=None, into='Model'):
-    """A leafy tree with a thick round crown (mango, shade tree, jungle edge). width = of the crown, trunk = share of the height without leaves: trunk=0.02 and height=1.5 makes a bush. Another seed is another tree. Copies for a wood far away: kit.scatter(name, ...). Two objects more: name_Leaves, name_Core."""
-    rng = np.random.default_rng(seed); R = lambda a, b: float(rng.uniform(a, b)); width = width or height * 0.85; low = height * trunk; rx = width / 2; rz = (height - low) / 2; mid = Vector((0, 0, low + rz)); wipe(name + '_Leaves', name + '_Core'); balls = [(mid, min(rx, rz) * 0.8)]
+    """A leafy tree with a thick round crown (mango, shade tree, jungle edge). width = of the crown, trunk = share of the height without leaves: trunk=0.02 and height=1.5 makes a bush. Another seed is another tree. Many trees are fine: after five of a sort the next share their meshes. A wood far away: kit.scatter(name, ...). Two objects more: name_Leaves, name_Core."""
+    rng = np.random.default_rng(seed); R = lambda a, b: float(rng.uniform(a, b)); width = width or height * 0.85
+    if height > 2.5 and width < height * 0.25: print(f'{name}: a crown {width} m wide on {height} m would be a pole, so width was taken as a share of the height: {width * height if width > 0.3 else height * 0.85:.1f} m'); width = width * height if width > 0.3 else height * 0.85
+    sort = f"{'bush' if trunk < 0.1 else 'tree'} {tuple(round(c, 3) for c in colour)}"; twin_ = _grown(name, sort, height, width, at, 0, into, seed)
+    if twin_: return twin_
+    low = height * trunk; rx = width / 2; rz = (height - low) / 2; mid = Vector((0, 0, low + rz)); wipe(name + '_Leaves', name + '_Core'); balls = [(mid, min(rx, rz) * 0.8)]
     for i in range(15):
         a = i * 2.39996; u = 1 - 1.75 * (i + 0.5) / 15; q = math.sqrt(1 - u * u); b = min(rx, rz) * R(0.34, 0.5); balls.append((mid + Vector((math.cos(a) * q * (rx - b), math.sin(a) * q * (rx - b), u * (rz - b))), b))
-    bark = bark or surface('Tree_bark', (0.10, 0.075, 0.05), roughness=0.95, wear=0.3, bumps=0.7); leaf = surface(f'{name}_leaf', colour, roughness=0.75, wear=0.5, bumps=0.1, px=256); dark = bpy.data.materials.get('Tree_dark_leaf') or surface('Tree_dark_leaf', (0.014, 0.034, 0.006), roughness=1.0, px=64)
+    bark = bark or surface('Tree_bark', (0.10, 0.075, 0.05), roughness=0.95, wear=0.3, bumps=0.7); leaf = bpy.data.materials.get('Leaf_' + '_'.join(str(round(c * 1000)) for c in colour)) or surface('Leaf_' + '_'.join(str(round(c * 1000)) for c in colour), colour, roughness=0.75, wear=0.5, bumps=0.1, px=256); dark = bpy.data.materials.get('Tree_dark_leaf') or surface('Tree_dark_leaf', (0.014, 0.034, 0.006), roughness=1.0, px=64)
     w = max(0.03, height * 0.028); rings = []
     for i in range(9): t = i / 8; c = (R(-1, 1) * w * t, R(-1, 1) * w * t, (low + rz) * t); g = w * (1 + 0.9 * math.exp(-t * 9) - 0.45 * t); rings.append([(c[0] + g * math.cos(a), c[1] + g * math.sin(a), c[2]) for a in (2 * math.pi * j / 10 for j in range(10))])
     limbs = [loft(name, rings, at, subdiv=0, smooth=60, into=into, material=bark)]
@@ -729,7 +755,7 @@ def tree(name, height=6, at=(0, 0, 0), width=None, trunk=0.28, seed=1, colour=(0
             pts += [tuple(p - t * l), tuple(p + v * l * 0.42 + n * l * 0.12), tuple(p + t * l), tuple(p - v * l * 0.42 + n * l * 0.12)]; faces.append((z, z + 3, z + 2, z + 1)); o_ = (d * 0.75 + (p - mid).normalized() * 0.5 + Vector((0, 0, 0.25))).normalized(); nor += [tuple(o_)] * 4
     def add(nm, me, mat): o = bpy.data.objects.new(nm, me); _coll(into).objects.link(o); o.location = _v(at); paint(o, mat); hang(o, limbs[0]); return o
     m = bpy.data.meshes.new(name + '_Leaves'); m.from_pydata(pts, [], faces); m.update(); o = add(name + '_Leaves', m, leaf); unwrap(o); _soft_light(m, nor)
-    m = bpy.data.meshes.new(name + '_Core'); core.to_mesh(m); core.free(); unwrap(add(name + '_Core', m, dark)); limbs += [bpy.data.objects[name + '_Leaves'], bpy.data.objects[name + '_Core']]
+    m = bpy.data.meshes.new(name + '_Core'); core.to_mesh(m); core.free(); unwrap(add(name + '_Core', m, dark)); limbs += [bpy.data.objects[name + '_Leaves'], bpy.data.objects[name + '_Core']]; limbs[0]['drops_grown'] = [sort, str(height), str(width)]
     bpy.context.view_layer.update(); return limbs
 def _soft_light(m, normals):
     # Leaves and blades take the light of the whole crown or meadow: each by its own flat face they flicker black and white.
@@ -950,12 +976,12 @@ def _show():
     return True
 def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), ground=(0.32, 0.31, 0.3)):
     """Camera, three lights, ground and world for this model, then a rendered picture at path. view = direction the camera looks from. Only made once, run again freely."""
-    c, sc = _studio(what, view, fill, res, ground)
+    shot = _shot(path); c, sc = _studio(what, view, fill, res, ground)
     inside = set(_objs(what)); keep = {o: o.hide_render for o in bpy.data.objects}
     for o in bpy.data.objects:
         if o.type in {'MESH', 'CURVE', 'SURFACE', 'FONT', 'META', 'LIGHT'} and o not in inside and o.name not in c.objects: o.hide_render = True
     ids = [e.identifier for e in type(sc.render).bl_rna.properties['engine'].enum_items]; sc.render.engine = next((e for e in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT') if e in ids), sc.render.engine)
-    sc.view_settings.exposure = 0; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = _path(path); os.makedirs(os.path.dirname(sc.render.filepath), exist_ok=True); bpy.context.view_layer.update()
+    sc.view_settings.exposure = 0; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = shot; os.makedirs(os.path.dirname(sc.render.filepath), exist_ok=True); bpy.context.view_layer.update()
     try: bpy.ops.render.render(write_still=True)
     finally:
         for o, h in keep.items(): o.hide_render = h
@@ -1003,7 +1029,7 @@ def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None
         now = _tops(made); n = 0
         for o in bpy.context.scene.objects:
             if o.parent or o.type not in {'MESH', 'EMPTY'} or o.get('drops_ground'): continue
-            p = o.matrix_basis.translation; a, b = drop(before, p.x, p.y), drop(now, p.x, p.y)
+            p = _foot(o); a, b = drop(before, p.x, p.y), drop(now, p.x, p.y)
             if a is not None and b is not None: o.location.z += b - a; n += 1
         bpy.context.view_layer.update(); print(f'{n} things went along with the new ground')
     return made
@@ -1093,15 +1119,20 @@ def daylight(sky=None, height=28, turn=-50, strength=5.0, warm=0.45, sky_strengt
     return o
 def view(path, eye, target, lens=35, res=(1920, 1080), exposure=0.0, samples=48, like=None):
     """Renders the whole place as somebody standing there sees it: eye and target are points in metres (1.6 over the ground for a person). The camera stays as Scene_Camera. like = a picture to come close to (reference.jpg): the colours of both are compared place by place and the biggest differences are named."""
-    wipe('Studio'); sc = bpy.context.scene; cam = bpy.data.objects.get('Scene_Camera')
+    shot = _shot(path, like); wipe('Studio'); sc = bpy.context.scene; cam = bpy.data.objects.get('Scene_Camera')
     if not cam: cam = bpy.data.objects.new('Scene_Camera', bpy.data.cameras.new('Scene_Camera')); _coll('Light').objects.link(cam)
     cam.data.lens = lens; cam.data.clip_start = 0.05; cam.data.clip_end = 2000; cam.location = _v(eye); cam.rotation_euler = (_v(target) - _v(eye)).to_track_quat('-Z', 'Y').to_euler(); sc.camera = cam
     sc.render.resolution_x, sc.render.resolution_y = res; sc.render.resolution_percentage = 100; ids = [e.identifier for e in type(sc.render).bl_rna.properties['engine'].enum_items]; sc.render.engine = next((e for e in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT') if e in ids), sc.render.engine)
     if hasattr(sc, 'eevee'):
         for k, v in (('taa_render_samples', samples), ('use_raytracing', True), ('use_shadows', True)):
             if hasattr(sc.eevee, k): setattr(sc.eevee, k, v)
-    sc.view_settings.exposure = exposure; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = _path(path); os.makedirs(os.path.dirname(sc.render.filepath), exist_ok=True); bpy.context.view_layer.update(); bpy.ops.render.render(write_still=True)
+    sc.view_settings.exposure = exposure; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = shot; os.makedirs(os.path.dirname(sc.render.filepath), exist_ok=True); bpy.context.view_layer.update(); bpy.ops.render.render(write_still=True)
     said = f'{sc.render.filepath}\n{_shares(cam, res)}' + (_unlike(sc.render.filepath, _path(like)) if like else ''); print(said); return said
+def _shot(path, like=None):
+    # Where a picture may be written: always a .png, never over the picture that is to be matched.
+    stem = os.path.splitext(path)[0] if os.path.splitext(path)[1].lower() in ('.png', '.jpg', '.jpeg', '.webp') else path; out = _path(stem + '.png')
+    if re.match(r'ref(?:erence)?(?:[_\s-]|\d|$)', os.path.basename(stem), re.I) or like and os.path.normcase(os.path.splitext(_path(like))[0]) == os.path.normcase(os.path.splitext(out)[0]): raise ValueError(f"{path} is the picture to come close to and is never written over. The first argument is the new picture: kit.view('Art/scene.png', eye, target, like='reference.jpg')")
+    return out
 def _unlike(mine, other):
     """Where the picture differs from the wanted one: both as 3 x 4 fields, in words and numbers."""
     import colorsys
@@ -1281,12 +1312,11 @@ def _stands():
         for c in o.bound_box:
             v = w @ Vector(c)
             for i in range(3): q['lo'][i] = min(q['lo'][i], v[i]); q['hi'][i] = max(q['hi'][i], v[i])
-    land = [o for o in bpy.context.scene.objects if o.get('drops_ground')]; key = tuple((o.name, len(o.data.vertices), tuple(o.matrix_basis.translation)) for o in land)
-    if land and _GROUND.get('key') != key: _GROUND.update(key=key, trees=_tops(land))
+    land = _floor()
     for n, q in things.items():
         lo, hi = q['lo'], q['hi']; q['off'] = None
         if land and not q['ground'] and q['kind'] not in ('grass', 'scatter'):
-            z = drop(_GROUND['trees'], (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2); q['off'] = None if z is None else round(lo[2] - z, 2)
+            z = drop(land, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2); q['off'] = None if z is None else round(lo[2] - z, 2)
         stem = re.sub(r'[_\s.]*(?:\d+|[A-Z])$', '', n) if q['kind'] not in ('grass', 'scatter', 'land') else n; same.setdefault((q['where'], stem, q['kind']), []).append((n, q))
     out = []; f = lambda v: f'{v:.1f}'.replace('-0.0', '0.0')
     for (where, stem, kind), l in sorted(same.items()):
@@ -1304,6 +1334,11 @@ def _stands():
     used = sorted({s_.material.name for o in sc.objects if o.type == 'MESH' for s_ in o.material_slots if s_.material}); out.append(('~materials', f"Materials in use: {', '.join(used[:40])}"))
     return out
 _GROUND = {}
+def _floor():
+    # The ground made by kit.land as search trees, worked out again only when it has changed.
+    land = [o for o in bpy.context.scene.objects if o.get('drops_ground')]; key = tuple((o.name, o.as_pointer(), len(o.data.vertices), tuple(o.matrix_basis.translation)) for o in land)
+    if _GROUND.get('key') != key: _GROUND.update(key=key, trees=_tops(land) if land else [])
+    return _GROUND['trees']
 def _marks(fn, sort):
     import functools, inspect
     @functools.wraps(fn)
@@ -1312,6 +1347,11 @@ def _marks(fn, sort):
         for o in bpy.data.objects:
             if o.as_pointer() not in before or isinstance(name, str) and (o.name == name or o.name.startswith(name + '_') and o.get('drops_made') is None): o['drops_made'] = str(name); o['drops_sort'] = sort
             if o.get('drops_made') == str(name) and not o.parent and at is not None: o['drops_foot'] = list(_world(o).inverted() @ _v(at))
+        if sort in ('house', 'hut', 'cart', 'palm', 'tree', 'person', 'hen', 'model') and at is not None and _v(at).z == 0 and _floor():
+            z = drop(_floor(), _v(at).x, _v(at).y)  # a height of 0 means: on the ground there
+            for o in bpy.data.objects if z else ():
+                if o.get('drops_made') == str(name) and not o.parent: o.location.z += z - (0.04 if sort in ('palm', 'tree') else 0)
+            bpy.context.view_layer.update()
         return out
     return call
 for _n, _s in dict(house='house', hut='hut', cart='cart', wheel='wheel', palm='palm', tree='tree', person='person', chicken='hen', land='land', grass='grass', scatter='scatter', asset='model').items(): globals()[_n] = _marks(globals()[_n], _s)
