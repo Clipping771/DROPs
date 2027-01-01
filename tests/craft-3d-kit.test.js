@@ -73,3 +73,80 @@ test('craft-3d-kit exports collision() helper and save(..., fbx=...) with Unity 
   assert.match(kit, /def save\(blend=None, glb=None, collection=None, fbx=None\):/);
   assert.match(kit, /bpy\.ops\.export_scene\.fbx\(.*axis_forward='-Z'.*axis_up='Y'.*bake_space_transform=True/);
 });
+
+test('craft-3d-kit photo() tells the pictures of a downloaded surface apart, and says what is missing', (t) => {
+  if (spawnSync('python', ['--version']).status !== 0) return t.skip('no python');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-maps-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'mud')); fs.mkdirSync(path.join(dir, 'plant/textures'), { recursive: true }); fs.mkdirSync(path.join(dir, 'empty'));
+  for (const f of ['mud/mud_diff_2k.jpg', 'mud/mud_nor_gl_2k.jpg', 'mud/mud_arm_2k.jpg', 'mud/mud_disp_2k.jpg', 'mud/mud_diff_2k.jpg.meta', 'plant/plant_1k.fbx', 'plant/textures/plant_diff_1k.jpg', 'plant/textures/plant_opacity_1k.png', 'plant/textures/plant_rough_1k.exr']) fs.writeFileSync(path.join(dir, f), '');
+  const py = `
+import sys, types
+mathutils = types.ModuleType('mathutils')
+mathutils.Vector = mathutils.Matrix = mathutils.Euler = object
+sys.modules['mathutils'] = mathutils
+for m in ('bpy', 'bmesh', 'numpy'): sys.modules[m] = types.ModuleType(m)
+ns = {}
+exec(compile(${JSON.stringify(kit)}, 'drops_kit', 'exec'), ns)
+import os, json
+base = ${JSON.stringify(dir)}
+out = {k: {a: os.path.basename(b) for a, b in ns['_maps'](os.path.join(base, k)).items()} for k in ('mud', 'plant')}
+for k in ('empty', 'nowhere'):
+    try: ns['_maps'](os.path.join(base, k))
+    except ValueError as e: out[k] = str(e)
+print(json.dumps(out))
+`;
+  const r = spawnSync('python', ['-'], { input: py, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const got = JSON.parse(r.stdout);
+  assert.deepEqual(got.mud, { colour: 'mud_diff_2k.jpg', normal: 'mud_nor_gl_2k.jpg', arm: 'mud_arm_2k.jpg' });
+  assert.deepEqual(got.plant, { colour: 'plant_diff_1k.jpg', rough: 'plant_rough_1k.exr', clear: 'plant_opacity_1k.png' });
+  assert.match(got.empty, /No colour picture/); assert.match(got.nowhere, /There is no folder/);
+});
+
+test('the notes for Blender name the tools for downloaded surfaces and models', () => {
+  const { KIT } = require('../src/main/craft-3d');
+  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
+});
+
+test('a step that builds by hand what the kit has is told so, each tool once, and never when the kit is used', () => {
+  const { kitNote } = require('../src/main/craft-3d'), run = {};
+  // From the real run of 2027-01-01: 16 wall pieces by hand, without UVs.
+  const walls = 'def box(n):\n me.from_pydata(v,[],f)\nbox("Front_Wall_seg0")', material = 't = nt.nodes.new("ShaderNodeTexImage") # FreeAssets/worn_plaster_wall';
+  assert.match(kitNote(run, walls), /kit\.wall\(/);
+  assert.equal(kitNote(run, walls), '');
+  assert.match(kitNote(run, material), /kit\.photo\(/);
+  assert.equal(kitNote({}, `import drops_kit as kit\nkit.wall("Wall", 6, 2.6)\n${walls}`), '');
+  assert.equal(kitNote({}, 'print(len(bpy.data.objects))'), '');
+  assert.equal(kitNote({}, undefined), '');
+});
+
+test('craft-3d-kit wall(): a wall with openings is one closed solid, and an opening outside the wall is refused', (t) => {
+  if (spawnSync('python', ['--version']).status !== 0) return t.skip('no python');
+  const py = `
+import sys, types
+mathutils = types.ModuleType('mathutils')
+mathutils.Vector = mathutils.Matrix = mathutils.Euler = object
+sys.modules['mathutils'] = mathutils
+for m in ('bpy', 'bmesh', 'numpy'): sys.modules[m] = types.ModuleType(m)
+ns = {}
+exec(compile(${JSON.stringify(kit)}, 'drops_kit', 'exec'), ns)
+ns['mesh'] = lambda name, points, faces, at=(0, 0, 0), **k: (points, faces)
+from collections import Counter
+for rough in (0, .03):
+    for gable in (0, .6):
+        pts, faces = ns['wall']('W', 6, 2.6, openings=[(0, 0, .9, 2), (2, 1, .6, .6)], gable=gable, rough=rough)
+        at = [tuple(round(c, 6) for c in p) for p in pts]; edges = Counter()
+        for f in faces:
+            q = [at[i] for i in f]; q = [a for i, a in enumerate(q) if a != q[i - 1]]
+            if len(q) > 2:
+                for a, b in zip(q, q[1:] + q[:1]): edges[frozenset((a, b))] += 1
+        assert all(n == 2 for n in edges.values()), (rough, gable, [n for n in edges.values() if n != 2][:5])
+        assert abs(max(p[2] for p in pts) - 2.6 - gable) < .05
+try: ns['wall']('W', 6, 2.6, openings=[(2.9, 1, .6, .6)]); raise SystemExit('not refused')
+except ValueError as e: assert 'does not lie inside' in str(e)
+print('OK')
+`;
+  const r = spawnSync('python', ['-'], { input: py, encoding: 'utf8' });
+  assert.match(r.stdout, /OK/, r.stderr);
+});
