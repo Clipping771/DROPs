@@ -240,12 +240,20 @@ def _boards(name, blocks, at=(0, 0, 0), **k):
         z = len(p); p += [tuple(c[i] + s[i] * d[i] / 2 for i in range(3)) for s in ((-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1))]
         f += [tuple(z + i for i in q) for q in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))]
     return mesh(name, p, f, at, **{'bevel': 0.004, **k})
-def house(name, length, width, height, ridge, at=(0, 0, 0), thick=0.3, doors=(('front', 0, 0.9, 2.0),), windows=(('front', 1.8, 1.0, 0.6, 0.6),), over=0.4, rough=0.02, wall_material=None, roof_material=None, wood_material=None, into='Model', slopes=2):
-    """A whole simple house, every part in its right place, standing on 'at': walls with real holes, door with frame, windows with frame and open shutters, rafters, ridge beam, wavy tin roof. length along X (the ridge), width along Y, height = top of the walls, ridge = highest point. Sides: 'front' (-Y), 'back', 'left' (-X), 'right'. doors = [(side, middle, width, height)], windows = [(side, middle, bottom, width, height)]; middle is measured along the wall from its centre. slopes=1: one slope, low (height) at the front, high (ridge) at the back. To change anything call it again with other numbers, it replaces the old house: never mend its parts by hand."""
+def _turned(made, at, turn):
+    # Turns a finished thing around the point it stands on.
+    if not turn: return
+    m = Matrix.Translation(at) @ Matrix.Rotation(math.radians(turn), 4, 'Z') @ Matrix.Translation(-at)
+    for o in made:
+        if o.parent is None: o.matrix_basis = m @ o.matrix_basis
+    bpy.context.view_layer.update()
+def house(name, length, width, height, ridge, at=(0, 0, 0), thick=0.3, doors=(('front', 0, 0.9, 2.0),), windows=(('front', 1.8, 1.0, 0.6, 0.6),), over=0.4, rough=0.02, wall_material=None, roof_material=None, wood_material=None, into='Model', slopes=2, turn=0):
+    """A whole simple house, every part in its right place, standing on 'at': walls with real holes, door with frame, windows with frame and open shutters, rafters, ridge beam, wavy tin roof. length along X (the ridge), width along Y, height = top of the walls, ridge = highest point, turn = degrees the whole house is turned. Sides: 'front' (-Y), 'back', 'left' (-X), 'right'. doors = [(side, middle, width, height)], windows = [(side, middle, bottom, width, height)]; middle is measured along the wall from its centre. slopes=1: one slope, low (height) at the front, high (ridge) at the back. To change anything call it again with other numbers, it replaces the old house: never mend its parts by hand."""
     sides = {'front': ('X', 0, -1), 'back': ('X', 0, 1), 'left': ('Y', -1, 0), 'right': ('Y', 1, 0)}
     for o in list(doors) + list(windows):
         if o[0] not in sides: raise ValueError(f'{name}: side {o[0]!r}, use front, back, left or right')
-    if not height < ridge: raise ValueError(f'{name}: the ridge ({ridge}) must be higher than the walls ({height})')
+    if ridge <= 0: raise ValueError(f'{name}: the ridge ({ridge}) must be higher than the walls ({height})')
+    if ridge <= height: print(f'{name}: ridge {ridge} is lower than the walls ({height}), so it was taken as the height of the roof alone: ridge = {height + ridge:.2f}'); ridge += height
     wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); base = _v(at); one = slopes == 1; slope = (ridge - height) / (width if one else width / 2); ang = math.atan(slope); made = []; k = dict(into=into)
     wood = dict(k, material=wood_material)
     for side, (axis, sx, sy) in sides.items():
@@ -275,10 +283,12 @@ def house(name, length, width, height, ridge, at=(0, 0, 0), thick=0.3, doors=(('
         made.append(box(f'{name}_RidgeBeam', (length + over * 1.6, 0.09, 0.11), base + Vector((0, 0, ridge - 0.07)), **wood))
         made.append(tin(f'{name}_Roof', length + 2 * over, run + 0.04, top(run + 0.04) + 0.05, ridge + 0.05, base, material=roof_material, **k))
     for o in made[1:]: hang(o, made[0])
+    _turned(made, base, turn)
     return made
 def hut(name, across=3.5, height=1.8, top=3.4, at=(0, 0, 0), door=(0.8, 1.6), over=0.45, turn=0, wall_material=None, thatch_material=None, wood_material=None, into='Model'):
     """A round hut: mud wall with a real doorway (width, height) at the front (-Y, turned by 'turn' degrees), posts, and a roof of thatch in ragged layers of single bundles. height = top of the wall, top = tip of the roof. Give each hut its own name and a little other size: the name also changes its unevenness."""
     wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); R = across / 2; base = _v(at); seed = sum(map(ord, name)) % 97; rng = np.random.default_rng(seed); made = []; k = dict(into=into); turn_ = Matrix.Rotation(math.radians(turn), 3, 'Z')
+    if top <= height: print(f'{name}: top {top} is lower than the wall ({height}), so it was taken as the height of the roof alone: top = {height + top:.2f}'); top += height
     door = (min(door[0], across * 0.5), min(door[1], height - 0.12))
     w = wall(name + '_Wall', 2 * math.pi * R, height, 0.2, (0, 0, 0), 'X', [(0, 0, door[0], door[1])], rough=0.03, material=wall_material, **k)
     for v in w.data.vertices: a = v.co.x / R; d = R - 0.1 - v.co.y; v.co = turn_ @ Vector((d * math.sin(a), -d * math.cos(a), v.co.z))
@@ -317,8 +327,8 @@ def wheel(name, across=1.2, at=(0, 0, 0), spokes=12, thick=0.07, material=None, 
         made.append(box(f'{name}_Spoke_{i}', (l, 0.035, 0.05), _v(at) + c, rot=(0, -a, 0), bevel=0.008, material=material, into=into))
     for o in made[1:]: hang(o, made[0])
     return made
-def cart(name, at=(0, 0, 0), length=2.2, width=1.2, wheel_size=1.2, material=None, iron=None, into='Model'):
-    """An old two-wheeled ox cart: plank bed, rails with posts, axle, two spoked wheels, two long shafts to the front (+X) resting on a prop."""
+def cart(name, at=(0, 0, 0), length=2.2, width=1.2, wheel_size=1.2, material=None, iron=None, into='Model', turn=0):
+    """An old two-wheeled ox cart: plank bed, rails with posts, axle, two spoked wheels, two long shafts to the front (+X) resting on a prop. turn = degrees the whole cart is turned."""
     wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); b = _v(at); z = wheel_size / 2 + 0.14; k = dict(material=material, into=into); n = max(5, round(width / 0.15)); pw = width / n
     made = [_boards(name + '_Bed', [((length + 0.05 * _wobble(i, 1, 0, 3), pw - 0.008, 0.035), (0.02 * _wobble(i, 0, 0, 5), -width / 2 + pw * (i + 0.5), z + 0.1)) for i in range(n)] + [((0.09, width + 0.04, 0.08), (x, 0, z + 0.045)) for x in (-length * 0.4, 0, length * 0.4)], b, **k),
             _boards(name + '_Rails', [((0.05, 0.05, 0.42), (x, y, z + 0.31)) for x in (-length * 0.46, -length * 0.15, length * 0.15, length * 0.46) for y in (-width / 2 + 0.03, width / 2 - 0.03)] + [((length, 0.03, 0.09), (0, y, z + h)) for y in (-width / 2 + 0.03, width / 2 - 0.03) for h in (0.28, 0.46)], b, **k),
@@ -327,6 +337,7 @@ def cart(name, at=(0, 0, 0), length=2.2, width=1.2, wheel_size=1.2, material=Non
     made += [box(name + '_Yoke', (0.08, width + 0.1, 0.08), b + Vector((length * 0.5 + 1.8, 0, z + 0.06)), **k), box(name + '_Prop', (0.06, 0.06, z + 0.03), b + Vector((length * 0.5 + 1.5, width / 2 - 0.14, (z + 0.03) / 2 - 0.01)), rot=(0, 4, 0), **k)]
     for q, y in (('L', width / 2 + 0.16), ('R', -width / 2 - 0.16)): made.append(wheel(f'{name}_Wheel{q}', wheel_size, b + Vector((0, y, wheel_size / 2)), material=material, iron=iron, into=into)[0])
     for o in made[1:]: hang(o, made[0])
+    _turned(made, b, turn)
     return made
 def palm(name, height=12, at=(0, 0, 0), lean=1.5, turn=0, fronds=25, length=3.6, nuts=6, seed=1, bark=None, leaf=None, nut=None, into='Model'):
     """A coconut palm: a curved ringed trunk and a crown of feathered leaves that hang. lean = how far the top stands beside the foot, another seed = another tree. Three objects: name, name_Leaves, name_Nuts."""
