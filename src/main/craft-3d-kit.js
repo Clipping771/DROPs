@@ -389,7 +389,7 @@ def _soft(limb, steps=4):
         p, q, r, s = e[i - 1:i + 3]
         for t in np.arange(steps) / steps: c = 0.5 * (2 * q + (r - p) * t + (2 * p - 5 * q + 4 * r - s) * t * t + (3 * q - p - 3 * r + s) * t ** 3); c[3:] = np.maximum(c[3:], np.minimum(q, r)[3:] * 0.9); out.append(tuple(c))
     return out + [tuple(a[-1])]
-def body(name, limbs, at=(0, 0, 0), detail=0.006, faces=16000, soften=6, **k):
+def body(name, limbs, at=(0, 0, 0), detail=0.006, faces=16000, soften=6, apart=False, **k):
     """ONE skin around limbs that grow into each other (person, animal, plant, root, organic handle). limbs = lists of stations (x, y, z, r) or (x, y, z, r_side, r_depth), each limb a chain that starts INSIDE the part it grows from: torso, neck and head, arm to palm, every finger, leg, foot. More stations where the form swells (shoulder, calf, jaw). detail = smallest thing kept, in metres."""
     b = bmesh.new(); n = 20
     for i, limb in enumerate(limbs):
@@ -421,7 +421,7 @@ def body(name, limbs, at=(0, 0, 0), detail=0.006, faces=16000, soften=6, **k):
     b.free()
     if k.get('material'): paint(o, k['material'])
     shade(o, 60); unwrap(o)
-    if len(bits) > 1: print(f'{name}: {len(bits)} separate pieces. A limb does not start inside the part it should grow from.')
+    if len(bits) > 1 and not apart: print(f'{name}: {len(bits)} separate pieces. A limb does not start inside the part it should grow from.')
     return o
 def cover(o, name, where, thick=0.008, into=None, material=None, ease=0.004):
     """Clothing, armour, bark or fur shell that fits: copies the faces of a skin for which where(x, y, z) is True (world metres), moves them out by ease and gives them thickness. Make several with different where: shirt, trousers, boots, hair."""
@@ -817,7 +817,7 @@ def person(name, height=1.75, at=(0, 0, 0), turn=0, stride=0.3, skin=(0.055, 0.0
     top.matrix_basis = Matrix.Translation(_v(at)) @ Matrix.Rotation(math.radians(turn), 4, 'Z'); bpy.context.view_layer.update(); return made
 def chicken(name, at=(0, 0, 0), turn=0, size_=0.38, pecking=False, colour=(0.22, 0.08, 0.025), into='Model'):
     """A hen of size_ metres height, looking to -Y turned by 'turn' degrees; pecking=True has its head on the ground. Other colours and sizes make a flock."""
-    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g = size_ / 0.38; p = lambda *q: tuple(c * g for c in q); k = dict(into=into, faces=2500, detail=0.005 * g)
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g = size_ / 0.38; p = lambda *q: tuple(c * g for c in q); k = dict(into=into, faces=2500, detail=0.005 * g, apart=True)
     f, red, leg = [surface(n, c, roughness=0.9, wear=w, bumps=0.16, px=256) for n, c, w in ((f'{name}_feathers', colour, 0.55), ('Hen_red', (0.45, 0.02, 0.015), 0.15), ('Hen_legs', (0.45, 0.28, 0.06), 0.2))]
     head = (-0.235, 0.045) if pecking else (-0.13, 0.335); neck = [p(0, -0.1, 0.2, 0.05), p(0, -0.17, 0.13, 0.034), p(0, head[0], head[1] + 0.01, 0.026)] if pecking else [p(0, -0.08, 0.215, 0.058), p(0, -0.125, 0.28, 0.034), p(0, head[0], head[1], 0.027)]
     made = [body(name, [[p(0, -0.1, 0.195, 0.05, 0.058), p(0, -0.045, 0.18, 0.082, 0.088), p(0, 0.03, 0.182, 0.083, 0.086), p(0, 0.09, 0.205, 0.058, 0.066), p(0, 0.13, 0.235, 0.032, 0.045)], neck, [p(0, head[0] - 0.002, head[1] + 0.006, 0.024, 0.022), p(0, head[0] - 0.016, head[1], 0.014)], [p(0.036, -0.02, 0.15, 0.036), p(0.036, -0.012, 0.115, 0.022)], [p(-0.036, 0.03, 0.15, 0.036), p(-0.036, 0.035, 0.115, 0.022)]], at, material=f, **k)]
@@ -1288,6 +1288,7 @@ def match(like, seconds=100):
             if name == 'sky': ok = ((hs[:, 0] > 0.45) & (hs[:, 0] < 0.75)) | (hs[:, 1] < 0.2)
             else: away = np.abs((hs[:, 0] - hm + 0.5) % 1 - 0.5); ok = (away < (0.055 if firm else 0.3 if sm > 0.12 else 1)) & (hs[:, 1] > 0.5 * min(sm, 0.6)) & ~((hs[:, 0] > 0.45) & (hs[:, 0] < 0.75) & (hs[:, 1] > 0.1))
             if leafy and firm: ok = (hs[:, 0] > own[name][0] - 0.01) & (hs[:, 0] < 0.45) & (hs[:, 1] > 0.15)  # plants may become greener, never sand
+            elif name != 'sky': ok &= ~((hs[:, 0] > 0.16) & (hs[:, 0] < 0.45) & (hs[:, 1] > 0.1))  # a wall where trees are wanted is still a wall
             if ok.mean() < 0.08: return None
             old, new = np.maximum(mine.mean(0), 0.01), np.maximum(its[ok].mean(0), 0.01)
             h0, s0 = own[name]

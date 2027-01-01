@@ -380,12 +380,17 @@ kit.tone('Road'); kit.tone('sky'); kit.view('mine.png', *look, res=(480, 270), s
 R['said'] = kit.match('wanted.png', seconds=40); R['road'] = list(has('Road')); R['res'] = bpy.context.scene.render.resolution_x
 b = bpy.data.materials['Grass'].node_tree.nodes['Principled BSDF'].inputs['Base Color']; b.default_value = (.3, .12, .04, 1); kit.view('brown.png', *look, res=(480, 270), samples=8); b.default_value = (.12, .3, .05, 1)
 kit.match('brown.png', seconds=20); R['green'] = colorsys.rgb_to_hsv(*has('Grass'))[0]
+kit.tone('Grass'); kit.tone('Road'); kit.daylight(turn=170, sky_strength=.4); kit.box('Hut', (16, 3, 5), (0, 4, 2.5), material=plain('Plaster', (.42, .36, .28))); leaf = bpy.data.materials['Plaster'].node_tree.nodes['Principled BSDF'].inputs['Base Color']
+leaf.default_value = (.08, .25, .05, 1); kit.view('wood.png', *look, res=(480, 270), samples=8); leaf.default_value = (.42, .36, .28, 1); kit.match('wood.png', seconds=15); R['wall'] = list(has('Plaster'))
+R['hen'] = kit.chicken('Hen', (0, -6, .1)) and 1
 print('RESULT ' + json.dumps(R))
 `);
   const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
   const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
   const [, from, to] = /(\d+) -> (\d+) of 100/.exec(R.said); assert.ok(Number(to) >= 90 && Number(to) > Number(from) + 5, R.said);
   assert.ok(R.road[0] > 1.4 * R.road[2], `the road became warm: ${R.road}`); assert.equal(R.res, 480, 'the picture size of the scene stays');
+  assert.ok(R.wall[1] < 1.1 * R.wall[0], `a pale wall where the wanted picture has trees does not turn green: ${R.wall}`);
+  assert.doesNotMatch(r.stdout, /Hen_\w+: \d separate pieces/, 'the kit says nothing against its own hen');
   assert.ok(R.green > 0.2 && R.green < 0.42, `still green: ${R.green}`);
 });
 
