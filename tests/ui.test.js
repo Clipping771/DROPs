@@ -6148,10 +6148,10 @@ test('a program over MCP: its code reads as code, its name stands on the line, i
       ev('tool-end', { id: 'm1', ok: true, output: '{"status":"ok","made":["Desk"]}', images: [{ source: { type: 'base64', media_type: 'image/png', data } }] });
     }, picture);
     const code = win.locator('.tool .cmd-code:visible').first();
-    await win.waitForFunction(() => /import bpy/.test(document.querySelector('.tool .cmd-code')?.textContent || ''));
+    await win.waitForFunction(() => /import bpy/.test(currentView().el.querySelector('.tool .cmd-code')?.textContent || ''));
     // The picture below may have pushed the code out of sight, and lines out of sight are not laid out yet.
     await code.scrollIntoViewIfNeeded();
-    await win.waitForFunction(() => document.querySelector('.tool .cmd-code').innerText.includes('import bpy'));
+    await win.waitForFunction(() => currentView().el.querySelector('.tool .cmd-code').innerText.includes('import bpy'));
     const shown = await code.innerText();
     assert.doesNotMatch(shown, /\\n|\{"code"/, 'not the raw data');
     assert.match(shown, /import bpy[\s\S]*\n[\s\S]*for i in range\(3\):/);
