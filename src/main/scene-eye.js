@@ -6,7 +6,6 @@
 /** Runs in the page before its own scripts. */
 function listen() {
   if (typeof globalThis.__THREE_DEVTOOLS__ !== 'undefined') return;
-  try { performance.setResourceTimingBufferSize(3000); } catch { /* the usual 250 then */ }
   const eye = { renderer: null, scene: null, camera: null, frames: 0, last: 0, steps: [] };
   const hub = new EventTarget();
   Object.defineProperty(globalThis, '__THREE_DEVTOOLS__', { value: hub, configurable: true });
@@ -114,18 +113,28 @@ function walled() {
   return rays.filter((x) => x.wall && x.t < NEAR).length / rays.length;
 }
 
-/** Runs in the page: what it loaded since it was opened. */
-function loaded() {
-  const files = new Map(); let bytes = 0, count = 0;
-  for (const e of performance.getEntriesByType('resource')) { count++; bytes += e.decodedBodySize || 0; const n = e.name.split(/[?#]/)[0], f = files.get(n) || { n: 0, size: 0 }; f.n++; f.size = Math.max(f.size, e.decodedBodySize || 0); files.set(n, f); }
-  const again = [...files].filter(([, f]) => f.n > 2 && f.size > 100_000).sort((a, b) => b[1].n * b[1].size - a[1].n * a[1].size);
-  return { mb: bytes / 1e6, count, again: again.length, worst: again[0] ? { name: again[0][0].split('/').pop().slice(0, 60), times: again[0][1].n } : null };
+const asked = new WeakMap();
+/** Counts what a page asks for, from the asking on: the page itself knows only of files that have arrived, and a frozen one of few. */
+function watch(page) {
+  page.on('request', (q) => {
+    if (q.isNavigationRequest() && q.frame() === page.mainFrame()) { asked.set(page, new Map()); return; }
+    const name = q.url().split(/[?#]/)[0], files = asked.get(page); if (!files || !/^https?:/.test(name)) return;
+    const f = files.get(name) || { n: 0, size: 0 }; f.n++; files.set(name, f);
+  });
+  page.on('response', (r) => { const f = asked.get(page)?.get(r.url().split(/[?#]/)[0]); if (f) f.size = Math.max(f.size, Number(r.headers()['content-length']) || 0); });
+  // Many small servers do not say the size before: it is known when the file is there.
+  page.on('requestfinished', (q) => { const f = asked.get(page)?.get(q.url().split(/[?#]/)[0]); if (f && !f.size) q.sizes().then((z) => { f.size = Math.max(f.size, z.responseBodySize); }, () => {}); });
+}
+function loaded(page) {
+  const files = [...(asked.get(page) || [])], all = files.map(([, f]) => f), cost = ([, f]) => f.n * f.size;
+  const again = files.filter(([name, f]) => f.n > 2 && (f.size > 100_000 || (!f.size && f.n > 5 && /\.(?:jpe?g|png|webp|glb|gltf|bin|hdr|exr|ktx2|fbx|obj)$/i.test(name)))).sort((a, b) => cost(b) - cost(a) || b[1].n - a[1].n);
+  return { unsure: again.some(([, f]) => !f.size), mb: files.reduce((n, f) => n + cost(f), 0) / 1e6, count: all.reduce((n, f) => n + f.n, 0), again: again.length, worst: again[0] ? { name: again[0][0].split('/').pop().slice(0, 60), times: again[0][1].n } : null };
 }
 /** A town loaded 1,038 MB, each picture once for every house, and froze after ten seconds. Nobody had told the model. */
 function loadedInWords(l) {
-  if (!l || (l.mb < 80 && !(l.again && l.mb > 30))) return '';
-  return ` The page loaded ${Math.round(l.mb)} MB in ${l.count} files: too much, it gets slow or freezes.`
-    + (l.worst ? ` ${l.again > 1 ? `${l.again} files were loaded again and again, the worst` : 'One file was loaded again and again:'} ${l.worst.name} ${l.worst.times} times: load every picture and model ONCE, keep it in a Map, and share the texture, material and geometry.` : '')
+  if (!l || (l.mb < 80 && !(l.again && (l.mb > 30 || l.unsure)))) return '';
+  return ` The page asked for ${l.unsure ? 'at least ' : ''}${Math.round(l.mb)} MB in ${l.count} files: too much, it gets slow or freezes.`
+    + (l.worst ? ` ${l.again > 1 ? `${l.again} files were loaded again and again, the worst` : 'One file was loaded again and again:'} ${l.worst.name} ${l.worst.times} times: load every picture and model ONCE, keep the promise of it in a Map before it has arrived, and share the texture, material and geometry.` : '')
     + (l.mb >= 80 ? ' For a game in the browser take pictures of 1k, and only those one sees.' : '');
 }
 
@@ -150,7 +159,7 @@ async function look(page) {
   try {
     const at = await holder(page), said = inWords(await at.evaluate(measured)), wall = said.line ? await at.evaluate(walled).catch(() => null) : null;
     if (wall != null && wall >= 0.85) said.line += ` ${Math.round(wall * 100)}% of the upper half of the picture is a wall less than 15 units away. If this is meant to be outside, the viewer stands in front of or between buildings: check the place and the direction it starts with.`;
-    if (said.line) said.line += loadedInWords(await at.evaluate(loaded).catch(() => null));
+    if (said.line) said.line += loadedInWords(loaded(page));
     return said;
   } catch { return { line: '', issue: '' }; }
 }
@@ -159,4 +168,4 @@ async function look(page) {
 const where = async (page) => (await holder(page)).evaluate(() => { const e = globalThis.__dropsEye; return e?.camera ? e.at(e.camera) : null; }).catch(() => null);
 const apart = (a, b) => (a && b ? Number(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]).toFixed(1)) : null);
 
-module.exports = { loaded, loadedInWords, walled, where, apart, listen, measured, inWords, look };
+module.exports = { watch, loaded, loadedInWords, walled, where, apart, listen, measured, inWords, look };

@@ -93,11 +93,13 @@ test('a long wait ends when the page says that its test is done, and not for a l
 test('a 3D page that loads the same large file again and again is told so, with its name', async (t) => {
   if (!browser.available()) return t.skip('no browser on this machine');
   const { loadedInWords } = require('../src/main/scene-eye'), big = Buffer.alloc(5_000_000, 1);
-  const loads = (n) => page(1).replace('</script>', `for (let i = 0; i < ${n}; i++) fetch('/wall_2k.jpg?i=' + i).then((r) => r.arrayBuffer());</script>`), pages = { '/many': loads(9), '/once': loads(1) };
-  const srv = http.createServer((q, r) => { if (q.url?.startsWith('/wall')) { r.setHeader('content-type', 'image/jpeg'); return r.end(big); } r.setHeader('content-type', 'text/html'); r.end(pages[q.url] || ''); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const loads = (n) => page(1).replace('</script>', `for (let i = 0; i < ${n}; i++) fetch('/wall_2k.jpg?i=' + i).then((r) => r.arrayBuffer());</script>`), pages = { '/many': loads(9), '/once': loads(1), '/slow': loads(9).replace('?i=', '?slow&i=') };
+  const srv = http.createServer((q, r) => { if (q.url?.startsWith('/wall')) { r.writeHead(200, { 'content-type': 'image/jpeg', ...(q.url.includes('slow') ? {} : { 'content-length': big.length }) }); r.write(big.subarray(0, 1000)); if (!q.url.includes('slow')) r.end(big.subarray(1000)); return; } r.setHeader('content-type', 'text/html'); r.end(pages[q.url] || ''); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
   const see = async (path) => { await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}${path}` }); return (await browser.act('eye', { action: 'wait', seconds: 2 })).text; };
-  assert.match(await see('/many'), /The page loaded 45 MB in \d+ files.*wall_2k\.jpg 9 times: load every picture and model ONCE/);
-  assert.doesNotMatch(await see('/once'), /The page loaded/);
+  assert.match(await see('/many'), /The page asked for 45 MB in \d+ files.*wall_2k\.jpg 9 times: load every picture and model ONCE/);
+  assert.doesNotMatch(await see('/once'), /The page asked for/);
   assert.match(loadedInWords({ mb: 1038, count: 400, again: 30, worst: { name: 'a.jpg', times: 24 } }), /1038 MB in 400 files.*30 files were loaded again and again, the worst a\.jpg 24 times.*pictures of 1k/);
   assert.equal(loadedInWords({ mb: 60, count: 40, again: 0, worst: null }), '');
+  assert.match(await see('/slow'), /asked for at least \d+ MB.*wall_2k\.jpg 9 times/, 'files still on their way count, too');
+  srv.closeAllConnections();
 });
