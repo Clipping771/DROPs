@@ -781,6 +781,7 @@ def person(name, height=1.75, at=(0, 0, 0), turn=0, stride=0.3, skin=(0.055, 0.0
     for q, (x, y) in (('R', (0.09, s_)), ('L', (-0.09, -s_))): f = -y + (0.08 if y < 0 else 0); made.append(body(f'{name}_Shoes_{q}', [[p(x, f + 0.03, 0.05, 0.042), p(x, f - 0.06, 0.045, 0.043, 0.04), p(x, f - 0.16, 0.034, 0.042, 0.03)]], at, detail=0.008, material=m[4], **k))
     if up: made.append(body(name + '_Load', [[p(-0.26, 0, 1.86, 0.1), p(-0.1, 0.01, 1.87, 0.15), p(0.1, -0.01, 1.87, 0.15), p(0.27, 0, 1.85, 0.1)]], at, detail=0.02, material=load, **k))
     for o in made[1:]: hang(o, top)
+    import json; top['drops_rig'] = json.dumps(dict(kind='person', height=height, stride=stride, load=load is not None, pecking=False))  # in Unity they walk
     top.matrix_basis = Matrix.Translation(_v(at)) @ Matrix.Rotation(math.radians(turn), 4, 'Z'); bpy.context.view_layer.update(); return made
 def chicken(name, at=(0, 0, 0), turn=0, size_=0.38, pecking=False, colour=(0.22, 0.08, 0.025), into='Model'):
     """A hen of size_ metres height, looking to -Y turned by 'turn' degrees; pecking=True has its head on the ground. Other colours and sizes make a flock."""
@@ -792,6 +793,7 @@ def chicken(name, at=(0, 0, 0), turn=0, size_=0.38, pecking=False, colour=(0.22,
     made.append(body(name + '_Comb', [[p(0, head[0] - 0.01, head[1] + 0.025, 0.006, 0.01), p(0, head[0] + 0.008, head[1] + 0.036, 0.006, 0.014), p(0, head[0] + 0.03, head[1] + 0.026, 0.005, 0.008)], [p(0, head[0] - 0.02, head[1] - 0.012, 0.007), p(0, head[0] - 0.02, head[1] - 0.034, 0.008)]], at, material=red, **dict(k, detail=0.003 * g)))
     made.append(body(name + '_Legs', [c for x, y in ((0.035, -0.02), (-0.035, 0.03)) for c in ([p(x, y, 0.13, 0.012), p(x, y + 0.01, 0.07, 0.007), p(x, y, 0.012, 0.007)], [p(x, y, 0.01, 0.006), p(x, y - 0.045, 0.006, 0.004)], [p(x, y, 0.01, 0.006), p(x + 0.022, y - 0.035, 0.006, 0.004)], [p(x, y, 0.01, 0.006), p(x - 0.022, y - 0.035, 0.006, 0.004)], [p(x, y, 0.01, 0.006), p(x, y + 0.025, 0.006, 0.004)])], at, material=leg, **dict(k, detail=0.0035 * g)))
     for o in made[1:]: hang(o, made[0])
+    import json; made[0]['drops_rig'] = json.dumps(dict(kind='hen', height=size_, stride=0, load=False, pecking=bool(pecking)))
     made[0].matrix_basis = Matrix.Translation(_v(at)) @ Matrix.Rotation(math.radians(turn), 4, 'Z'); bpy.context.view_layer.update(); return made
 def asset(folder, name, at=(0, 0, 0), turn=0, scale=1.0, into='Model', only=None):
     """Brings in a downloaded model (the folder free_asset saved) with its pictures, standing on 'at'. Called again for the same folder it only places a copy that shares the mesh. A set of plants or stones has several kinds in one file: only=0, 1, 2 ... takes one of them."""
@@ -1033,6 +1035,7 @@ def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None
                 track = -0.045 * (math.exp(-((abs(v) - 0.75) / 0.2) ** 2)) * (1 + 0.5 * _wobble(i * 0.5, v, 1, seed)); p.append((q.x, q.y, high(q.x, q.y) + (-0.03 if edge else 0.025 * (1 - abs(u) ** 6) + 0.012 + track + 0.012 * _wobble(q.x * 2.1, q.y * 2.3, 0, seed))))
         k = m + 1; f = [(i * k + j, (i + 1) * k + j, (i + 1) * k + j + 1, i * k + j + 1) for i in range(len(l) - 1) for j in range(m)]
         o = _sheet(f'{name}_Road_{r_}', p, f, at, road_material or material, into); made.append(o)
+    import json; made[0]['drops_roads'] = json.dumps([[[[p[0] + x0, p[1] + y0] for p in l], w] for l, w in lines])  # who walks on a road goes along it in Unity
     for o in made: o['drops_ground'] = True  # found as 'Ground' by kit.drop, place, scatter and grass, whatever collection it is in
     if before:  # made anew under things that stand on it: each goes up or down with the ground below it
         now = _tops(made); n = 0
@@ -1211,6 +1214,7 @@ def _shares(cam, res):
     return text
 
 _SCENE_CS = r'''@@DROPS_CS@@'''
+_WORLD = r'''@@DROPS_WORLD@@'''
 def unity(project, name='Scene', leave=('Studio', 'Collision')):
     """The whole scene into a Unity project: every mesh once in an .fbx, and every object, photographed material, sun, sky and camera, rebuilt there by Assets/Editor/DropsScene.cs (menu DROPs > Build scenes). Needs kit.daylight and kit.view before. Leaves out the collections in 'leave'."""
     import json, shutil
@@ -1278,15 +1282,25 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
             q = grey(r.image); k = np.ones_like(q); k[..., 3] = 1 - q[..., rc or 0]; k[..., 1] = q[..., 0] if rc == 1 else 1; k[..., 0] = e['metal']; k[..., 2] = 0
             if mt: g = grey(mt.image); k[..., 0] = g[..., mc or 0] if g.shape == q.shape else 0
             e['mask'] = write(os.path.join(tex, clean(m.name) + '_mask.png'), k, False)
-    C = Matrix(((-1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1))); Ci = C.inverted(); dg = bpy.context.evaluated_depsgraph_get(); tmp = bpy.data.collections.new('drops_unity'); sc.collection.children.link(tmp); seen = {}; objs = []
+    C = Matrix(((-1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1))); Ci = C.inverted(); dg = bpy.context.evaluated_depsgraph_get(); rigs = []; roads = [r_ for o in sc.objects if o.get('drops_roads') for r_ in json.loads(o['drops_roads'])]; tmp = bpy.data.collections.new('drops_unity'); sc.collection.children.link(tmp); seen = {}; objs = []
     for o in obs:
         key = (o.data.name, any(m.show_render for m in o.modifiers) and o.name)
         if key not in seen:
             me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); nm = f'M{len(seen):04d}'; me.name = nm; q = bpy.data.objects.new(nm, me); tmp.objects.link(q); seen[key] = nm
         top = o
         while top.parent: top = top.parent
-        col = next((c.name for c in o.users_collection), 'Scene'); w = C @ _world(o) @ Ci; big = max(o.dimensions)
-        objs.append(dict(n=o.name, mesh=seen[key], group=col, part='' if top is o and not o.children else re.sub(r'_(Wall.*|Bed|Rim)$', '', top.name), mats=[s.material.name if s.material else '' for s in o.material_slots] or [''], m=[round(v, 6) for r_ in w for v in r_], solid=bool(big > 0.5 and not o.get('drops_copy') and not re.search(r'Thatch|Blades|Tuft|Core|Leaves|Frond|Nuts|Shutter', o.name))))
+        col = next((c.name for c in o.users_collection), 'Scene'); w = C @ _world(o) @ Ci; big = max(o.dimensions); rig = top.name if top.get('drops_rig') else ''
+        if rig and o is top:
+            g = json.loads(top['drops_rig']); x, y, _ = _world(top).translation; path = []
+            if g['kind'] == 'person' and g['stride'] > 0.05:
+                best = min(((_near(l, x, y)[0], i) for i, (l, rw) in enumerate(roads) if _near(l, x, y)[0] < rw / 2 + 0.5), default=None)
+                if best:
+                    l = [Vector(p) for p in roads[best[1]][0]]; i = min(range(len(l)), key=lambda i: (l[i] - Vector((x, y))).length); a, b = l[max(0, i - 1)], l[min(len(l) - 1, i + 1)]; d = (b - a).normalized(); side = (Vector((x, y)) - l[i]).dot(Vector((-d.y, d.x))); far = None
+                    for i, p in enumerate(l):
+                        if far and (p - far).length < 2 and i < len(l) - 1: continue
+                        a, b = l[max(0, i - 1)], l[min(len(l) - 1, i + 1)]; d = (b - a).normalized(); q = p + Vector((-d.y, d.x)) * side; path += [round(v, 3) for v in C.to_3x3() @ Vector((q.x, q.y, 0))]; far = p
+            rigs.append(dict(g, n=rig, m=[round(v, 6) for r_ in w for v in r_], path=path))
+        objs.append(dict(n=o.name, rig=rig, mesh=seen[key], group=col, part='' if top is o and not o.children else re.sub(r'_(Wall.*|Bed|Rim)$', '', top.name), mats=[s.material.name if s.material else '' for s in o.material_slots] or [''], m=[round(v, 6) for r_ in w for v in r_], solid=bool(big > 0.5 and not rig and not o.get('drops_copy') and not re.search(r'Thatch|Blades|Tuft|Core|Leaves|Frond|Nuts|Shutter', o.name))))
     was = [o for o in bpy.context.selected_objects]; act = bpy.context.view_layer.objects.active
     for o in was: o.select_set(False)
     try:
@@ -1299,7 +1313,7 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
         bpy.data.collections.remove(tmp)
         for o in was: o.select_set(True)
         bpy.context.view_layer.objects.active = act
-    u = lambda v: [round(c, 5) for c in C.to_3x3() @ Vector(v)]; data = dict(name=name, fbx=name + '.fbx', mats=mats, objs=objs, sky='', skyPower=1.0, skyTurn=0.0); cam = sc.camera; cm = _world(cam) if cam else Matrix.Translation((0, -10, 1.6)) @ Matrix.Rotation(math.pi / 2, 4, 'X')
+    u = lambda v: [round(c, 5) for c in C.to_3x3() @ Vector(v)]; data = dict(name=name, fbx=name + '.fbx', mats=mats, objs=objs, rigs=rigs, sky='', skyPower=1.0, skyTurn=0.0); cam = sc.camera; cm = _world(cam) if cam else Matrix.Translation((0, -10, 1.6)) @ Matrix.Rotation(math.pi / 2, 4, 'X')
     data.update(eye=u(cm.translation), look=u(cm.to_3x3() @ Vector((0, 0, -1))), up=u(cm.to_3x3() @ Vector((0, 1, 0))), fov=math.degrees(2 * math.atan(math.tan(cam.data.angle / 2) * 9 / 16)) if cam else 45)
     sun = next((o for o in sc.objects if o.type == 'LIGHT' and o.data.type == 'SUN'), None); data.update(sun=u(_world(sun).to_3x3() @ Vector((0, 0, 1))) if sun else [0.5, 0.6, -0.4], sunColour=list(sun.data.color) if sun else [1, 0.93, 0.8], sunPower=min(3.0, sun.data.energy * 0.45) if sun else 1.6)
     env = next((n for n in sc.world.node_tree.nodes if n.type == 'TEX_ENVIRONMENT' and n.image), None) if sc.world and sc.world.node_tree else None
@@ -1312,6 +1326,9 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
     lit = 2 ** sc.view_settings.exposure; data['skyPower'] *= lit; data['sunPower'] *= lit  # Unity has no exposure of its own: less or more light is the same
     with open(os.path.join(home, name + '.drops.json'), 'w', encoding='utf-8') as f: json.dump(data, f)
     with open(os.path.join(root, 'Assets', 'Editor', 'DropsScene.cs'), 'w', encoding='utf-8') as f: f.write(_SCENE_CS)
+    os.makedirs(os.path.join(root, 'Assets', 'DropsWorld'), exist_ok=True)
+    for k, v in json.loads(_WORLD).items():
+        with open(os.path.join(root, 'Assets', 'DropsWorld', k), 'w', encoding='utf-8') as f: f.write(v)
     import glob
     pack = os.path.join(root, 'Packages', 'manifest.json'); ver = ''
     try: ver = re.search(r'm_EditorVersion:\s*(\S+)', open(os.path.join(root, 'ProjectSettings', 'ProjectVersion.txt'), encoding='utf-8').read())[1]
@@ -1323,8 +1340,8 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
         if urp: need['com.unity.render-pipelines.universal'] = json.load(open(urp, encoding='utf-8'))['version']
         os.makedirs(os.path.dirname(pack), exist_ok=True)
         with open(pack, 'w', encoding='utf-8') as f: json.dump({'dependencies': need}, f, indent=1)
-    how = f'& "{exe}" -batchmode -quit -projectPath "{root}" -executeMethod DropsScene.BuildAll -logFile "{os.path.join(root, "Logs", "drops-build.log")}"' + (' | Out-Null' if exe.endswith('.exe') else '') if exe else 'menu DROPs > Build scenes in Unity'
-    said = f'{len(objs)} objects, {len(seen)} meshes, {len(mats)} materials are in Assets/{name}. Next step: ' + ('this project is open in Unity now, so use the menu DROPs > Build scenes there' if os.path.exists(os.path.join(root, 'Temp', 'UnityLockfile')) else f'let Unity build it with start_process, and wait for its end before anything else (the first time takes 3 to 10 minutes): {how}') + f'. Then look at Art/{name}-unity.png: Assets/Scenes/{name}.unity is done when that picture is there.'
+    how = f'& "{exe}" -batchmode -projectPath "{root}" -executeMethod DropsScene.BuildAndTry -logFile "{os.path.join(root, "Logs", "drops-build.log")}"' + (' | Out-Null' if exe.endswith('.exe') else '') if exe else 'menu DROPs > Build and try scenes in Unity'
+    said = f'{len(objs)} objects, {len(seen)} meshes, {len(mats)} materials are in Assets/{name}. Next step: ' + ('this project is open in Unity now, so use the menu DROPs > Build and try scenes there' if os.path.exists(os.path.join(root, 'Temp', 'UnityLockfile')) else f'let Unity build it with start_process, and wait for its end before anything else (the first time takes 3 to 10 minutes): {how}') + f'. Then look at Art/{name}-unity.png: Assets/Scenes/{name}.unity is done when that picture is there. Art/{name}-play.txt says what a try-out of some seconds found (player, people, hens, errors, speed) and Art/{name}-play.png shows it: read both, repair what is WRONG.' + (f' {len(rigs)} people and hens move by themselves, leaves and grass sway, and a player walks with WASD.' if rigs else ' Leaves and grass sway, and a player walks with WASD.')
     print(said); return said  # a small model calls it without print() and then does not know how to go on
 def _keep(im, to, rel, write, grey, srgb):
     import shutil
@@ -1380,6 +1397,9 @@ def _thing(o):
 def scene():
     """What stands in the open scene, one line for each built thing: name, sort, place, size, and how far it is off the ground. DROPs shows this by itself after a step."""
     print('\n'.join(t for _, t in _stands())); return None
+def _copy(file):
+    """Keeps the scene as it is now beside the project. The open file, its name and the user's own .blend stay as they are."""
+    os.makedirs(os.path.dirname(file), exist_ok=True); new = file[:-6] + '-new.blend'; bpy.ops.wm.save_as_mainfile(filepath=new, copy=True, check_existing=False); os.replace(new, file)
 def _stands():
     dg = bpy.context.evaluated_depsgraph_get(); bpy.context.view_layer.update(); things = {}; same = {}
     for o in bpy.context.scene.objects:
@@ -1432,4 +1452,4 @@ def _marks(fn, sort):
         return out
     return call
 for _n, _s in dict(house='house', hut='hut', cart='cart', wheel='wheel', palm='palm', tree='tree', person='person', chicken='hen', land='land', grass='grass', scatter='scatter', asset='model').items(): globals()[_n] = _marks(globals()[_n], _s)
-`.replace('@@DROPS_CS@@', () => require('./craft-unity-scene'));
+`.replace('@@DROPS_CS@@', () => require('./craft-unity-scene')).replace('@@DROPS_WORLD@@', () => JSON.stringify(require('./craft-unity-world')));

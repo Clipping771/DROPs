@@ -63,6 +63,19 @@ function rendered(text) {
   } catch { return { text: rest, image: null }; }
 }
 
+/** Remembers how near each picture of kit.view came to the wanted one. */
+function like(run, text) {
+  const hit = /^(\d{1,3}) of 100 like the wanted picture.*$/m.exec(String(text || ''));
+  if (run && hit) (run.mcpLike ||= []).push({ score: Number(hit[1]), words: hit[0].slice(0, 900) });
+}
+/** At the finish: a small model called it done as soon as the number rose a little. Once, and only while trying still helps. */
+function likeNote(run) {
+  const all = run?.mcpLike || [], last = all.at(-1);
+  if (!last || run.mcpLikeSaid || last.score >= 70 || all.length > 5 || (all.length > 1 && last.score - all.at(-2).score < 3)) return '';
+  run.mcpLikeSaid = true;
+  return `[DROPs] The last picture is only ${last.words} ${all.length > 1 ? `It rose from ${all.at(-2).score}, so trying still helps.` : 'It was the first try.'} Change the biggest difference and take the picture again. If the user limited the number of tries and it is used up, say the number and what differs instead.`;
+}
+
 const EVERY = 2;
 
 /**
@@ -218,7 +231,7 @@ async function sceneList(mcp, server, signal, fullAuto = false) {
   } catch (e) { if (signal?.aborted) throw e; return []; }
 }
 
-const STILL = 3;
+const STILL = 3, COPY_MS = 3 * 60000;
 /**
  * What stands in the open scene, told by the program instead of asked by the model: 20 of 34 steps of a small model only
  * looked around. The whole list at the first step and after the chat was shortened, then only the lines that changed.
@@ -243,7 +256,13 @@ async function standing(run, mcp, server, signal, { fullAuto = false, todos = /*
   const change = [...lines, ...lost];
   if (change.length) {
     run.mcpStill = 0;
-    if (!was && !things) return '';
+    const copy = home ? require('path').join(home, '.drops', '3d', 'autosave.blend') : '';
+    if (!was && !things) return copy && require('fs').existsSync(copy) ? `\n\n[DROPs] The scene is empty. A copy of the last large scene of this project, which DROPs kept, is ${copy.replace(/\\/g, '/')}. Only if the order goes on with that scene: bpy.ops.wm.open_mainfile(filepath=...), then save it under its own name.` : '';
+    // A small model saves at the end or never, and a crash took everything: a copy beside the project, never the user's own file.
+    if (was && things > 4 && copy && Date.now() - (run.mcpCopied || 0) > COPY_MS) {
+      run.mcpCopied = Date.now();
+      try { await mcp.call(name, { code: `import drops_kit as kit\nkit._copy(${JSON.stringify(copy.replace(/\\/g, '/'))})` }, signal); } catch (e) { if (signal?.aborted) throw e; }
+    }
     return `\n\n[DROPs: ${was ? 'what changed in the scene' : 'what stands in the scene now. DROPs tells you after every step what changed, so do not write code to list objects, places, sizes or materials'}]\n- ${change.slice(0, 40).join('\n- ')}${change.length > 40 ? `\n- and ${change.length - 40} more: kit.scene()` : ''}`;
   }
   // Colours, light, a picture and saving are work too, though nothing moves.
@@ -423,4 +442,4 @@ function kitNote(run, code, projectDir = '') {
   return hits.length ? `\n\n[DROPs] You wrote this by hand. The ready tools do it better and shorter (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nUse them from the next step on, and to repair these parts: the same name replaces the old object.` : '';
 }
 
-module.exports = { rendered, kitNote, codeName, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { rendered, like, likeNote, kitNote, codeName, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };

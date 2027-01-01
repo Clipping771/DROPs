@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const kit = require('../src/main/craft-3d-kit');
 
@@ -243,6 +244,30 @@ test('what stands in the scene is told by DROPs: all at first, then only what ch
   assert.match(standsNote(run), /open_scene[\s\S]*Light/); assert.equal(standsNote({}), ''); assert.equal(standsNote(undefined), '');
 });
 
+test('a picture far from the wanted one is not the end while it still gets better: sent back once, never for a good or stuck one', () => {
+  const { like, likeNote } = require('../src/main/craft-3d');
+  const after = (...scores) => { const run = {}; for (const n of scores) like(run, `In the picture: sky\n${n} of 100 like the wanted picture in colour and light. Biggest differences: bottom left: wanted green`); return run; };
+  const run = after(40, 49); assert.match(likeNote(run), /49 of 100[\s\S]*bottom left: wanted green/); assert.equal(likeNote(run), '', 'once');
+  assert.match(likeNote(after(40)), /40 of 100/, 'one try is no try');
+  assert.equal(likeNote(after(50, 49, 50)), '', 'stuck: more of the same helps nobody');
+  assert.equal(likeNote(after(60, 78)), ''); assert.equal(likeNote({}), '');
+  assert.equal(likeNote(after(20, 30, 40, 45, 50, 55)), '', 'six pictures are enough');
+});
+
+test('a large scene is kept as a copy by DROPs itself, now and then, and an empty Blender hears where it is', async () => {
+  const craft = require('../src/main/craft-3d'), home = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-copy-')), run = {};
+  try {
+    const rows = (n) => [...Array(n)].map((_, i) => [`H${i}`, `H${i}: at ${n}`]);
+    const mcp = blender([rows(5), rows(6), rows(6), rows(7), rows(8)]), copies = () => mcp.sent.filter((c) => /kit\._copy\(/.test(c)).length, say = () => craft.standing(run, mcp, 'blender', undefined, { home });
+    await say(); assert.equal(copies(), 0, 'nothing was changed yet');
+    await say(); assert.equal(copies(), 1);
+    await say(); await say(); assert.equal(copies(), 1, 'not after every step');
+    run.mcpCopied -= 10 * 60000; await say(); assert.equal(copies(), 2);
+    const file = path.join(home, '.drops', '3d', 'autosave.blend'); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'x');
+    assert.match(await craft.standing({}, blender([[['~light', 'Light: none']]]), 'blender', undefined, { home }), /autosave\.blend/);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
 test('the scene list: an empty scene, a server without a code tool and a program that fails say nothing', async () => {
   const { standing } = require('../src/main/craft-3d');
   assert.equal(await standing({}, blender([[['~light', 'Light: none']]]), 'blender'), '');
@@ -307,8 +332,8 @@ kit.land('Ground', (12, 12)); kit.grass('Rice', (-2, -2, 0, 0), density=1); kit.
 R['kept'] = [[round(n.inputs['Value'].default_value, 1) for n in bpy.data.materials[k].node_tree.nodes if n.get('drops_tone')] for k in ('Rice_Blades_0', 'Rice_Blades_1')]; kit.surface('Rice_Blades_0', (.1, .2, .1), px=64); R['fresh'] = [n.type for n in bpy.data.materials['Rice_Blades_0'].node_tree.nodes if n.get('drops_tone')]; kit.wipe('Rice', 'Ground')
 w = bpy.data.worlds.new('W'); bpy.context.scene.world = w; w.use_nodes = True; im = bpy.data.images.new('sky', 16, 8, float_buffer=True); im.pixels.foreach_set([2.0, 1.0, 1.0, 1.0] * 128); im.filepath_raw = proj + '/sky.hdr'; im.file_format = 'HDR'; im.save(); e = w.node_tree.nodes.new('ShaderNodeTexEnvironment'); e.image = im
 w.node_tree.links.new(e.outputs[0], next(n for n in w.node_tree.nodes if n.type == 'BACKGROUND').inputs[0]); kit.tone('sky', saturation=0.0, tint=(.5, 1, 1)); bpy.context.scene.view_settings.exposure = -1
-R['unity'] = kit.unity(proj, 'T')
-d = json.load(open(proj + '/Assets/T/T.drops.json')); m = next(x for x in d['mats'] if x['n'] == 'Blue'); im = bpy.data.images.load(os.path.join(proj, m['colour'])); q = list(im.pixels[:3]); R['tone'] = [round(max(q) - min(q), 2), [round(x, 1) for x in m['tint']], sum(1 for n in bpy.data.materials['Blue'].node_tree.nodes if n.get('drops_tone'))]; R['hand'] = {x['n']: [bool(x['colour']), [round(c, 2) for c in x['tint']]] for x in d['mats'] if x['n'].startswith('By')}; im = bpy.data.images.load(os.path.join(proj, next(x for x in d['mats'] if x['n'] == 'ByMix')['colour'] or m['colour'])); q = [c ** 2.2 for c in im.pixels[:3]]; R['mixed'] = [round(q[1] / q[0], 1), round(q[2] / q[0], 1)]; im = bpy.data.images.load(os.path.join(proj, d['sky'])); R['sky'] = [[round(c, 1) for c in im.pixels[:3]], d['skyPower']]; R['plain'] = all(x for o in d['objs'] for x in o['mats']); R['pack'] = os.path.exists(proj + '/Packages/manifest.json')
+kit.land('Ground', (30, 30), roads=[([(0, -12), (0, 12)], 4)], at=(50, 0, 0)); kit.person('Ali', at=(51, 0, 0), turn=180); kit.chicken('Hen', at=(55, 0, 0), pecking=True); R['unity'] = kit.unity(proj, 'T')
+d = json.load(open(proj + '/Assets/T/T.drops.json')); m = next(x for x in d['mats'] if x['n'] == 'Blue'); im = bpy.data.images.load(os.path.join(proj, m['colour'])); q = list(im.pixels[:3]); R['tone'] = [round(max(q) - min(q), 2), [round(x, 1) for x in m['tint']], sum(1 for n in bpy.data.materials['Blue'].node_tree.nodes if n.get('drops_tone'))]; R['hand'] = {x['n']: [bool(x['colour']), [round(c, 2) for c in x['tint']]] for x in d['mats'] if x['n'].startswith('By')}; im = bpy.data.images.load(os.path.join(proj, next(x for x in d['mats'] if x['n'] == 'ByMix')['colour'] or m['colour'])); q = [c ** 2.2 for c in im.pixels[:3]]; R['mixed'] = [round(q[1] / q[0], 1), round(q[2] / q[0], 1)]; im = bpy.data.images.load(os.path.join(proj, d['sky'])); R['sky'] = [[round(c, 1) for c in im.pixels[:3]], d['skyPower']]; R['rigs'] = [[r['n'], r['kind'], r['path'][:1] + r['path'][2:3] + r['path'][-3:], sum(1 for o in d['objs'] if o['rig'] == r['n']) > 2, any(o['solid'] for o in d['objs'] if o['rig'])] for r in d['rigs']] if all(r['path'] for r in d['rigs'] if r['kind'] == 'person') else 'no path'; R['world'] = sorted(os.listdir(proj + '/Assets/DropsWorld')); R['plain'] = all(x for o in d['objs'] for x in o['mats']); R['pack'] = os.path.exists(proj + '/Packages/manifest.json')
 try: kit.box('M', (1, 1, 1), material='Mud')
 except ValueError as e: R['stuff'] = str(e)
 kit.land('Land', (40, 40), hills=1, into='01_TERRAIN'); kit.box('Stone', (.3, .3, .3), (0, 0, 9)); R['said'] = kit.scatter('Stone', 'S', 5, (0, 60, 9, 70)); kit.house('H', 6, 4, 2.6, 4, at=(9, 7, 0)); R['list'] = [l for _, l in kit._stands()]
@@ -330,6 +355,8 @@ print('RESULT ' + json.dumps(R))
   assert.deepEqual(R.sky, [[1, 2, 2], 0.5], 'toned sky and exposure go along too');
   assert.deepEqual(R.kept, [[1.3], [1.3]], 'grass made again keeps its corrected colours');
   assert.deepEqual(R.fresh, [], 'a material made again by name is new');
+  assert.deepEqual(R.rigs, [['Ali', 'person', [-51, 12, -51, 0, -12], true, false], ['Hen', 'hen', [], true, false]], 'who walks on a road goes along it, on their own side');
+  assert.deepEqual(R.world, ['DropsHen.cs', 'DropsPlayer.cs', 'DropsWalker.cs', 'DropsWorld.asmdef']);
   assert.ok(R.plain && R.pack); assert.match(R.unity, /Next step: let Unity build it|menu DROPs/);
   assert.match(R.stuff, /no material 'Mud' yet[\s\S]*kit\.photo/);
   assert.match(R.said, /No ground at/); assert.ok(R.list.some((l) => /H at \(9\.0, 7\.0\)/.test(l)), R.list.join(' | '));
