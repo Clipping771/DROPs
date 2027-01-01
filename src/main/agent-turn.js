@@ -996,7 +996,7 @@ async function toolBatchStep(session, t, uses) {
   // results first): two user turns in a row are refused by some model APIs.
   const readingNote = run.light ? null : discipline.endlessReadingNote(session.data, run, uses);
   if (readingNote) session.emit('notice', { internal: true, message: 'Several steps in a row only read files; reminding the agent to make the change.' });
-  const drift = signal.aborted ? null : discipline.driftNote(session.data, run, uses);
+  const drift = signal.aborted ? null : [discipline.driftNote(session.data, run, uses), discipline.sameFailNote(session.data, run, uses, results)].filter(Boolean).join('\n\n');
   const servers = session.deps.mcp?.servers || new Map(), craft = require('./craft-3d');
   const hidden = craft.hiddenCopy(run, uses, servers) || craft.scriptBeside(run, uses, servers, t.text);
   const ticked = signal.aborted ? '' : discipline.tickPassedCheck(session, run, uses);

@@ -732,4 +732,37 @@ function driftNote(data, run, uses) {
   return notes.length ? notes.join('\n\n') : null;
 }
 
-module.exports = { driftNote, canUseImages, endlessReadingNote, runningDevUrl, noteMcpWork, mcpLookArgs, pickMcpLook, mcpLookMessage, isLookTool, screenStats, savedPictures, designFindings, needsPlan, goesOn, planGate, planLateNote, tickPassedCheck, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };
+const FAILED_LINE = /^\s*(?:\[?(?:FAIL(?:ED)?|BAD)\b[\]:]?|not ok\b|[\u2717\u2718\u2716\u2715\u274c])\s*(.+)$/iu, SAME_FAILS = 4;
+/** The checks that a result names as failed, without the numbers, which differ from run to run; null when it holds no list of checks. */
+function failedChecks(text) {
+  const lines = String(text || '').split('\n'), failed = lines.map((l) => FAILED_LINE.exec(l)?.[1]).filter(Boolean);
+  if (!failed.length && !lines.some((l) => /^\s*(?:\[?(?:PASS(?:ED)?|OK)\b|ok \d|[\u2713\u2714\u2705])/iu.test(l))) return null;
+  return new Set(failed.map((l) => l.replace(/^\d+\s*-\s*/, '').split(/\s[\u2014\u2013-]\s|: /)[0].replace(/[\d.]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 80)).filter(Boolean));
+}
+/**
+ * The same checks fail again and again. In a real run a game's own test said "walk moves player: 0.0m" for 20 minutes, while
+ * the model went on rewriting the test. Counted over the checks that were run, told every fourth time.
+ */
+function sameFailNote(data, run, uses, results) {
+  if (!run || /^(?:plan|architect|review)$/.test(String(data.mode || ''))) return null;
+  const seen = run.sameFails ||= { counts: new Map(), edits: new Map() };
+  for (const u of uses) if (EDIT_TOOLS.has(u.name) && u.input?.path) seen.edits.set(u.input.path, (seen.edits.get(u.input.path) || 0) + 1);
+  let stuck = [];
+  uses.forEach((u, i) => {
+    if (!['browser', 'shell', 'powershell', 'verify_build', 'process_output'].includes(u.name)) return;
+    const c = results[i]?.content, now = failedChecks(typeof c === 'string' ? c : (c || []).map((x) => x?.text || '').join('\n'));
+    if (!now) return;
+    // Another look at a page on which nothing was changed is the same check, not a further one.
+    if (!seen.edits.size) return;
+    const before = seen.counts; seen.counts = new Map([...now].map((x) => [x, (before.get(x) || 0) + 1]));
+    const last = [...seen.edits].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([f]) => f); seen.edits = new Map();
+    (seen.files ||= []).push(...last);
+    const hit = [...seen.counts].filter(([, n]) => n % SAME_FAILS === 0);
+    if (hit.length) stuck = hit;
+  });
+  if (!stuck.length) return null;
+  const files = [...new Set(seen.files)].slice(-4); seen.files = [];
+  return `[DROPs] ${stuck[0][1]} checks in a row, with changes between them, and still failed: ${stuck.slice(0, 4).map(([x]) => `"${x}"`).join(', ')}. Changed in between: ${files.join(', ')}. So the cause is somewhere else. Leave the test as it is. Take the first of these, follow the value it measures through the program itself, from the input to the line that should change it, and print it at each place in ONE run: the first place where it is wrong is the cause. Look also at what puts it back afterwards (a collision, a limit, a reset) and at where it starts.`;
+}
+
+module.exports = { failedChecks, sameFailNote, driftNote, canUseImages, endlessReadingNote, runningDevUrl, noteMcpWork, mcpLookArgs, pickMcpLook, mcpLookMessage, isLookTool, screenStats, savedPictures, designFindings, needsPlan, goesOn, planGate, planLateNote, tickPassedCheck, PLAN_GATED, noteWork, isNoOpCommand, notePlan, planProblems, serveStatic, lookAtStaticSite, lookAtDevApp, lookAtProject, canLookItself, devServerCommand, selfCheckMessage, canSeeImages, canReviewImages, designReviewers, findDesignReferenceImage, designReviewPrompt, parseDesignReview, designReviewMessage };

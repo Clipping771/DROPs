@@ -114,3 +114,18 @@ test('a long search for files ends in building, with the list of what is there',
   const builds = { planRequired: true }; for (let i = 1; i <= 50; i++) { data.todos[0].content = `s${i}`; assert.equal(driftNote(data, builds, i % 15 ? page : [{ name: 'write_file', input: { path: 'a.js', content: 'x' } }]), null); }
   assert.equal(assetsOutline({ ...data, lastUserGoal: { at: Date.now() + 60_000 } }), '');
 });
+
+// The words of a real run: the same checks failed for 20 minutes while the test page was rewritten, never the game.
+test('the same failed checks again and again are named, with what was changed meanwhile', () => {
+  const { sameFailNote, failedChecks } = require('../src/main/harness-discipline');
+  const out = (n, more = '') => `Visible text:\nbooting\nFAIL walk moves player \u2014 moved ${n}m\nPASS jump arcs \u2014 peak 1.0${n}\nFAIL F enters vehicle \u2014 near=sedan at ${n},1${more}`;
+  const edit = [{ name: 'edit_file', input: { path: 'tools/qatest.html' } }], look = [{ name: 'browser', input: { action: 'wait' } }];
+  const data = { mode: 'yolo' }, run = {}, said = [];
+  for (let i = 1; i <= 9; i++) { assert.equal(sameFailNote(data, run, edit, [{ content: 'Edited' }]), null); const n = sameFailNote(data, run, look, [{ content: out(i) }]); if (n) said.push([i, n]); }
+  assert.deepEqual(said.map(([i]) => i), [4, 8]);
+  assert.match(said[0][1], /4 checks in a row.*"walk moves player", "F enters vehicle"\. Changed in between: tools\/qatest\.html/);
+  const same = {}; sameFailNote(data, same, edit, [{}]); for (let i = 0; i < 9; i++) assert.equal(sameFailNote(data, same, look, [{ content: out(1) }]), null, 'nothing was changed in between');
+  const better = {}; for (let i = 1; i <= 9; i++) { sameFailNote(data, better, edit, [{}]); assert.equal(sameFailNote(data, better, look, [{ content: i % 3 ? out(i) : 'PASS walk\nPASS car' }]), null, 'it passed in between'); }
+  assert.equal(failedChecks('The build failed to start.\nno list here'), null);
+  for (const n of [3, 9]) assert.deepEqual([...(failedChecks(`not ok ${n} - a car drives\nok 4 - b`) || [])], ['a car drives']);
+});

@@ -123,8 +123,10 @@ function inWords(m) {
 
 /** The page or the frame in it that shows the scene: a test page often runs the game in a frame. */
 async function holder(page) {
-  for (const f of page.frames?.().slice(0, 6) || [page]) if (await f.evaluate(() => Boolean(globalThis.__dropsEye?.camera)).catch(() => false)) return f;
-  return page;
+  // A frame that hangs never answers: it gets one second, and all are asked at once.
+  const frames = page.frames?.().slice(0, 6) || [page];
+  const has = await Promise.all(frames.map((f) => { let timer; return Promise.race([f.evaluate(() => Boolean(globalThis.__dropsEye?.camera)).catch(() => false), new Promise((done) => { timer = setTimeout(() => done(false), 1000); })]).finally(() => clearTimeout(timer)); }));
+  return frames[has.indexOf(true)] || page;
 }
 
 /** Measures the 3D scene of this page; '' when there is none. */
