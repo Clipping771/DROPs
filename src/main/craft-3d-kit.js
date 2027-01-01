@@ -11,8 +11,10 @@ def _coll(name):
     if c.name not in bpy.context.scene.collection.children and not any(c.name in k.children for k in bpy.data.collections): bpy.context.scene.collection.children.link(c)
     return c
 def _objs(what):
+    name = what
+    if what == 'Ground' and not bpy.data.collections.get(what) and not bpy.data.objects.get(what): what = [o for o in bpy.data.objects if o.get('drops_ground')] or None
     if isinstance(what, str): what = bpy.data.collections.get(what) or bpy.data.objects.get(what)
-    if what is None: raise ValueError('no collection or object of this name')
+    if what is None: raise ValueError(f'There is no collection or object called {name!r}. Collections: {[c.name for c in bpy.data.collections][:20]}')
     if hasattr(what, 'all_objects'): return [o for o in what.all_objects]
     return [what] if hasattr(what, 'matrix_world') else [bpy.data.objects[o] if isinstance(o, str) else o for o in what]
 def _world(o):
@@ -22,8 +24,9 @@ def _world(o):
 
 def wipe(*names):
     """Remove these collections or objects (by name) and everything in them. Other things stay."""
-    n = 0
-    for name in names:
+    n = 0; flat = []
+    for a in names: flat += [a] if isinstance(a, str) or hasattr(a, 'name') else list(a)
+    for name in [a if isinstance(a, str) else a.name for a in flat]:
         c = bpy.data.collections.get(name); one = bpy.data.objects.get(name)
         for o in (list(c.all_objects) if c else []) + ([one] if one else []):
             d = o.data; bpy.data.objects.remove(o); n += 1
@@ -619,7 +622,7 @@ def place(name, x, y, turn=None, ground='Ground', sink=0.0):
     obs = _named(name)
     if not obs: raise ValueError(f'There is nothing called {name}')
     heads = [o for o in obs if o.parent not in obs]; lo, hi, s = size(obs); main = heads[0]; at = _world(main).translation; c = Vector((at.x, at.y, lo[2])) if len(heads) == 1 else Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
-    mine = {o.name for o in obs}; under = [o for o in (_objs(ground) if not isinstance(ground, str) or bpy.data.collections.get(ground) or bpy.data.objects.get(ground) else []) if o.name not in mine]; z = drop(under, x, y, sink) if under else None
+    mine = {o.name for o in obs}; there = not isinstance(ground, str) or bpy.data.collections.get(ground) or bpy.data.objects.get(ground) or ground == 'Ground' and any(o.get('drops_ground') for o in bpy.data.objects); under = [o for o in (_objs(ground) if there else []) if o.name not in mine]; z = drop(under, x, y, sink) if under else None
     m = Matrix.Translation((x, y, c.z if z is None else z)) @ Matrix.Rotation(math.radians(turn or 0), 4, 'Z') @ Matrix.Translation(-c)
     for o in heads: w = m @ _world(o); o.matrix_basis = (_world(o.parent) @ o.matrix_parent_inverse).inverted() @ w if o.parent else w
     bpy.context.view_layer.update(); return f'{name} stands at {round(x, 2)}, {round(y, 2)}, {round(c.z if z is None else z, 2)}'
@@ -954,6 +957,7 @@ def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None
                 track = -0.045 * (math.exp(-((abs(v) - 0.75) / 0.2) ** 2)) * (1 + 0.5 * _wobble(i * 0.5, v, 1, seed)); p.append((q.x, q.y, high(q.x, q.y) + (-0.03 if edge else 0.025 * (1 - abs(u) ** 6) + 0.012 + track + 0.012 * _wobble(q.x * 2.1, q.y * 2.3, 0, seed))))
         k = m + 1; f = [(i * k + j, (i + 1) * k + j, (i + 1) * k + j + 1, i * k + j + 1) for i in range(len(l) - 1) for j in range(m)]
         o = _sheet(f'{name}_Road_{r_}', p, f, at, road_material or material, into); made.append(o)
+    for o in made: o['drops_ground'] = True  # found as 'Ground' by kit.drop, place, scatter and grass, whatever collection it is in
     return made
 def _sheet(name, pts, faces, at, material, into):
     """An open surface that looks up."""
@@ -1072,7 +1076,7 @@ def _shares(cam, res):
             n = re.sub(r'(?<=[a-z])[A-D]$', '', re.split(r'_(?=\d|Wall|Roof|Door|Window|Shutter|Rafter|Ridge|Beam|Wheel|Post|Nuts|Leaves|Fronds)', o.name)[0]) if hit and 'Road' not in o.name else o.name if hit else 'sky'
             got[n] = got.get(n, 0) + 1
             if hit: first[n] = min(first.get(n, 1e9), (p - w.translation).length)
-    ground = {o.name for o in _objs('Ground')} if bpy.data.collections.get('Ground') else set(); bare = sum(v for k, v in got.items() if k in ground or re.search(r'land|ground|road|terrain', k, re.I)); sky = got.get('sky', 0); things = 720 - bare - sky
+    ground = {o.name for o in bpy.data.objects if o.get('drops_ground')}; bare = sum(v for k, v in got.items() if k in ground or re.search(r'land|ground|road|terrain', k, re.I)); sky = got.get('sky', 0); things = 720 - bare - sky
     text = 'In the picture: ' + ', '.join(f'{k} {round(v / 7.2)}%' + (f' (from {first[k]:.0f} m)' if k in first else '') for k, v in sorted(got.items(), key=lambda x: -x[1])[:12])
     if bare + sky > 720 * 0.72: text += f'. Bare ground and sky fill {round((bare + sky) / 7.2)}%, everything you built only {round(things / 7.2)}%: bring the buildings and plants nearer (3 to 12 m from the eye), cover the ground (kit.grass), or go nearer with the eye and take a longer lens'
     return text
