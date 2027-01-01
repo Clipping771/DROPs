@@ -194,3 +194,13 @@ Colab. Same order and model for the mud house: 7 minutes and a broken roof befor
 - The whole village went into Unity by DROPs and qwen4 alone: order, `kit.unity`, build, look, report (`C:/DROPS/village`, 3,180 objects, build exit code 0). The first time the ground, road and walls came out white: colour nodes made by hand cost the picture, and the colours of the sky and the exposure were lost. All of it now goes along; each has a test in a real Blender that failed before.
 - `kit.land` goes on to the horizon; before, the sky showed under the trees at its end.
 - Weak: 49 of 100 like the wanted picture in colour and light; nothing moves in Unity yet; not tried in play mode; people and animals only for the middle distance; the last steps were ordered one by one, not in one go; one scene with one model, not against a simple loop.
+
+### The village comes alive (branch `feat/living-worlds`, 2027-01-01)
+
+- In Unity people walk along the road, hens peck, leaves and grass sway, and a player walks with W A S D. After the build DROPs plays the scene by itself and writes what worked, the speed and the errors to `Art/NAME-play.txt`, with a picture. Trial world: player walked 6.4 m, 3 of 3 people and 3 of 3 hens right, no errors. Village: player walked 6.5 m, no errors (its person is from the older kit and does not walk).
+- People have faces, hands with fingers, hems and folds; hens have feathers, wings and a fan tail.
+- `kit.match(reference)` turns the sky, sets the light and tones the large materials by trying and measuring, and keeps only what measures better. Village: 48 to 60 of 100 without a model. Its first version reached 66 by turning the lawn brown and the clay walls white; now every material keeps its own kind of colour.
+- DROPs keeps a copy of an open scene every few minutes, and sends a picture far from the wanted one back once while it still gets better.
+- Opening one notification card takes the others away. They waited for the window's focus, which Windows does not always give; that fits the card test that failed once in a whole run, but that failure was not seen again.
+- Speed: 4 to 10 pictures a second on the owner's laptop. The processor needs 8 to 10 ms a picture; the graphics card was held at 210 of 2100 MHz and 6 W while fully busy, so the number says little about the scene. Unity's own levels of detail were tried and taken out: trees lost their leaves and nothing got faster.
+- Weak: places and shapes still differ from the wanted picture; `kit.match` cannot change those.
