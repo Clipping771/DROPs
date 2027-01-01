@@ -153,7 +153,9 @@ class LoopGuard {
     if (this.calls.length > 200) this.calls.splice(0, this.calls.length - 200);
     let n = 0;
     for (let i = this.calls.length - 1; i >= 0 && this.calls[i] === sig; i--) n++;
-    if (n >= this.limit) {
+    // The same key again and again is how a game is played.
+    const limit = name === 'browser' && input?.action === 'press' ? this.limit * 4 : this.limit;
+    if (n >= limit) {
       this.metrics.loopBlocks++;
       const ef = this.exactFails.get(sig) || 0;
       if (ef >= this.limit - 1) {

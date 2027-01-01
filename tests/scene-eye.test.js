@@ -40,3 +40,23 @@ test('a long wait says how long it was, and a wait for words ends when they appe
   const long = (await browser.act('eye', { action: 'wait', seconds: 90 })).text; assert.match(long, /Waited 60 seconds \(the most for one call, not 90\)/); assert.match(long, /`target`/); assert.deepEqual(asked, [60_000]);
   assert.doesNotMatch((await browser.act('eye', { action: 'wait', seconds: 1 })).text, /Waited/);
 });
+
+// A player was moved by nothing with "press w", and the model wrote a key helper of its own instead of playing.
+test('a key in a 3D scene is held, says how far it went, and may be pressed again and again', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const html = page(1).replace("onkeydown = (e) => { if (e.key === 'w') z -= 2; };", "let down = false; onkeydown = (e) => { if (e.key === 'w') down = true; }; onkeyup = () => { down = false; }; setInterval(() => { if (down) z -= .1; }, 16);");
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(q.url === '/flat' ? '<!DOCTYPE html><title>f</title><p>x</p>' : html); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const at = `http://localhost:${/** @type {any} */ (srv.address()).port}`;
+  await browser.act('eye', { action: 'open', url: `${at}/` }); await browser.act('eye', { action: 'wait', seconds: 0.3 });
+  assert.match((await browser.act('eye', { action: 'press', key: 'w' })).text, /"w" was held for 0\.25 seconds; the camera of the 3D scene moved [\d.]+ units\. Give `seconds`/);
+  const far = Number(/moved ([\d.]+) units/.exec((await browser.act('eye', { action: 'press', key: 'w', seconds: 1 })).text)?.[1]); assert.ok(far > 1, `moved ${far}`);
+  await browser.act('eye', { action: 'open', url: `${at}/flat` }); assert.doesNotMatch((await browser.act('eye', { action: 'press', key: 'w' })).text, /was held/);
+  const { LoopGuard } = require('../src/main/guards'), guard = new LoopGuard(); for (let i = 0; i < 8; i++) assert.equal(guard.check('browser', { action: 'press', key: 'w' }), null);
+});
+
+test('steps written like calls of their own are read, as a real run sent them', () => {
+  const { validate } = require('../src/main/tools'), put = (x) => validate('browser', x);
+  const input = /** @type {any} */ ({ action: 'play', steps: [{ action: 'wait', seconds: 2 }, { action: 'press', key: 'w', seconds: 1.5 }, { action: 'press', key: 'e' }, { action: 'read', read: ['game.state'] }, { action: 'fill', target: 'Name', value: 'Ana' }, 'click Save'], width: 900 });
+  assert.ok(!put(input)); assert.deepEqual(input.steps, ['wait 2', 'hold w 1.5', 'press e', 'fill Name = Ana', 'click Save']); assert.deepEqual(input.read, ['game.state']);
+  const odd = /** @type {any} */ ({ action: 'play', steps: [{ action: 'dance' }] }); assert.match(String(put(odd)), /steps/);
+});

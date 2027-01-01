@@ -1605,7 +1605,15 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
         let blank = false; // Enter in an empty field does nothing on a good page
         const isBlank = (n) => 'value' in n && !/^(submit|button|checkbox|radio)$/.test(n.type) && !String(n.value).trim();
         if (input.target) { const el = await locate(page, input.target, 'fill'); await aimLocator(el, 'Press ' + (input.key || 'Enter')); blank = await el.evaluate(isBlank, null, { timeout: 2000 }).catch(() => false); await el.press(input.key || 'Enter'); }
-        else { emitCursor(true, 'Press ' + (input.key || 'Enter'), 0.5, 0.5); await page.keyboard.press(input.key || 'Enter'); }
+        else {
+          emitCursor(true, 'Press ' + (input.key || 'Enter'), 0.5, 0.5);
+          // A game moves while a key is down: a tap of no length moved a player by nothing, and the model took the keyboard for broken.
+          const eye = require('./scene-eye'), from = await eye.where(page), asked = Number(input.seconds) > 0 ? Math.min(Number(input.seconds), 10) : 0;
+          const ms = asked ? asked * 1000 : from && /^(?:[wasd]|Arrow\w+|Key[WASD])$/i.test(input.key || '') ? 250 : 0;
+          if (ms) { await page.keyboard.down(input.key || 'Enter'); try { await require('node:timers/promises').setTimeout(ms, undefined, { signal }); } finally { await page.keyboard.up(input.key || 'Enter').catch(() => {}); } } else await page.keyboard.press(input.key || 'Enter');
+          const moved = from && ms ? eye.apart(from, await eye.where(page)) : null;
+          if (moved != null) s.waited = `"${input.key}" was held for ${ms / 1000} seconds; the camera of the 3D scene moved ${moved} units.${asked ? '' : ' Give `seconds` (up to 10) to hold it longer.'}`;
+        }
         const same = await afterInteract(before);
         s.expectsChange = !blank;
         s.unchanged = /^(Enter|NumpadEnter)$/.test(input.key || 'Enter') && same;

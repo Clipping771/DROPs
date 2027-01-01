@@ -85,4 +85,8 @@ async function look(page) {
   try { return inWords(await page.evaluate(measured)); } catch { return { line: '', issue: '' }; }
 }
 
-module.exports = { listen, measured, inWords, look };
+/** Where the camera of the 3D scene stands, or null without one. */
+const where = (page) => page.evaluate(() => { const e = globalThis.__dropsEye; return e?.camera ? e.at(e.camera) : null; }).catch(() => null);
+const apart = (a, b) => (a && b ? Number(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]).toFixed(1)) : null);
+
+module.exports = { where, apart, listen, measured, inWords, look };
