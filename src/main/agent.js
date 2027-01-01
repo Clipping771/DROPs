@@ -2212,8 +2212,10 @@ class AgentSession {
         if (run.uiDirty) leadRun.uiDirty = true;
         leadRun.toolCalls = (leadRun.toolCalls || 0) + (run.toolCalls || 0);
         // In a real run a helper had written its file after 15 steps and tested it until the limit; the finished work counted as failed.
-        const left = 39 - i, hurry = left === 20 || left === 8
-          ? [{ type: 'text', text: `[DROPs] ${left} steps are left for this part. ${run.edited ? 'If what was asked is written and its check passes, stop now and answer with a short report: trying out the whole program comes later and is not yours.' : 'Nothing was changed yet: make the change now, or answer with what stops you.'}` }] : [];
+        // Two helpers sent to write main.js read and repaired other files until their limit: the file itself was never begun.
+        const left = 39 - i, missing = left === 28 || left === 20 || left === 8 ? (u.input.files || []).filter((f) => !/[*?]/.test(f) && !fs.existsSync(path.resolve(this.data.projectDir, f))) : [];
+        const hurry = missing.length ? [{ type: 'text', text: `[DROPs] ${missing.join(', ')} does not exist yet, and writing it is this part. ${left} steps are left. Write it now with write_file from what you have read, even if a detail is still open, then try it out and repair it. Faults in other files come after that.` }]
+          : left === 20 || left === 8 ? [{ type: 'text', text: `[DROPs] ${left} steps are left for this part. ${run.edited ? 'If what was asked is written and its check passes, stop now and answer with a short report: trying out the whole program comes later and is not yours.' : 'Nothing was changed yet: make the change now, or answer with what stops you.'}` }] : [];
         messages.push({ role: 'user', content: [...results, ...await this.asSeen(images, opts.model, signal), ...hurry] });
       }
       outOfSteps = true;

@@ -518,3 +518,25 @@ test('a plan whose only fault is its depth is taken at once; a helper hears when
     assert.match(prompts.s0, /reads only the syntax.*run the code once yourself/); assert.doesNotMatch(prompts.s1, /reads only the syntax/);
   });
 });
+
+// Two helpers were sent to write main.js. Each read and repaired other files for 40 steps; the game had no start.
+test('a helper that works on everything but the new file of its step is told that the file is missing', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), providers = require('../src/main/providers'), cli = require('../src/cli'), { AgentSession } = require('../src/main/agent');
+  const { drivePlanExecution } = require('../src/main/planner'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-start-')), real = providers.callModel;
+  const data = cli.initSessionData({ project: root, mode: 'yolo' }); data.plan = { goal: 'g', tasks: [{ id: 'main', content: 'Write the start', status: 'pending', dependsOn: [], acceptance: 'node --check main.js', files: ['main.js', 'old.js'] }] };
+  fs.writeFileSync(path.join(root, 'old.js'), 'let a = 0;\n');
+  const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }), getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}) });
+  t.after(async () => { providers.callModel = real; await agent.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
+  let calls = 0, told = '';
+  providers.callModel = async ({ messages }) => {
+    calls++; const use = (name, input) => ({ content: [{ type: 'tool_use', id: `c${calls}`, name, input }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} });
+    if (fs.existsSync(path.join(root, 'main.js'))) return { content: [{ type: 'text', text: 'Written.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+    told = messages.at(-1).content.filter((b) => b.type === 'text' && /does not exist yet/.test(b.text)).map((b) => b.text).join('');
+    return told ? use('write_file', { path: 'main.js', content: 'const a = 1;\n' }) : use('write_file', { path: 'old.js', content: `let a = ${calls};\n` });
+  };
+  const run = { editedFiles: new Set(), diagErrors: new Map(), cross: null, verify: null };
+  agent.runTaskAcceptance = async () => ({ passed: fs.existsSync(path.join(root, 'main.js')), output: 'x' });
+  const end = await drivePlanExecution(agent, { ctx: agent.makeCtx({ at: Date.now(), files: {} }, new AbortController().signal), opts: { model: 'claude-haiku-5-5' }, run });
+  assert.equal(end.status, 'completed'); assert.ok(calls < 20, `${calls} steps`);
+  assert.equal(fs.existsSync(path.join(root, 'main.js')), true);
+});
