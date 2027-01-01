@@ -26,7 +26,7 @@ public static class DropsScene
         catch (Exception e) { Debug.LogException(e); if (Application.isBatchMode) EditorApplication.Exit(1); }
     }
     [InitializeOnLoadMethod] static void Again() { if (SessionState.GetString("drops_try", "") != "") { EditorApplication.update -= Trial; EditorApplication.update += Trial; } }
-    static readonly List<string> bad = new List<string>(); static readonly System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch(); static int frames, last = -1; static double spent; static Vector3 from; static RenderTexture see; static Dictionary<Transform, Vector3> was;
+    static readonly List<string> bad = new List<string>(); static readonly System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch(); static int frames, last = -1; static double spent, own; static Vector3 from; static RenderTexture see; static Dictionary<Transform, Vector3> was;
     static void Hear(string m, string st, LogType t) { if (t != LogType.Log && t != LogType.Warning && (st + m).Contains("Assets/") && bad.Count < 8 && !bad.Contains(m.Split('\n')[0])) bad.Add(m.Split('\n')[0]); }
     static void Trial()
     {
@@ -43,7 +43,7 @@ public static class DropsScene
         if (cam && frames > 30)
         {
             // Reading one point back makes the graphics card finish, so the time is that of the whole picture.
-            watch.Restart(); cam.targetTexture = see; cam.Render(); RenderTexture.active = see; var t = new Texture2D(1, 1); t.ReadPixels(new Rect(0, 0, 1, 1), 0, 0); RenderTexture.active = null; cam.targetTexture = null; UnityEngine.Object.Destroy(t); spent += watch.Elapsed.TotalMilliseconds;
+            watch.Restart(); cam.targetTexture = see; cam.Render(); own += watch.Elapsed.TotalMilliseconds; RenderTexture.active = see; var t = new Texture2D(1, 1); t.ReadPixels(new Rect(0, 0, 1, 1), 0, 0); RenderTexture.active = null; cam.targetTexture = null; UnityEngine.Object.Destroy(t); spent += watch.Elapsed.TotalMilliseconds;
         }
         if (frames < 210) return;
         var said = new List<string>(); var hens = UnityEngine.Object.FindObjectsByType<DropsHen>(FindObjectsSortMode.None);
@@ -51,7 +51,7 @@ public static class DropsScene
         else said.Add("player: none, there is no ground below the camera");
         if (was.Count > 0) said.Add("people: " + was.Count(w => w.Key.GetComponent<DropsWalker>().stride < 0.05f || w.Key.GetComponent<DropsWalker>().Walked > 1) + " of " + was.Count + " walk or stand as they should");
         if (hens.Length > 0) said.Add("hens: " + hens.Count(h => h.Pecks > 0) + " of " + hens.Length + " pecked");
-        said.Add("speed: " + (1000 * (frames - 30) / spent).ToString("0") + " pictures a second at 1920 x 1080, on this computer (drawing only)");
+        said.Add("speed: " + (1000 * (frames - 30) / spent).ToString("0") + " pictures a second at 1920 x 1080, on this computer (drawing only; one picture: processor " + (own / (frames - 30)).ToString("0") + " ms, graphics card " + ((spent - own) / (frames - 30)).ToString("0") + " ms" + (spent - own > 4 * own && spent > 40 * (frames - 30) ? "; if the card is a good one, see whether the computer holds it back: power plan, charger, quiet mode" : "") + ")");
         if (cam) Picture(cam, "Art/" + n + "-play.png", 1920, 1080);
         End(n, string.Join("\n", said));
     }
@@ -141,7 +141,7 @@ public static class DropsScene
         Directory.CreateDirectory("Assets/Settings"); AssetDatabase.Refresh(); var data = ScriptableObject.CreateInstance(rt); AssetDatabase.CreateAsset(data, "Assets/Settings/Renderer.asset");
         var make = at.GetMethod("Create", new[] { Type.GetType("UnityEngine.Rendering.Universal.ScriptableRendererData, Unity.RenderPipelines.Universal.Runtime") }); var asset = (RenderPipelineAsset)make.Invoke(null, new object[] { data });
         var o = new SerializedObject(asset); void Set(string n, Action<SerializedProperty> f) { var q = o.FindProperty(n); if (q != null) f(q); }
-        Set("m_ShadowDistance", q => q.floatValue = 90); Set("m_ShadowCascadeCount", q => q.intValue = 4); Set("m_MainLightShadowmapResolution", q => q.intValue = 4096); Set("m_SoftShadowsSupported", q => q.boolValue = true); Set("m_MSAA", q => q.intValue = 4); o.ApplyModifiedPropertiesWithoutUndo();
+        Set("m_ShadowDistance", q => q.floatValue = 60); Set("m_ShadowCascadeCount", q => q.intValue = 2); Set("m_MainLightShadowmapResolution", q => q.intValue = 4096); Set("m_SoftShadowsSupported", q => q.boolValue = true); Set("m_MSAA", q => q.intValue = 4); o.ApplyModifiedPropertiesWithoutUndo();
         AssetDatabase.CreateAsset(asset, "Assets/Settings/Pipeline.asset"); GraphicsSettings.defaultRenderPipeline = asset; for (int i = 0; i < QualitySettings.names.Length; i++) { QualitySettings.SetQualityLevel(i, false); QualitySettings.renderPipeline = asset; } PlayerSettings.colorSpace = ColorSpace.Linear; AssetDatabase.SaveAssets();
     }
     public static void Build(string json)
@@ -196,7 +196,7 @@ public static class DropsScene
             var me = new GameObject("Player"); me.tag = "Player"; me.layer = 2; me.transform.SetPositionAndRotation(floor.point + Vector3.up * 0.05f, Quaternion.Euler(0, cam.transform.eulerAngles.y, 0)); var cc = me.AddComponent<CharacterController>(); cc.height = 1.75f; cc.radius = 0.28f; cc.center = Vector3.up * 0.9f; cc.stepOffset = 0.35f;
             cam.transform.SetParent(me.transform, true); me.AddComponent<DropsPlayer>().eye = cam.transform; if (floor.distance > 2.2f || floor.distance < 1.2f) cam.transform.localPosition = Vector3.up * 1.62f;
         }
-        QualitySettings.shadowDistance = 90; DynamicGI.UpdateEnvironment();
+        QualitySettings.shadowDistance = 60; DynamicGI.UpdateEnvironment();
         Directory.CreateDirectory("Assets/Scenes"); var to = "Assets/Scenes/" + d.name + ".unity"; EditorSceneManager.SaveScene(scene, to);
         if (!EditorBuildSettings.scenes.Any(s => s.path == to)) EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(to, true) }.Concat(EditorBuildSettings.scenes).ToArray();
         AssetDatabase.SaveAssets(); Debug.Log("DROPS_SCENE " + to + ": " + (d.objs.Length - missing) + " objects, " + meshes.Count + " meshes, " + mats.Count + " materials, " + missing + " without mesh");

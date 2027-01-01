@@ -820,7 +820,20 @@ def chicken(name, at=(0, 0, 0), turn=0, size_=0.38, pecking=False, colour=(0.22,
     wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g = size_ / 0.38; p = lambda *q: tuple(c * g for c in q); k = dict(into=into, faces=2500, detail=0.005 * g)
     f, red, leg = [surface(n, c, roughness=0.9, wear=w, bumps=0.16, px=256) for n, c, w in ((f'{name}_feathers', colour, 0.55), ('Hen_red', (0.45, 0.02, 0.015), 0.15), ('Hen_legs', (0.45, 0.28, 0.06), 0.2))]
     head = (-0.235, 0.045) if pecking else (-0.13, 0.335); neck = [p(0, -0.1, 0.2, 0.05), p(0, -0.17, 0.13, 0.034), p(0, head[0], head[1] + 0.01, 0.026)] if pecking else [p(0, -0.08, 0.215, 0.058), p(0, -0.125, 0.28, 0.034), p(0, head[0], head[1], 0.027)]
-    made = [body(name, [[p(0, -0.1, 0.19, 0.055, 0.06), p(0, -0.03, 0.185, 0.085, 0.088), p(0, 0.06, 0.195, 0.07, 0.075), p(0, 0.13, 0.235, 0.03, 0.045)], neck, [p(0, 0.1, 0.22, 0.025, 0.05), p(0, 0.17, 0.3, 0.016, 0.05), p(0, 0.2, 0.37, 0.008, 0.03)], [p(0.07, -0.06, 0.205, 0.03, 0.045), p(0.083, 0.03, 0.195, 0.02, 0.042), p(0.06, 0.12, 0.21, 0.01, 0.02)], [p(-0.07, -0.06, 0.205, 0.03, 0.045), p(-0.083, 0.03, 0.195, 0.02, 0.042), p(-0.06, 0.12, 0.21, 0.01, 0.02)]], at, material=f, **k)]
+    made = [body(name, [[p(0, -0.1, 0.195, 0.05, 0.058), p(0, -0.045, 0.18, 0.082, 0.088), p(0, 0.03, 0.182, 0.083, 0.086), p(0, 0.09, 0.205, 0.058, 0.066), p(0, 0.13, 0.235, 0.032, 0.045)], neck, [p(0, head[0] - 0.002, head[1] + 0.006, 0.024, 0.022), p(0, head[0] - 0.016, head[1], 0.014)], [p(0.036, -0.02, 0.15, 0.036), p(0.036, -0.012, 0.115, 0.022)], [p(-0.036, 0.03, 0.15, 0.036), p(-0.036, 0.035, 0.115, 0.022)]], at, material=f, **k)]
+    def plume(q, where, out, l, w):  # one feather: a thin leaf with a rounded end, lying where it grows
+        out = Vector(out).normalized(); side = Vector(q[0]).normalized(); up = side.cross(out).normalized(); base = len(pts)
+        for t, b in ((0, 0.45), (0.35, 0.95), (0.7, 1.0), (0.92, 0.6), (1, 0.12)): mid = Vector(where) + out * l * t + up * l * q[1] * t * t; pts.extend([tuple((mid - side * w * b) * g), tuple((mid + up * w * 0.35) * g), tuple((mid + side * w * b) * g)])
+        for r_ in range(4):
+            for c_ in (0, 1): a = base + r_ * 3 + c_; faces.append((a, a + 1, a + 4, a + 3))
+    pts, faces = [], []
+    for i in range(9): t = (i - 4) / 4; plume(((1, 0, 0) if abs(t) < 0.1 else (0.35, 0.94 * abs(t), 0), -0.35), (t * 0.018, 0.115, 0.24), (t * 0.42, 0.72, 0.85 - abs(t) * 0.35), 0.15 - abs(t) * 0.03, 0.017)
+    for q in (1, -1):
+        for row, (y0, z0, l, n_) in enumerate(((-0.06, 0.235, 0.06, 5), (-0.045, 0.215, 0.075, 5), (-0.03, 0.19, 0.11, 6))):
+            for i in range(n_): plume(((0.25 * q, 0, 1), 0.06), (q * (0.074 + row * 0.006 - i * 0.002), y0 + i * 0.02, z0 - i * 0.004), (q * (0.05 - i * 0.02), 1, -0.18 + i * 0.03), l, 0.0145)
+    quills = surface(f'{name}_quills', tuple(c * 0.55 for c in colour), roughness=0.75, wear=0.5, bumps=0.1, px=128); made.append(mesh(name + '_Feathers', pts, faces, at, into=into, material=quills, smooth=60))
+    eye = bpy.data.materials.get('Eye_dark') or surface('Eye_dark', (0.012, 0.007, 0.004), roughness=0.15, wear=0, bumps=0, px=64)
+    made.append(body(name + '_Eyes', [[p(q * 0.0205, head[0] - 0.008, head[1] + 0.009, 0.0042), p(q * 0.021, head[0] - 0.009, head[1] + 0.009, 0.0042)] for q in (1, -1)], at, material=eye, **dict(k, detail=0.0018 * g, soften=1)))
     d = (0, -0.03, -0.02) if pecking else (0, -0.04, -0.006); made.append(body(name + '_Beak', [[p(0, head[0] - 0.015, head[1], 0.012), p(0, head[0] + d[1], head[1] + d[2], 0.004)]], at, material=leg, **dict(k, detail=0.003 * g)))
     made.append(body(name + '_Comb', [[p(0, head[0] - 0.01, head[1] + 0.025, 0.006, 0.01), p(0, head[0] + 0.008, head[1] + 0.036, 0.006, 0.014), p(0, head[0] + 0.03, head[1] + 0.026, 0.005, 0.008)], [p(0, head[0] - 0.02, head[1] - 0.012, 0.007), p(0, head[0] - 0.02, head[1] - 0.034, 0.008)]], at, material=red, **dict(k, detail=0.003 * g)))
     made.append(body(name + '_Legs', [c for x, y in ((0.035, -0.02), (-0.035, 0.03)) for c in ([p(x, y, 0.13, 0.012), p(x, y + 0.01, 0.07, 0.007), p(x, y, 0.012, 0.007)], [p(x, y, 0.01, 0.006), p(x, y - 0.045, 0.006, 0.004)], [p(x, y, 0.01, 0.006), p(x + 0.022, y - 0.035, 0.006, 0.004)], [p(x, y, 0.01, 0.006), p(x - 0.022, y - 0.035, 0.006, 0.004)], [p(x, y, 0.01, 0.006), p(x, y + 0.025, 0.006, 0.004)])], at, material=leg, **dict(k, detail=0.0035 * g)))
@@ -1153,9 +1166,8 @@ def tone(what, saturation=1.0, bright=1.0, tint=None, hue=0.0):
     else:
         mats = [m for m in bpy.data.materials if m.name == what or m.name.startswith(str(what))] if isinstance(what, str) else [what]
         trees = [(m.node_tree, next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None), 'Base Color') for m in mats if m.node_tree]
-    if what != 'sky':
-        import json
-        for m in mats: m['drops_toned'] = json.dumps(dict(saturation=saturation, bright=bright, tint=list(tint) if tint else None, hue=hue))
+    import json
+    for m in ([bpy.context.scene.world] if what == 'sky' and trees else mats if what != 'sky' else []): m['drops_toned'] = json.dumps(dict(saturation=saturation, bright=bright, tint=list(tint) if tint else None, hue=hue))
     if not trees: raise ValueError(f'There is no material called {what!r}. Materials: {[m.name for m in bpy.data.materials][:30]}, or "sky"')
     for t, s_, k in trees:
         if not s_: continue
@@ -1187,8 +1199,8 @@ def daylight(sky=None, height=28, turn=-50, strength=5.0, warm=0.45, sky_strengt
     try: sc.view_settings.look = 'AgX - Medium High Contrast'
     except TypeError: pass
     return o
-def view(path, eye, target, lens=35, res=(1920, 1080), exposure=0.0, samples=48, like=None):
-    """Renders the whole place as somebody standing there sees it: eye and target are points in metres (1.6 over the ground for a person). The camera stays as Scene_Camera. like = a picture to come close to (reference.jpg): the colours of both are compared place by place and the biggest differences are named."""
+def view(path, eye, target, lens=35, res=(1920, 1080), exposure=None, samples=48, like=None):
+    """Renders the whole place as somebody standing there sees it: eye and target are points in metres (1.6 over the ground for a person). The camera stays as Scene_Camera, and the light of the last picture unless exposure is given. like = a picture to come close to (reference.jpg): the colours of both are compared place by place and the biggest differences are named."""
     shot = _shot(path, like); wipe('Studio'); sc = bpy.context.scene; cam = bpy.data.objects.get('Scene_Camera')
     if not cam: cam = bpy.data.objects.new('Scene_Camera', bpy.data.cameras.new('Scene_Camera')); _coll('Light').objects.link(cam)
     cam.data.lens = lens; cam.data.clip_start = 0.05; cam.data.clip_end = 2000; cam.location = _v(eye); cam.rotation_euler = (_v(target) - _v(eye)).to_track_quat('-Z', 'Y').to_euler(); sc.camera = cam
@@ -1196,6 +1208,7 @@ def view(path, eye, target, lens=35, res=(1920, 1080), exposure=0.0, samples=48,
     if hasattr(sc, 'eevee'):
         for k, v in (('taa_render_samples', samples), ('use_raytracing', True), ('use_shadows', True)):
             if hasattr(sc.eevee, k): setattr(sc.eevee, k, v)
+    exposure = sc.view_settings.exposure if exposure is None else exposure  # what kit.match found stays
     sc.view_settings.exposure = exposure; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = shot; os.makedirs(os.path.dirname(sc.render.filepath), exist_ok=True); bpy.context.view_layer.update(); bpy.ops.render.render(write_still=True)
     said = f'{sc.render.filepath}\n{_shares(cam, res)}' + (_unlike(sc.render.filepath, _path(like), exposure) if like else ''); print(said)
     try: print('DROPS_VIEW ' + _beside(sc.render.filepath, _path(like) if like else None))
@@ -1228,9 +1241,88 @@ def _unlike(mine, other, exposure=0.0):
     lin = lambda q: np.median(np.concatenate([(np.maximum(c, 0) ** 2.2) @ np.array((.21, .72, .07), np.float32) for line in q for c in line])) + 1e-4
     step = math.log2(float(lin(b) / lin(a))); sat = lambda q: float(np.mean([c.max(1) - c.min(1) for line in q for c in line])); help_ = ''
     if abs(step) > 0.25: help_ += f' It is too {"dark" if step > 0 else "light"}: kit.view(..., exposure={exposure + max(-2, min(2, step)):.1f}).'
-    if sat(b) > sat(a) * 1.25: help_ += ' The wanted colours are stronger: kit.tone(material, saturation=1.5, bright=1.2, tint=(r, g, b)) for the large surfaces, kit.tone("sky", saturation=1.4) for the sky, and the sun warmer with kit.daylight(warm=).'
+    if sat(b) > sat(a) * 1.25: help_ += ' The wanted colours are stronger.'
+    if sum(d for d, _ in out) / 12 > 0.16: help_ += ' kit.match(like) finds the sky, the light and the colours of the large surfaces by trying and measuring, in one line: call it once the large things stand, instead of trying numbers.'
     out.sort(reverse=True); far = [t for d, t in out if d > 0.22][:5]
     return f'\n{max(0, round(100 - 100 * sum(d for d, _ in out) / 12 / 0.8))} of 100 like the wanted picture in colour and light.' + help_ + (' Biggest differences: ' + '; '.join(far) + '. Change what stands there (ground, plants, tint of the material, sky) before anything small.' if far else '')
+def match(like, seconds=100):
+    """Brings the colours and the light of the finished view near to a picture (reference.jpg): turns the sky, sets the exposure and tones the large materials, tries each on a small picture from Scene_Camera, and keeps only what measures better. Call it after kit.view, when the large things stand; then kit.view again. Shapes and places it cannot change."""
+    import colorsys, json, time
+    sc = bpy.context.scene; cam = bpy.data.objects.get('Scene_Camera')
+    if not cam: raise ValueError('kit.match needs the view first: kit.view(path, eye, target, like=...)')
+    N = 48; till = time.time() + seconds; out = os.path.join(bpy.app.tempdir, 'drops_match.png'); rd = sc.render; was = (rd.resolution_x, rd.resolution_y, rd.filepath, rd.image_settings.file_format, getattr(sc.eevee, 'taa_render_samples', 48)); cam.data.clip_end = max(cam.data.clip_end, 2000); sc.camera = cam
+    def read(f): im = bpy.data.images.load(f, check_existing=False); im.scale(N, N); a = np.empty(N * N * 4, np.float32); im.pixels.foreach_get(a); bpy.data.images.remove(im); return a.reshape(N, N, 4)[..., :3].copy()
+    def shoot(): bpy.context.view_layer.update(); bpy.ops.render.render(write_still=True); return read(out)
+    want = read(_path(like)); cells = lambda a: a.reshape(4, 12, 3, 16, 3).transpose(0, 2, 1, 3, 4).reshape(12, 192, 3)
+    def near(a): x, y = cells(a), cells(want); return 100 - 100 * float((np.abs(x.mean(1) - y.mean(1)).sum(1) + 0.5 * np.abs(x.reshape(12, -1).std(1) - y.reshape(12, -1).std(1))).sum()) / 12 / 0.8
+    rd.resolution_x = 384; rd.resolution_y = max(1, round(384 * was[1] / was[0])); rd.filepath = out; rd.image_settings.file_format = 'PNG'; tries = 0; did = []
+    if hasattr(sc, 'eevee'): sc.eevee.taa_render_samples = 8
+    keep = rd.use_persistent_data; rd.use_persistent_data = True
+    try:
+        now = shoot(); best = first = near(now)
+        def attempt(do, undo, word):
+            nonlocal now, best, tries
+            if time.time() > till: return False
+            do(); tries += 1; a = shoot(); n = near(a)
+            if n > best + 0.15: now, best = a, n; did.append(word); return True
+            undo(); return False
+        dg = bpy.context.evaluated_depsgraph_get(); w = cam.matrix_world.copy(); tx = cam.data.sensor_width / 2 / cam.data.lens; ty = tx * rd.resolution_y / rd.resolution_x; seen = {}
+        for j in range(N):
+            for i in range(N):
+                hit, _, _, f, o, _ = sc.ray_cast(dg, w.translation, (w.to_3x3() @ Vector(((i + 0.5) * 2 / N * tx - tx, (j + 0.5) * 2 / N * ty - ty, -1))).normalized()); m = None
+                if hit:
+                    ms = [q.material for q in o.material_slots]; me = o.evaluated_get(dg).data
+                    if ms: m = ms[min(me.polygons[f].material_index if f < len(me.polygons) else 0, len(ms) - 1)]
+                seen.setdefault(m.name if m else None if hit else 'sky', []).append((j, i))
+        def light(v): sc.view_settings.exposure = v
+        def expose():
+            l = lambda a: float(np.median(np.maximum(a, 0) ** 2.2 @ np.array((.21, .72, .07), np.float32))) + 1e-4; e = sc.view_settings.exposure; step = max(-1.5, min(1.5, math.log2(l(want) / l(now))))
+            for q in (step, step / 2):
+                if abs(q) > 0.08 and attempt(lambda: light(e + q), lambda: light(e), f'exposure {e + q:.2f}'): break
+        own = {}
+        def colour(name):
+            """What the wanted picture shows where this material is, if it can be the same kind of thing there."""
+            at = tuple(np.array(seen[name]).T); mine, its = now[at], want[at]; hm, sm, _ = colorsys.rgb_to_hsv(*mine.mean(0)); hs = np.array([colorsys.rgb_to_hsv(*c) for c in its]); own.setdefault(name, (hm, sm)); firm = own[name][1] > (0.12 if 0.17 < own[name][0] < 0.45 else 0.28)  # a pale grey has no colour to keep, a pale green has
+            if name == 'sky': ok = ((hs[:, 0] > 0.45) & (hs[:, 0] < 0.75)) | (hs[:, 1] < 0.2)
+            else: away = np.abs((hs[:, 0] - hm + 0.5) % 1 - 0.5); ok = (away < (0.055 if firm else 0.3 if sm > 0.12 else 1)) & (hs[:, 1] > 0.5 * min(sm, 0.6)) & ~((hs[:, 0] > 0.45) & (hs[:, 0] < 0.75) & (hs[:, 1] > 0.1))
+            if ok.mean() < 0.15: return None
+            old, new = np.maximum(mine.mean(0), 0.01), np.maximum(its[ok].mean(0), 0.01)
+            h0, s0 = own[name]
+            if name != 'sky' and firm:  # grass stays green and a clay wall clay: a better number is not worth another kind of thing
+                h1, s1, v1 = colorsys.rgb_to_hsv(*new); off = (h1 - h0 + 0.5) % 1 - 0.5; new = np.array(colorsys.hsv_to_rgb((h0 + max(-0.02, min(0.02, off))) % 1, max(s1, 0.75 * s0), v1))
+            return (new / old) ** 2.2
+        def get(name):
+            try: old = json.loads((sc.world if name == 'sky' else bpy.data.materials[name]).get('drops_toned') or '{}')
+            except (ValueError, KeyError): old = {}
+            return dict(saturation=old.get('saturation', 1.0), bright=old.get('bright', 1.0), tint=old.get('tint'), hue=old.get('hue', 0.0))
+        big = sorted((k for k in seen if k and len(seen[k]) > N * N * 0.015), key=lambda k: -len(seen[k]))[:9]; expose()
+        put = lambda name, v: tone(bpy.data.materials[name] if name != 'sky' else 'sky', **v)
+        def better(name, part):
+            ratio = colour(name)
+            if ratio is None or float(np.abs(np.log(ratio)).max()) < 0.06: return None
+            old = get(name); t = np.clip(np.array(old['tint'] or (1, 1, 1)) * old['bright'] * ratio ** part, 0.25, 3.0); b = float(t.max()); return dict(old, bright=b, tint=[float(c) for c in t / b])
+        for part in (1.0, 0.7):  # all at once first: most of the way for one picture
+            new = {n: v for n in big for v in [better(n, part)] if v}; old = {n: get(n) for n in new}
+            if new: attempt(lambda: [put(n, v) for n, v in new.items()], lambda: [put(n, v) for n, v in old.items()], 'colours of ' + ', '.join(new))
+        tree = sc.world.node_tree if sc.world else None; env = next((n for n in tree.nodes if n.type == 'TEX_ENVIRONMENT'), None) if tree else None
+        if env and 'sky' in seen:  # another side of the same sky: blue or cloudy, bright or calm
+            turn = env.inputs['Vector'].links[0].from_node if env.inputs['Vector'].is_linked else None
+            if not turn: at = tree.nodes.new('ShaderNodeTexCoord'); turn = tree.nodes.new('ShaderNodeMapping'); tree.links.new(at.outputs['Generated'], turn.inputs[0]); tree.links.new(turn.outputs[0], env.inputs['Vector'])
+            if turn.type == 'MAPPING':
+                def face(v): turn.inputs['Rotation'].default_value[2] = v
+                for k in (2, 4, 6, 1, 3, 5, 7): v = turn.inputs['Rotation'].default_value[2]; attempt(lambda: face(math.radians(45 * k)), lambda: face(v), f'sky turned by {45 * k} degrees')
+        for turn_ in range(3):
+            before = best
+            for name in big:
+                for part in (1.0, 0.5):
+                    new, old = better(name, part), get(name)
+                    if not new or attempt(lambda: put(name, new), lambda: put(name, old), name): break
+            expose()
+            if best - before < 0.5 or time.time() > till: break
+    finally:
+        rd.resolution_x, rd.resolution_y, rd.filepath, rd.image_settings.file_format = was[:4]; rd.use_persistent_data = keep
+        if hasattr(sc, 'eevee'): sc.eevee.taa_render_samples = was[4]
+    said = f'{first:.0f} -> {best:.0f} of 100 like the wanted picture in colour and light, {tries} tries. Kept: {", ".join(dict.fromkeys(did)) or "nothing, no change measured better"}. ' + ('What is left is not the colour but what stands where: compare the places of the buildings, trees, road and sky.' if best < 80 else 'Take the large picture now with kit.view.'); print(said); return said
 def _shares(cam, res):
     """How much of the picture each thing fills, by looking through a grid of 36 x 20 points."""
     dg = bpy.context.evaluated_depsgraph_get(); sc = bpy.context.scene; w = cam.matrix_world; tx = cam.data.sensor_width / 2 / cam.data.lens; ty = tx * res[1] / res[0]; got = {}; first = {}
@@ -1352,8 +1444,9 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
     if env:
         f = bpy.path.abspath(env.image.filepath); to = os.path.join(tex, 'Sky' + os.path.splitext(f)[1])
         back = next((n for n in sc.world.node_tree.nodes if n.type == 'BACKGROUND'), None); q, _, t = origin(back.inputs['Color'], True) if back else (None, None, (1, 1, 1)); how = ([('multiply', 1, t)] if min(t) < 0.999 or max(t) > 1.001 else []) + tones if q else []
-        if how:
-            a = toned(grey(env.image, 4096), how, True); to = os.path.join(tex, 'Sky.hdr'); im = bpy.data.images.new('drops_tmp', a.shape[1], a.shape[0], float_buffer=True); im.colorspace_settings.name = 'Non-Color'; im.pixels.foreach_set(np.ascontiguousarray(a, np.float32).ravel()); im.filepath_raw = to; im.file_format = 'HDR'; im.save(); bpy.data.images.remove(im); data['sky'] = rel(to)
+        spin = env.inputs['Vector'].links[0].from_node if env.inputs['Vector'].is_linked else None; spin = spin.inputs['Rotation'].default_value[2] / (2 * math.pi) if spin and spin.type == 'MAPPING' else 0
+        if how or spin:
+            a = toned(grey(env.image, 4096), how, True); a = np.roll(a, round(spin * a.shape[1]), 1); to = os.path.join(tex, 'Sky.hdr'); im = bpy.data.images.new('drops_tmp', a.shape[1], a.shape[0], float_buffer=True); im.colorspace_settings.name = 'Non-Color'; im.pixels.foreach_set(np.ascontiguousarray(a, np.float32).ravel()); im.filepath_raw = to; im.file_format = 'HDR'; im.save(); bpy.data.images.remove(im); data['sky'] = rel(to)
         elif os.path.isfile(f): shutil.copyfile(f, to); data['sky'] = rel(to)
     lit = 2 ** sc.view_settings.exposure; data['skyPower'] *= lit; data['sunPower'] *= lit  # Unity has no exposure of its own: less or more light is the same
     with open(os.path.join(home, name + '.drops.json'), 'w', encoding='utf-8') as f: json.dump(data, f)

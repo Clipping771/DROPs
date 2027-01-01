@@ -362,6 +362,31 @@ print('RESULT ' + json.dumps(R))
   assert.match(R.said, /No ground at/); assert.ok(R.list.some((l) => /H at \(9\.0, 7\.0\)/.test(l)), R.list.join(' | '));
 });
 
+test('in a real Blender: kit.match brings colours and light near to the wanted picture, and green ground stays green even where that costs points', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-match-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
+  fs.writeFileSync(path.join(dir, 'run.py'), String.raw`
+import sys, os, json, colorsys, bpy
+D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D); import drops_kit as kit
+bpy.ops.wm.read_factory_settings(use_empty=True); kit.HOME = D
+def plain(n, c): m = bpy.data.materials.new(n); m.use_nodes = True; m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (*c, 1); return m
+def has(n): return next(x for x in bpy.data.materials[n].node_tree.nodes if x.type == 'BSDF_PRINCIPLED').inputs['Base Color'].default_value[:3]
+kit.box('Grass', (40, 40, .1), material=plain('Grass', (.12, .3, .05))); kit.box('Road', (3, 40, .1), (0, 0, .05), material=plain('Road', (.25, .22, .2))); kit.daylight()
+look = ((0, -12, 3), (0, 0, 1)); R = {}
+kit.tone('Road', bright=1.4, tint=(1, .55, .3)); kit.tone('sky', bright=1.3, tint=(.6, .9, 1)); kit.view('wanted.png', *look, res=(480, 270), samples=8)
+kit.tone('Road'); kit.tone('sky'); kit.view('mine.png', *look, res=(480, 270), samples=8)
+R['said'] = kit.match('wanted.png', seconds=40); R['road'] = list(has('Road')); R['res'] = bpy.context.scene.render.resolution_x
+b = bpy.data.materials['Grass'].node_tree.nodes['Principled BSDF'].inputs['Base Color']; b.default_value = (.3, .12, .04, 1); kit.view('brown.png', *look, res=(480, 270), samples=8); b.default_value = (.12, .3, .05, 1)
+kit.match('brown.png', seconds=20); R['green'] = colorsys.rgb_to_hsv(*has('Grass'))[0]
+print('RESULT ' + json.dumps(R))
+`);
+  const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
+  const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
+  const [, from, to] = /(\d+) -> (\d+) of 100/.exec(R.said); assert.ok(Number(to) >= 90 && Number(to) > Number(from) + 5, R.said);
+  assert.ok(R.road[0] > 1.4 * R.road[2], `the road became warm: ${R.road}`); assert.equal(R.res, 480, 'the picture size of the scene stays');
+  assert.ok(R.green > 0.2 && R.green < 0.42, `still green: ${R.green}`);
+});
+
 test('the finished picture goes to the model with the answer, beside the wanted one; any other file named there is not read', (t) => {
   const { rendered } = require('../src/main/craft-3d'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-view-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
