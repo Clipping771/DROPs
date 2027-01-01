@@ -1,0 +1,31 @@
+'use strict';
+// A game whose camera looks away from the player was "looked at" a dozen times in a real run, and nobody noticed.
+const { test, after } = require('node:test'), assert = require('node:assert/strict'), http = require('node:http');
+const browser = require('../src/main/browser'), { inWords } = require('../src/main/scene-eye');
+after(() => browser.closeAll());
+
+/** A page with the parts of three.js that the eye uses, announced as three.js does it. `turn`: 1 looks at the player, -1 away. */
+const page = (turn, follow = true) => `<!DOCTYPE html><meta name="viewport" content="width=device-width"><title>g</title><canvas></canvas><script>
+const thing = (x, z, mesh = true) => ({ isMesh: mesh, children: [], name: '', parent: {}, matrixWorld: { elements: [1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,z,1] }, traverseVisible(f) { f(this); } });
+const scene = { isScene: true, children: [] }, player = thing(0, 0), camera = { ...thing(0, 5, false), isPerspectiveCamera: true, fov: 60, aspect: 1.6 };
+player.name = 'Hero'; for (let i = 0; i < 700; i++) scene.children.push(thing(i % 30 - 15, -3 - i / 9)); scene.children.push(player);
+camera.matrixWorld.elements[10] = ${turn};
+class Renderer { constructor() { this.domElement = 1; this.info = { render: { calls: 7, triangles: 1234 } }; this.render = () => { this.drawn = true; }; if (typeof __THREE_DEVTOOLS__ !== 'undefined') __THREE_DEVTOOLS__.dispatchEvent(new CustomEvent('observe', { detail: this })); } }
+const r = new Renderer(); let z = 0; onkeydown = (e) => { if (e.key === 'w') z -= 2; };
+let at = 0; setInterval(() => { at += (z - at) * .1; player.matrixWorld.elements[14] = ${follow ? 'at' : '0'}; camera.matrixWorld.elements[14] = at + 5; r.render(scene, camera); }, 16);
+</script>`;
+
+test('the page of a 3D game says when its camera looks away from what the player controls', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const pages = { '/away': page(-1), '/right': page(1), '/alone': page(-1, false), '/flat': '<!DOCTYPE html><title>f</title><p>text</p>' };
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(pages[q.url] || ''); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const see = async (path) => { await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}${path}` }); if (path !== '/flat') await browser.act('eye', { action: 'play', steps: ['press w', 'wait 1', 'press w', 'wait 1'] }); return (await browser.act('eye', { action: 'read' })).text; };
+  assert.match(await see('/away'), /3D scene: 7 draw calls, 1,234 triangles.*follows an object "Hero" 5 units away, but looks away from it \(180 degrees\)/);
+  const right = await see('/right'); assert.match(right, /3D scene: 7 draw calls/); assert.doesNotMatch(right, /looks away/);
+  assert.doesNotMatch(await see('/alone'), /looks away/); assert.doesNotMatch(await see('/flat'), /3D scene/);
+});
+
+test('a page without a scene says nothing, and a player who was in the picture most of the time is no mistake', () => {
+  assert.equal(inWords(null).line, '');
+  assert.equal(inWords({ calls: 1, triangles: 2, follows: { name: '', meters: 5, degrees: 170, away: 0.4 } }).issue, '');
+});

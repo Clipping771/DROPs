@@ -356,6 +356,7 @@ class BrowserSession {
       // Saved sign-ins that the browser refuses must not stop it from opening.
       this.context = await this.browser.newContext(saved.state ? { ...options, storageState: saved.state } : options)
         .catch((e) => { if (!saved.state) throw e; return this.browser.newContext(options); });
+      await this.context.addInitScript(require('./scene-eye').listen);
       if (phone) {
         await this.context.addInitScript(({ platform, major, fullVersion }) => {
           try {
@@ -1066,6 +1067,7 @@ async function snapshot(page, s, { full = false } = {}) {
     info.noViewport && !s.viewportTold && (s.viewportTold = true) ? 'Note: no <meta name="viewport">, so a phone shows this page zoomed out and tiny.' : '',
     info.layoutIssues?.length ? `Layout issues: ${info.layoutIssues.join('; ')}.` : '',
     info.dupes?.length ? `Duplicate test ids (the same id in different places, e.g. a desktop and a mobile menu): ${info.dupes.join(', ')}. Automated tests that look for one of these will fail: render each once, or give the copies different ids.` : '',
+    (await require('./scene-eye').look(page)).line,
     events.length ? `Problems since the last step:\n- ${events.slice(0, 12).join('\n- ')}` : 'Problems since the last step: none',
     api.length ? `API calls since the last step: ${api.slice(-10).join('; ')}` : '',
     `Interactive elements (${info.items.length}):\n${info.items.map((i) => '- ' + i).join('\n') || '(none)'}`,
