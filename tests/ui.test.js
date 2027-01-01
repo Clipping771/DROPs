@@ -6077,6 +6077,28 @@ async function playedChat(name) {
 }
 const endPlayed = () => win.evaluate(() => { const v = currentView(); v.waiting.clear(); v.busy = false; setWorking(v, false); setSplit(null); window.setStageHidden(true); });
 
+test('many steps of one kind take one line: the one at work, a question always, and a button for all of them', async () => {
+  await playedChat('ui-alike');
+  try {
+    await win.evaluate(() => { for (let i = 1; i <= 24; i++) { ev('tool-start', { id: `fa${i}`, name: 'free_asset', input: { action: 'search', query: `thing ${i}` } }); if (i < 24) ev('tool-end', { id: `fa${i}`, ok: i !== 3, output: 'x' }); } });
+    const rows = () => win.$$eval('.tool[data-name="free_asset"]', (l) => l.filter((x) => x.offsetParent).map((x) => x.querySelector('.tool-head').innerText.replace(/\s+/g, ' ').trim()));
+    const more = win.locator('.flow-more:visible');
+    await more.waitFor();
+    assert.equal(await more.innerText(), 'Show all 24, 1 failed');
+    const one = await rows();
+    assert.equal(one.length, 1);
+    assert.match(one[0], /^Free asset search thing 24/, 'it says what is looked for now');
+    await more.click();
+    await win.waitForFunction(() => [...document.querySelectorAll('.tool[data-name="free_asset"]')].filter((x) => /** @type {HTMLElement} */ (x).offsetParent).length === 24);
+    assert.equal(await more.innerText(), 'Show less');
+    await more.click();
+    await win.waitForFunction(() => [...document.querySelectorAll('.tool[data-name="free_asset"]')].filter((x) => /** @type {HTMLElement} */ (x).offsetParent).length === 1);
+    await win.evaluate(() => document.querySelectorAll('.tool[data-name="free_asset"]')[4].classList.add('waiting'));
+    await win.waitForFunction(() => [...document.querySelectorAll('.tool[data-name="free_asset"]')].filter((x) => /** @type {HTMLElement} */ (x).offsetParent).length === 2);
+    assert.match((await rows())[0], /thing 5/, 'a step that waits for the user is never hidden');
+  } finally { await endPlayed(); }
+});
+
 test('a program over MCP: its code reads as code, its name stands on the line, its picture opens inside the window', async () => {
   await playedChat('ui-mcp');
   try {

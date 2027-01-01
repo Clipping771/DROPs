@@ -230,3 +230,5 @@ body:is(.flow, .two-chats) .composer-wrap { container: box / inline-size; }
   body:is(.flow, .two-chats):not(.stage-hidden) .composer-wrap { margin-block: 8px; } body.flow:not(.stage-hidden) .msg-user.flow-head { padding: 12px 216px 8px 0 !important; } body.flow:not(.stage-hidden) :is(.thread .turn-footer, .msg-user.flow-head > .tools) { top: 6px !important; } body.flow:not(.stage-hidden) .msg-user.flow-head > .bubble { font-size: 17px !important; }
 }
 @media (prefers-reduced-motion: reduce) { .flow-deck *, .flow-deck *::before, .flow-deck *::after, .flow-work, .flow-work * { animation: none !important; transition: none !important; } }
+/* Many steps of one kind: one line stays, this opens the rest. */
+.flow-more { display: none; } body.flow .step-group.flow-on > .steps-body > .flow-more.flow-on { display: block !important; align-self: flex-start; min-height: 28px; padding: 2px 16px; border: 0; background: none; color: var(--f-low); font: var(--f-w) 13.5px/20px 'Inter', 'Segoe UI', 'Nirmala UI', sans-serif; cursor: pointer; } .flow-more:hover { color: var(--f-t) !important; } .flow-more:focus-visible { outline: 1px solid currentColor; border-radius: 8px; }

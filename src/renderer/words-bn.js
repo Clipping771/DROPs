@@ -4,6 +4,8 @@ window.WORDS_BN = {
   // Home and the frame
   'Connect a model →': 'একটি মডেল যুক্ত করুন →', 'Choose a model': 'মডেল বাছুন', 'Auto · cost-optimized': 'অটো · কম খরচে', Projects: 'প্রজেক্ট', 'No project': 'প্রজেক্ট নেই', 'Ask first': 'আগে জিজ্ঞেস করে', 'Auto edit': 'নিজে এডিট করে',
   low: 'কম', medium: 'মাঝারি', high: 'বেশি', xhigh: 'আরও বেশি', max: 'সর্বোচ্চ',
+  // Many steps of one kind in the chat
+  'Show all {n}': '{n}টিই দেখাও', 'Show less': 'কম দেখাও', '{n} failed': '{n}টি ব্যর্থ',
   // Activity
   Results: 'ফলাফল', 'What DROPs finished lately.': 'DROPs সম্প্রতি যা শেষ করেছে।', 'Running now': 'এখন চলছে', 'Chats and helpers that are at work.': 'যেসব চ্যাট ও সহকারী এখন কাজ করছে।',
   'Work that DROPs starts by itself. It keeps running in the tray when you close the window.': 'যে কাজ DROPs নিজে থেকে শুরু করে। উইন্ডো বন্ধ করলেও ট্রেতে চলতে থাকে।',

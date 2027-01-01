@@ -246,6 +246,7 @@ const TOOL_DEFS = [
     description: 'Stop a background process started with start_process.',
     input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
   },
+  require('./free-assets').DEF,
   {
     name: 'fetch_url',
     description: 'Fetch a web page or raw file over HTTP(S) and return it as readable text (HTML is converted to text). Use for docs, changelogs, API references, raw GitHub files.',
@@ -1848,6 +1849,17 @@ async function prepare(ctx, name, input) {
           const siteHost = browser.activeHost(root) || browserHosts.get(root) || host;
           return { text: untrustedWeb(r.text, `the page on ${siteHost}`), uiIssue: r.issue || null, url: r.url, ...(r.film ? { film: r.film } : {}), ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
         },
+      };
+    }
+    case 'free_asset': {
+      const assets = require('./free-assets');
+      if (input.action === 'search') return { kind: 'fetch', summary: `polyhaven.com: ${input.query || ''}`, permKey: 'fetch:api.polyhaven.com', run: async () => untrustedWeb(await assets.search(input, { signal: ctx.signal }), 'polyhaven.com') };
+      const resolve = (/** @type {string} */ rel) => resolveInRoot(root, rel);
+      const p = await assets.plan(root, input, { signal: ctx.signal, resolve });
+      return {
+        kind: 'edit', files: p.need.map((f) => relOf(root, resolve(`${p.folder}/${f.rel}`))), abs: resolve(`${p.folder}/${p.need[0].rel}`),
+        summary: `Save ${p.id} from polyhaven.com to ${p.folder} (${p.need.length} files, ${(p.bytes / 1e6).toFixed(1)} MB)`,
+        run: () => assets.save(p, { signal: ctx.signal, resolve, snapshot: ctx.snapshot }),
       };
     }
     case 'fetch_url': {

@@ -30,13 +30,16 @@ const KIT = `Ready building tools (tested, use them instead of writing these ste
 - At the end, in this order: kit.fit(collection, (x,y,z)) exact size, on the ground, centred; kit.lods(collection); kit.collision(collection) for game engines; kit.picture(collection, 'file.png', view=(1,-1.3,.55)) lights, camera, render; kit.save('file.blend', 'file.glb', collection, fbx='file.fbx'); the Studio stays in the scene, it is never in the .glb/.fbx. kit.size(what) gives (low, high, size).
 kit.help('name') prints how a tool is called. A complicated body needs 8 or more rings of different width, height and centre, taken from the real outline.`;
 
+/** True when a 3D program or a game engine is connected. */
+const connected = (mcp) => [...(mcp?.servers || [])].some(([name, s]) => (!s?.status || s.status === 'connected') && (PROGRAM.test(name) || (s?.tools || []).some((/** @type {any} */ t) => PROGRAM.test(t.name))));
+
 /** The craft notes for a server that drives a 3D program; '' for any other. */
 function notesFor(server, tools = [], unity = null) {
   const engine = require('./craft-unity');
   if (engine.isEngine(server)) return `\n\n[DROPs: how to make a good game]\n${engine.NOTES}${engine.factsNote(unity)}`;
   if (!PROGRAM.test(server) && !tools.some((t) => PROGRAM.test(t.name))) return '';
   const library = tools.filter((t) => /(?:search|import|download|browse|get)\w*_(?:assets?|textures?|materials?|models?|hdris?)\b/i.test(t.name) && !/generat/i.test(t.name)).map((t) => `mcp__${server}__${t.name}`).slice(0, 6);
-  return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself. Things around the main object (plants, rocks, furniture, small props) can be ready models from there; build yourself what the user asked for.` : ''}${codeTool(tools, server) ? `\n\n${KIT}` : ''}`;
+  return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself. Things around the main object (plants, rocks, furniture, small props) can be ready models from there; build yourself what the user asked for.` : '\nReady surfaces, plants, rocks, furniture, small props and skies: the tool free_asset. Search there before you make one of these yourself; build yourself what the user asked for.'}${codeTool(tools, server) ? `\n\n${KIT}` : ''}`;
 }
 
 const EVERY = 2;
@@ -269,4 +272,4 @@ const busy = (server, message) => (PROGRAM.test(server) && /timed out|timeout/i.
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-module.exports = { codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
