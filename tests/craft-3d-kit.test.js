@@ -106,7 +106,7 @@ print(json.dumps(out))
 
 test('the notes for Blender name the tools for downloaded surfaces and models', () => {
   const { KIT } = require('../src/main/craft-3d');
-  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm', 'tree', 'house', 'hut', 'wheel', 'cart', 'land', 'drop', 'scatter', 'place', 'mend', 'grass', 'daylight', 'view', 'unity']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
+  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm', 'tree', 'house', 'hut', 'person', 'chicken', 'wheel', 'cart', 'land', 'drop', 'scatter', 'place', 'mend', 'grass', 'daylight', 'view', 'unity']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
 });
 
 test('a step that builds by hand what the kit has is told so, each tool once, and never when the kit is used', () => {
