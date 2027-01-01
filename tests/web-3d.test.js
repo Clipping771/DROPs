@@ -1,0 +1,59 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const web = require('../src/main/web-3d');
+
+const YES = ['ekta tank er 3D website banao', 'scroll korle tank khule jabe emon ekta website chai', 'Make a 3D landing page for my rocket company', 'build a website with three.js for a watch', 'amar gari r jonno 3D site', 'একটা থ্রিডি ওয়েবসাইট বানাও', 'আমি এমন 3D ওয়েবসাইট চাই', 'স্ক্রল করলে ইঞ্জিন উড়ে এসে বসবে এমন সাইট', 'product page where the headphone comes apart as you scroll', 'website e juta ta ghuriye dekha jabe', 'a page with a 360° view of the shoe', 'hero section e ekta 3D nouka dao', 'I want a webgl website for our drone', 'emon website banao jekhane scroll korlei part gula ure ure boshe', 'portfolio site with a 3d model of my robot', 'on scroll the engine explodes into its parts, one page site', 'ওয়েবসাইটে গাড়িটা ঘুরিয়ে দেখা যাবে', 'parts come together while scrolling, landing page for a drill', 'landing page, user can rotate it by dragging, a 3D perfume bottle'];
+const NO = ['amar site e bar graph dao 3D', 'ekta dashboard banao hospital er jonno', 'make a landing page for my bakery', 'Blender e ekta 3D gari banao', 'Unity te 3D game banao', 'fix the login page', 'make a 3D chart of sales on the page', 'give the button a 3D effect on the website', 'ekta 3D print er file banao', 'browser game banao 3D', 'a page that loads more posts on scroll', 'scroll korle header ta fixed thakbe website e', 'blog site banao', 'write a function that sorts a 3d array', 'website er scroll slow keno', 'shop page with cards for 40 products', 'ওয়েবসাইট বানাও দোকানের জন্য', 'form er page e date of birth ghuriye dao', 'open the menu when I scroll up', 'the 3rd page is broken', 'R3D file ta pore website e dao'];
+const REFUSED = ['website banao kintu 3D lagbe na', 'make the site again without 3D', 'remove the 3d from the page', 'সাইট বানাও, থ্রিডি ছাড়া', 'no 3D please, a simple landing page'];
+
+test('DROPs knows by itself when a 3D page is wanted, in English, Banglish and Bangla, and when not', () => {
+  assert.deepEqual(YES.filter((t) => web.said(t) !== true), [], 'wanted, and not understood');
+  assert.deepEqual(NO.filter((t) => web.said(t) === true), [], 'not wanted');
+  assert.deepEqual(REFUSED.filter((t) => web.said(t) !== false), [], 'refused, and not understood');
+  assert.equal(web.said('eta 3D kore dao'), null); assert.equal(web.said('eta 3D kore dao', true), true, 'in the project of a page');
+});
+
+const place = (t) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-web3d-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+const chat = (dir, messages = []) => ({ data: { projectDir: dir, messages } });
+
+test('the notes come by the words, by the brief of the page or by a page that has the kit, once, and never after a no', (t) => {
+  const dir = place(t);
+  assert.match(web.notesFor(chat(dir), 'ekta tank er 3D website banao'), /Scene3D\.create/);
+  assert.equal(web.notesFor(chat(dir), 'bakery er landing page banao'), '');
+  assert.match(web.notesFor(chat(dir), 'notun drone er landing page banao', { brief: { scene: true } }), /Scene3D/, 'nobody said 3D: the brief did');
+  assert.equal(web.notesFor(chat(dir), 'notun drone er landing page banao', { brief: { scene: false } }), '');
+  const s = chat(dir); assert.equal(web.notesFor(s, 'drone er site, 3D lagbe na', { brief: { scene: true } }), ''); assert.equal(web.notesFor(s, 'drone er site ta abar banao', { brief: { scene: true } }), '', 'the no stays');
+  fs.writeFileSync(path.join(dir, 'index.html'), '<script src="scene3d.js"></script>');
+  const later = chat(dir); const notes = web.notesFor(later, 'rong ta aro gadho koro'); assert.match(notes, /Scene3D/, 'a later change of the same page, in a new chat');
+  later.data.messages.push({ role: 'user', content: [{ type: 'text', text: notes }] }); assert.equal(web.notesFor(later, 'r ekta part jog koro'), '', 'said once');
+  assert.ok(web.NOTES.length < 6500, `${web.NOTES.length} characters: a small model has to hold them`);
+});
+
+test('a page that names the kit gets the file, a strange file of that name stays, and nothing is written outside the project', (t) => {
+  const dir = place(t), page = (src, f = 'index.html') => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), `<script src="${src}"></script>`); return web.deliver(dir, f); };
+  assert.match(page('scene3d.js'), /lies beside the page/); assert.ok(fs.readFileSync(path.join(dir, 'scene3d.js')).equals(fs.readFileSync(web.KIT))); assert.equal(page('scene3d.js'), '', 'said once');
+  page('js/scene3d.js', 'a/b.html'); assert.ok(fs.existsSync(path.join(dir, 'a/js/scene3d.js')));
+  assert.equal(page('../../scene3d.js', 'c.html'), ''); assert.ok(!fs.existsSync(path.join(dir, '../../scene3d.js')));
+  fs.writeFileSync(path.join(dir, 'scene3d.js'), 'mine'); assert.equal(page('scene3d.js'), ''); assert.equal(fs.readFileSync(path.join(dir, 'scene3d.js'), 'utf8'), 'mine');
+  assert.match(page('https://cdn.example/scene3d.js', 'd.html'), /beside the page/);
+  fs.writeFileSync(path.join(dir, 'e.html'), '<script type="module">import * as T from "three"</script>'); assert.match(web.deliver(dir, 'e.html'), /ready 3D kit/, 'who begins by hand hears of it');
+  fs.writeFileSync(path.join(dir, 'f.html'), '<p>hello</p>'); assert.equal(web.deliver(dir, 'f.html'), '');
+});
+
+const browser = require('../src/main/browser');
+test('in a real browser: a good scene has no findings, a hidden part, a floating part and a far camera are named, and words in the code are told plainly', { skip: browser.available() ? false : 'needs a browser', timeout: 120000 }, async (t) => {
+  const dir = place(t); const http = require('node:http');
+  const page = (script) => { fs.writeFileSync(path.join(dir, 'index.html'), `<!doctype html><meta charset=utf-8><title>Box</title><style>body{margin:0;font:18px system-ui;color:#111}section{min-height:140vh;padding:10vh 6vw}</style><div id=stage></div><section id=a><h1>One</h1><p>Words</p></section><section id=b><h1>Two</h1><p>Words</p></section><script src="scene3d.js"></script><script>const { box, tube, both, put, wheel } = Scene3D; const s = Scene3D.create('#stage', { look: 'studio', trees: 0, grass: 0, rocks: 0 });\n${script}</script>`); web.deliver(dir, 'index.html'); };
+  const server = http.createServer((q, r) => { const f = path.join(dir, /^\/(?:\?|$)/.test(q.url) ? 'index.html' : path.basename(q.url)); if (!fs.existsSync(f)) { r.statusCode = 404; return r.end(); } r.setHeader('content-type', f.endsWith('.js') ? 'text/javascript' : 'text/html'); r.end(fs.readFileSync(f)); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); t.after(async () => { server.close(); await browser.closeAll(); });
+  const look = async (script) => { page(script); await browser.act('web3d', { action: 'open', url: `http://127.0.0.1:${server.address().port}/` }); const d = (await browser.act('web3d', { action: 'design' })).design; return d.issues.map((i) => i.text).filter((x) => /3D/.test(x)); };
+  const car = "s.add('body', box([1.8, .8, 4], '#c8102e'), [0, .8, 0]); s.add('wheels', both((d) => put(wheel(.4, .3), [d * .9, .4, 1.2]))); s.add('back', both((d) => put(wheel(.4, .3), [d * .9, .4, -1.2]))); s.add('roof', box([1.6, .5, 2], 'glass'), [0, 1.4, 0]); s.add('engine', box([.8, .4, .8], 'steel'), [0, .9, 1]);\n";
+  const good = await look(car + "s.story([{ at: '#a', camera: [5, 2, 6], aim: [0, .8, 0] }, { at: '#b', camera: [5, 2, 6], aim: [0, .8, 0], bring: ['engine'], seeThrough: ['body'] }]);");
+  assert.deepEqual(good.filter((x) => !/takes \d+/.test(x)), []);
+  const bad = (await look(car + "s.add('mirror', box([.1, .1, .1], 'chrome'), [3, 4, 0]); s.story([{ at: '#a', camera: [50, 20, 60], aim: [0, .8, 0] }, { at: '#b', camera: [5, 2, 6], aim: [0, .8, 0], bring: ['engine'] }]);")).join('\n');
+  assert.match(bad, /"engine" arrives but is hidden behind "body"/); assert.match(bad, /"mirror" touches no other part/); assert.match(bad, /step 1 \(#a\): the thing fills only \d+%/);
+  page(car + "s.story([{ at: '#a', bring: ['motor'] }]);");
+  const said = await browser.act('web3d', { action: 'open', url: `http://127.0.0.1:${server.address().port}/?again` }); assert.match(JSON.stringify(said), /names the part \\*"motor\\*", which was never added\. Parts: body, wheels/, 'the error says what there is');
+});

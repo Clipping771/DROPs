@@ -34,7 +34,7 @@ function readBrief(text) {
   try { j = JSON.parse(raw.slice(from, to + 1)); } catch { return null; }
   if (!j || typeof j !== 'object' || typeof j.new !== 'boolean') return null;
   const size = Array.isArray(j.size) && j.size.length === 3 && j.size.every((n) => Number(n) > 0) ? j.size.map(Number) : null;
-  return { new: j.new, size, thing: line(j.thing, 300), purpose: line(j.purpose, 400), search: line(j.search, 90).replace(/["<>]/g, ''), must: lines(j.must, 8), avoid: lines(j.avoid, 3), asked: lines(j.asked, 14) };
+  return { new: j.new, scene: j.scene === true, size, thing: line(j.thing, 300), purpose: line(j.purpose, 400), search: line(j.search, 90).replace(/["<>]/g, ''), must: lines(j.must, 8), avoid: lines(j.avoid, 3), asked: lines(j.asked, 14) };
 }
 
 /** What the user typed, newest last, without DROPs' own notes; and whether the newest message brought a picture. */
@@ -122,6 +122,7 @@ const PAGE_QUESTION = `Above is what the user wrote, oldest first; the last mess
 Reply with one JSON object:
 {"new": true when a page, app or its look is to be made or made anew, false for a small change, a question or a repair,
  "thing": "what to make, in English, in one sentence",
+ "scene": true only when the page is there to present one physical thing (a vehicle, machine, device, shoe, bottle, piece of furniture, building) and its visitor gains by turning it round or seeing it open up in 3D; false for everything else: tools, dashboards, forms, blogs, news, services, people, a shop or a menu with many things,
  "purpose": "who opens it, on what device, and what they came to get done",
  "search": "3 to 7 English words for a picture search that finds screenshots of real, finished sites or apps of exactly this kind",
  "must": ["4 to 7 concrete things this visitor has to find or be able to do, or that make it believable; leave out what the user did not ask for and that needs a server, an account or money"],
@@ -139,7 +140,7 @@ async function forPage(session, text, opts) {
   const said = [...earlier, String(text).slice(0, 4000)];
   const brief = readBrief(await sideCall(session, model, signal, [{ role: 'user', content: [{ type: 'text', text: `${said.map((m, i) => `${i + 1}. ${m}`).join('\n')}\n\n${PAGE_QUESTION}` }] }], ASK_MS, PAGE_SYSTEM));
   if (!brief?.new || !brief.thing) return null;
-  session.data.designStudy = { at: session.data.lastUserGoal?.at, page: true, thing: brief.thing, purpose: brief.purpose, must: brief.must, avoid: brief.avoid, query: brief.search };
+  session.data.designStudy = { at: session.data.lastUserGoal?.at, page: true, scene: brief.scene, thing: brief.thing, purpose: brief.purpose, must: brief.must, avoid: brief.avoid, query: brief.search };
   if (mayLook && brief.search) say('Looking at real designs on the web');
   const seen = mayLook && brief.search ? await look(brief.search, signal) : null;
   return { image: seen?.image || null, text: `[DROPs: what this user needs, worked out from their words. The words themselves come first]\n${briefText(brief)}`
