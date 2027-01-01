@@ -103,3 +103,18 @@ test('a 3D page that loads the same large file again and again is told so, with 
   assert.match(await see('/slow'), /asked for at least \d+ MB.*wall_2k\.jpg 9 times/, 'files still on their way count, too');
   srv.closeAllConnections();
 });
+
+// A town game stood still for 17 s after its start and half of its picture was black walls. The model, which sees no pictures, was told neither.
+test('a 3D page that stands still, or whose picture is mostly black, is told so; a quick and bright one is not', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  // `light` is the colour of the left 60% of the picture.
+  const game = (light, still = 0) => page(1).replace('const r = new Renderer();', `
+    const r = new Renderer(); r.getContext = () => ({ RGBA: 1, UNSIGNED_BYTE: 2, drawingBufferWidth: 100, drawingBufferHeight: 50, readPixels: (x, y, w, h, a, b, out) => { for (let i = 0; i < w * h; i++) out.fill(i % w < 60 ? ${light} : 200, i * 4, i * 4 + 4); } });
+    ${still ? `setTimeout(() => { const end = performance.now() + ${still}; while (performance.now() < end); }, 300);` : ''}`);
+  const pages = { '/still': game(120, 3600), '/black': game(2), '/good': game(120) };
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(pages[q.url || ''] || ''); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const see = async (path, seconds) => { const open = await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}${path}` }); return open.text + (await browser.act('eye', { action: 'wait', seconds })).text; };
+  const still = await see('/still', 5); assert.match(still, /stood still for [3-6] seconds/); assert.equal(still.match(/stood still/g)?.length, 1, 'told once'); assert.doesNotMatch(still, /almost black/);
+  assert.match(await see('/black', 1), /60% of the picture is almost black/);
+  assert.doesNotMatch(await see('/good', 1), /stood still|almost black/);
+});
