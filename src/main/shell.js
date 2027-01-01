@@ -437,12 +437,17 @@ const withoutJsPatterns = (cmd) => cmd.replace(INLINE_JS, (_all, run, code) => {
   return run + (STARTS_SHELL.test(plain) ? plain : plain.replace(/>/g, ' '));
 });
 
+// Every part of the line is a command that only reads, and nothing in it can start something else: no block, no "$(...)".
+const LOOKS = /^(?:(?:Get-ChildItem|gci|dir|ls|Get-Item|Test-Path|Resolve-Path|Select-Object|Sort-Object|Measure-Object|Select-String|where\.exe)(?=\s|$)|(?:ForEach-Object|%)\s+(?:Full)?Name$|[\w.-]+\s+--version$)/i;
+const onlyLooks = (cmd) => !/[{}()`&<>]/.test(cmd) && cmd.split(/[;|\r\n]+/).map((part) => part.trim()).filter(Boolean).every((part) => LOOKS.test(part));
+
 // A write-type command that names an absolute path outside the project (and outside temp).
 function writesOutsideRoot(command, root, sandbox = false) {
   const cmd = withoutJsPatterns(String(command || ''));
   const interpWrite = /\b(?:node|deno|bun)\b[\s\S]*?\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b|\bpy(?:thon[\d.]*)?\b[\s\S]*?\bopen\s*\(/i.test(cmd);
   if (!WRITE_VERB.test(cmd) && !interpWrite) return false;
   if (!interpWrite && !WRITE_VERB.test(cmd.replace(NO_FILE, ' '))) {
+    if (onlyLooks(cmd.replace(NO_FILE, ' '))) return false;
     const line = cmd.replace(INLINE_JS, (all, run, code) => (STARTS_SHELL.test(code) ? all : `${run}''`));
     if (line !== cmd) return writesOutsideRoot(line, root, sandbox);
   }
