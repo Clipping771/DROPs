@@ -735,7 +735,8 @@ def _grown(name, sort, height, width, at, turn, into, seed):
     made[0].matrix_basis = Matrix.Translation(_v(at)) @ Matrix.Rotation(math.radians(turn + seed * 137.5), 4, 'Z') @ Matrix.Diagonal((width / w, width / w, height / h, 1)); bpy.context.view_layer.update(); return made
 def _sprig(name, colour):
     """Leaves as a picture: one sheet shows a twig with its small leaves, cut out. Single leaves big enough to fill a crown look like a toy."""
-    m = surface(name, colour, roughness=0.75, wear=0.35, bumps=0.1, px=512); rng = np.random.default_rng(5); px = 512; im = bpy.data.images[name + '_colour']; a = np.empty(px * px * 4, np.float32); im.pixels.foreach_get(a); a = a.reshape(px, px, 4); a[..., 3] = 0
+    m = surface(name, colour, roughness=0.75, wear=0.35, bumps=0.1, px=512); rng = np.random.default_rng(5); px = 512; old = bpy.data.images[name + '_colour']; x_ = next(n for n in m.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image == old); a = np.empty(px * px * 4, np.float32); old.pixels.foreach_get(a); bpy.data.images.remove(old); im = bpy.data.images.new(name + '_colour', px, px, alpha=True); im.colorspace_settings.name = 'sRGB'; im.alpha_mode = 'CHANNEL_PACKED'; x_.image = im  # without alpha=True the cut-out is lost when the file is saved
+    a = a.reshape(px, px, 4); a[..., 3] = 0
     y, x = np.mgrid[0:px, 0:px] / px; a[(abs(x - 0.5 - 0.03 * np.sin(y * 6)) < 0.006) & (y < 0.9), 3] = 1
     for i in range(34):
         f = (i + 0.5) / 34; side = 1 if i % 2 else -1; an = side * float(rng.uniform(0.5, 1.35)) * (1 - 0.6 * f); l = float(rng.uniform(0.2, 0.3)) * (1 - 0.35 * f); k = float(rng.uniform(0, 0.28)) * (1 - f) * side; ox, oy = 0.5 + k, 0.03 + 0.72 * f
@@ -810,7 +811,7 @@ def person(name, height=1.75, at=(0, 0, 0), turn=0, stride=0.3, skin=(0.055, 0.0
         got = bmesh.ops.bisect_plane(b, geom=[*near, *es, *fs], plane_co=p(*where), plane_no=Vector(out), clear_outer=True); rim = [e for e in got['geom_cut'] if isinstance(e, bmesh.types.BMEdge)]
         if rim: bmesh.ops.holes_fill(b, edges=rim, sides=0)
         bmesh.ops.recalc_face_normals(b, faces=b.faces[:]); b.to_mesh(o.data); b.free(); o.data.update(); shade(o, 50)
-    top = cloth(body(name, [[p(0, 0.005, 0.74, 0.186, 0.15), p(0, 0.006, 0.84, 0.184, 0.15), p(0, 0.01, 0.95, 0.173, 0.13), p(0, 0.0, 1.1, 0.152, 0.108), p(0, -0.005, 1.27, 0.164, 0.113), p(0, 0.008, 1.385, 0.14, 0.088), p(0, 0.014, 1.462, 0.062, 0.06)], *[[p(e[0][0] * 0.4, 0.004, 1.395, 0.07), p(*e[0], 0.058), p(*half(e[0], e[1], 0.2), 0.045)] for e in (arm, left)]], at, detail=0.012, material=m[1], **k), 0.0065); hem(top, (0, 0, 0.825), (0, 0, -1), lambda c: c.z < 0.9)
+    top = cloth(body(name, [[p(0, 0.005, 0.74, 0.186, 0.15), p(0, 0.006, 0.84, 0.184, 0.15), p(0, 0.01, 0.95, 0.173, 0.13), p(0, 0.0, 1.1, 0.152, 0.108), p(0, -0.005, 1.27, 0.164, 0.113), p(0, 0.008, 1.385, 0.14, 0.088), p(0, 0.014, 1.462, 0.066, 0.064), p(0, 0.014, 1.487, 0.064, 0.063)], *[[p(e[0][0] * 0.4, 0.004, 1.395, 0.07), p(*e[0], 0.058), p(*half(e[0], e[1], 0.2), 0.045)] for e in (arm, left)]], at, detail=0.012, material=m[1], **k), 0.0065); hem(top, (0, 0, 0.825), (0, 0, -1), lambda c: c.z < 0.9)
     b = bmesh.new(); b.from_mesh(top.data)
     for e in (arm, left):  # the sleeves are sewn on: one skin with the body could not be cut without a hole under the arm
         one = cloth(body(name + '_Sleeve', [[p(e[0][0] * 0.55, 0.004, 1.392, 0.055), p(*e[0], 0.061), p(*half(e[0], e[1], 0.45), 0.058), p(*half(e[0], e[1], 1.05), 0.056)]], at, detail=0.01, material=m[1], **dict(k, faces=900)), 0.005); hem(one, half(e[0], e[1], 0.8), Vector(e[1]) - Vector(e[0])); b.from_mesh(one.data); wipe(one.name)
@@ -819,12 +820,12 @@ def person(name, height=1.75, at=(0, 0, 0), turn=0, stride=0.3, skin=(0.055, 0.0
     legs = [[p(x * 0.6, 0.005, 0.93, 0.09), p(x, -y * 0.25, 0.8, 0.083), p(x, -y * 0.75 - 0.02, 0.5, 0.062), p(x, -y + (0.05 if y < 0 else 0), 0.3, 0.06), p(x, -y + (0.08 if y < 0 else 0), 0.1, 0.06)] for x, y in ((0.088, s_), (-0.088, -s_))]
     made = [top, cloth(body(name + '_Trousers', [[p(-0.06, 0.01, 0.95, 0.1), p(0.06, 0.01, 0.95, 0.1)], *legs], at, detail=0.012, material=m[2], **k), 0.007)]
     fine = dict(k, faces=9000); pair = lambda f: [f(1), f(-1)]
-    made.append(body(name + '_Skin', [[p(0, 0.018, 1.42, 0.054), p(0, 0.012, 1.52, 0.05), p(0, 0.005, 1.6, 0.05)], [p(0, -0.045, 1.558, 0.034, 0.03), p(0, -0.028, 1.59, 0.056, 0.064), p(0, -0.012, 1.635, 0.068, 0.084), p(0, -0.002, 1.69, 0.071, 0.09), p(0, 0.006, 1.725, 0.055, 0.07)],
+    made.append(body(name + '_Skin', [[p(0, 0.018, 1.42, 0.05), p(0, 0.014, 1.49, 0.051), p(0, 0.012, 1.52, 0.053), p(0, 0.005, 1.6, 0.05)], [p(0, -0.045, 1.558, 0.034, 0.03), p(0, -0.028, 1.59, 0.056, 0.064), p(0, -0.012, 1.635, 0.068, 0.084), p(0, -0.002, 1.69, 0.071, 0.09), p(0, 0.006, 1.725, 0.055, 0.07)],
         [p(0, -0.07, 1.668, 0.009), p(0, -0.098, 1.638, 0.0115), p(0, -0.106, 1.622, 0.0135)], [p(-0.012, -0.093, 1.618, 0.0085), p(0.012, -0.093, 1.618, 0.0085)], [p(0, -0.045, 1.562, 0.026), p(0, -0.068, 1.558, 0.017)],
         *pair(lambda q: [p(q * 0.008, -0.08, 1.674, 0.0085), p(q * 0.032, -0.082, 1.678, 0.009), p(q * 0.052, -0.066, 1.67, 0.008)]), *pair(lambda q: [p(q * 0.013, -0.074, 1.6565, 0.0045), p(q * 0.029, -0.0795, 1.6615, 0.0055), p(q * 0.046, -0.07, 1.6565, 0.0045)]), *pair(lambda q: [p(q * 0.014, -0.073, 1.645, 0.004), p(q * 0.029, -0.077, 1.6405, 0.0048), p(q * 0.045, -0.068, 1.645, 0.004)]),
         *pair(lambda q: [p(q * 0.025, -0.058, 1.615, 0.02), p(q * 0.05, -0.046, 1.622, 0.018)]),
         *pair(lambda q: [p(q * 0.066, 0.008, 1.625, 0.008), p(q * 0.076, 0.014, 1.642, 0.01), p(q * 0.078, 0.018, 1.664, 0.0095)])], at, detail=0.0045, soften=4, material=m[0], **fine))
-    lip = surface(f'{name}_lips', tuple(c * f + g for c, f, g in zip(skin, (1.35, 1.0, 1.0), (0.018, 0.006, 0.006))), roughness=0.5, wear=0.1, bumps=0.02, px=64)
+    lip = surface(f'{name}_lips', tuple(c * f + g for c, f, g in zip(skin, (1.35, 1.0, 1.0), (0.018, 0.006, 0.006))), roughness=0.85, wear=0.1, bumps=0.02, px=64)
     made.append(body(name + '_Lips', [[p(-0.024, -0.083, 1.588, 0.0045), p(-0.01, -0.0945, 1.5925, 0.0065), p(0, -0.0955, 1.5915, 0.006), p(0.01, -0.0945, 1.5925, 0.0065), p(0.024, -0.083, 1.588, 0.0045)], [p(-0.02, -0.084, 1.583, 0.0045), p(0, -0.0935, 1.5795, 0.0075), p(0.02, -0.084, 1.583, 0.0045)]], at, detail=0.003, soften=2, material=lip, **k))
     white = bpy.data.materials.get('Eye_white') or surface('Eye_white', (0.55, 0.52, 0.47), roughness=0.25, wear=0, bumps=0, px=64); dark = bpy.data.materials.get('Eye_dark') or surface('Eye_dark', (0.012, 0.007, 0.004), roughness=0.15, wear=0, bumps=0, px=64)
     def balls(n_, r_, where, mat):
@@ -1496,7 +1497,7 @@ def unity(project, name='Scene', leave=('Studio', 'Collision')):
         bpy.data.collections.remove(tmp)
         for o in was: o.select_set(True)
         bpy.context.view_layer.objects.active = act
-    u = lambda v: [round(c, 5) for c in C.to_3x3() @ Vector(v)]; data = dict(name=name, fbx=name + '.fbx', mats=mats, objs=objs, rigs=rigs, sky='', skyPower=1.0, skyTurn=0.0); cam = sc.camera; cm = _world(cam) if cam else Matrix.Translation((0, -10, 1.6)) @ Matrix.Rotation(math.pi / 2, 4, 'X')
+    u = lambda v: [round(c, 5) for c in C.to_3x3() @ Vector(v)]; data = dict(name=name, fbx=name + '.fbx', mats=mats, objs=objs, rigs=rigs, sky='', skyPower=1.0, skyTurn=180.0); cam = sc.camera; cm = _world(cam) if cam else Matrix.Translation((0, -10, 1.6)) @ Matrix.Rotation(math.pi / 2, 4, 'X')
     data.update(eye=u(cm.translation), look=u(cm.to_3x3() @ Vector((0, 0, -1))), up=u(cm.to_3x3() @ Vector((0, 1, 0))), fov=math.degrees(2 * math.atan(math.tan(cam.data.angle / 2) * 9 / 16)) if cam else 45)
     sun = next((o for o in sc.objects if o.type == 'LIGHT' and o.data.type == 'SUN'), None); data.update(sun=u(_world(sun).to_3x3() @ Vector((0, 0, 1))) if sun else [0.5, 0.6, -0.4], sunColour=list(sun.data.color) if sun else [1, 0.93, 0.8], sunPower=min(3.0, sun.data.energy * 0.45) if sun else 1.6)
     env = next((n for n in sc.world.node_tree.nodes if n.type == 'TEX_ENVIRONMENT' and n.image), None) if sc.world and sc.world.node_tree else None

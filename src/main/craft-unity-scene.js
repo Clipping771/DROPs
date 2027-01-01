@@ -49,7 +49,8 @@ public static class DropsScene
         var said = new List<string>(); var hens = UnityEngine.Object.FindObjectsByType<DropsHen>(FindObjectsSortMode.None);
         if (player) { var d = player.transform.position - from; var high = d.y; d.y = 0; said.Add(d.magnitude > 1 && high > -3 ? "player: walked " + d.magnitude.ToString("0.0") + " m and stands on the ground" : "player: WRONG, " + (high <= -3 ? "fell " + (-high).ToString("0.0") + " m through the ground" : "came only " + d.magnitude.ToString("0.0") + " m far, something blocks the start")); }
         else said.Add("player: none, there is no ground below the camera");
-        if (was.Count > 0) said.Add("people: " + was.Count(w => w.Key.GetComponent<DropsWalker>().stride < 0.05f || w.Key.GetComponent<DropsWalker>().Walked > 1) + " of " + was.Count + " walk or stand as they should");
+        var slide = was.Keys.Select(q => q.GetComponent<DropsWalker>()).Where(w => w.Walked > 1).Select(w => w.Slid / w.Walked).DefaultIfEmpty(0).Max();
+        if (was.Count > 0) said.Add("people: " + was.Count(w => w.Key.GetComponent<DropsWalker>().stride < 0.05f || w.Key.GetComponent<DropsWalker>().Walked > 1) + " of " + was.Count + " walk or stand as they should" + (slide > 0.2f ? ", WRONG: feet slide over the ground" : ""));
         if (hens.Length > 0) said.Add("hens: " + hens.Count(h => h.Pecks > 0) + " of " + hens.Length + " pecked");
         said.Add("speed: " + (1000 * (frames - 30) / spent).ToString("0") + " pictures a second at 1920 x 1080, on this computer (drawing only; one picture: processor " + (own / (frames - 30)).ToString("0") + " ms, graphics card " + ((spent - own) / (frames - 30)).ToString("0") + " ms" + (spent - own > 4 * own && spent > 40 * (frames - 30) ? "; if the card is a good one, see whether the computer holds it back: power plan, charger, quiet mode" : "") + ")");
         if (cam) Picture(cam, "Art/" + n + "-play.png", 1920, 1080);
@@ -94,8 +95,9 @@ public static class DropsScene
         var body = man ? Bone("Body", null, 0, 0.92f, 0) : Bone("Body", null, 0, 0.14f, 0);
         if (man)
         {
-            // 0 body, 1 thigh A, 2 shin A, 3 thigh B, 4 shin B, 5 arm A, 6 arm B. A is the leg that stands in front.
-            var w = root.gameObject.AddComponent<DropsWalker>(); w.body = body; w.legA = Bone("LegA", body, -0.09f, 0.92f, 0); w.shinA = Bone("ShinA", w.legA, -0.09f, 0.5f, rig.stride * 0.37f); w.legB = Bone("LegB", body, 0.09f, 0.92f, 0); w.shinB = Bone("ShinB", w.legB, 0.09f, 0.5f, -rig.stride * 0.37f); w.armA = Bone("ArmA", body, 0.172f, 1.39f, 0); w.armB = Bone("ArmB", body, -0.172f, 1.39f, 0);
+            // 0 body, 1 thigh A, 2 shin A, 3 thigh B, 4 shin B, 5 arm A, 6 arm B, 7 foot A, 8 foot B, 9 forearm A, 10 forearm B. A is the leg that stands in front.
+            var w = root.gameObject.AddComponent<DropsWalker>(); w.body = body; w.legA = Bone("LegA", body, -0.09f, 0.92f, 0); float F = rig.stride / 2, sway = F * 0.75f; w.shinA = Bone("ShinA", w.legA, -0.09f, 0.5f, F * 0.75f + 0.02f); w.legB = Bone("LegB", body, 0.09f, 0.92f, 0); w.shinB = Bone("ShinB", w.legB, 0.09f, 0.5f, 0.02f - F * 0.75f); w.armA = Bone("ArmA", body, 0.172f, 1.39f, 0); w.armB = Bone("ArmB", body, -0.172f, 1.39f, 0);
+            w.footA = Bone("FootA", w.shinA, -0.09f, 0.09f, F); w.footB = Bone("FootB", w.shinB, 0.09f, 0.09f, -F - (F > 0 ? 0.08f : 0)); w.foreA = Bone("ForeA", w.armA, 0.228f, 1.13f, sway * 0.5f); w.foreB = Bone("ForeB", w.armB, -0.228f, 1.13f, -sway * 0.5f);
             w.height = rig.height; w.stride = rig.stride; w.load = rig.load; if (rig.path != null && rig.path.Length >= 6) w.path = Enumerable.Range(0, rig.path.Length / 3).Select(i => new Vector3(rig.path[i * 3], rig.path[i * 3 + 1], rig.path[i * 3 + 2])).ToArray();
         }
         else { var h = root.gameObject.AddComponent<DropsHen>(); h.body = body; h.neck = Bone("Neck", body, 0, 0.2f, 0.08f); h.legA = Bone("LegA", root, 0.035f, 0.13f, 0); h.legB = Bone("LegB", root, -0.035f, 0.13f, 0); h.pecking = rig.pecking; h.size = rig.height; }
@@ -111,9 +113,9 @@ public static class DropsScene
                     if (n != "") return Two(1, 0, 0);
                     return Two(0, 1, rig.pecking ? Ease(0.09f, 0.16f, v.z) : Ease(0.2f, 0.27f, v.y) * Ease(0.02f, 0.06f, v.z));
                 }
-                if (n.StartsWith("_Skin_R") || n == "" && v.x < 0 && v.y > 1.05f) return Two(0, 6, n != "" ? 1 : Ease(0.14f, 0.19f, -v.x));
-                if (n.StartsWith("_Skin_L") || n == "" && v.x > 0 && v.y > 1.05f) return Two(0, 5, n != "" ? 1 : Ease(0.14f, 0.19f, v.x));
-                if (n.StartsWith("_Shoes")) return Two(v.x < 0 ? 2 : 4, 0, 0);
+                if (n.StartsWith("_Skin_R") || n == "" && v.x < 0 && v.y > 1.05f) return n != "" && !rig.load ? Two(10, 6, Ease(1.09f, 1.17f, v.y)) : Two(0, 6, n != "" ? 1 : Ease(0.13f, 0.165f, -v.x));
+                if (n.StartsWith("_Skin_L") || n == "" && v.x > 0 && v.y > 1.05f) return n != "" ? Two(9, 5, Ease(1.09f, 1.17f, v.y)) : Two(0, 5, Ease(0.13f, 0.165f, v.x));
+                if (n.StartsWith("_Shoes")) return Two(v.x < 0 ? 7 : 8, 0, 0);
                 if (n != "_Trousers") return Two(0, 0, 0);
                 int leg = v.x < 0 ? 1 : 3; return v.y > 0.62f ? Two(leg, 0, Mathf.Max(Ease(0.8f, 0.97f, v.y), 1 - Ease(0, 0.035f, Mathf.Abs(v.x)) * 0.999f)) : Two(leg + 1, leg, Ease(0.44f, 0.56f, v.y));
             }).ToArray();
@@ -161,7 +163,7 @@ public static class DropsScene
             if (mask) { m.SetTexture("_MetallicGlossMap", mask); m.EnableKeyword(urp ? "_METALLICSPECGLOSSMAP" : "_METALLICGLOSSMAP"); if (urp) m.SetFloat("_Smoothness", 1); else m.SetFloat("_GlossMapScale", 1); m.SetTexture("_OcclusionMap", mask); m.EnableKeyword("_OCCLUSIONMAP"); }
             if (x.cut) { m.SetFloat(urp ? "_AlphaClip" : "_Mode", 1); m.SetFloat("_Cutoff", 0.35f); m.EnableKeyword("_ALPHATEST_ON"); m.renderQueue = (int)RenderQueue.AlphaTest; }
             m.SetFloat("_Cull", x.cut || x.n.Contains("Blades") || x.n.Contains("leaf") || x.n.Contains("Thatch") ? 0 : 2); m.doubleSidedGI = true;
-            bool blade = x.n.Contains("Blades"); if (wind && (x.cut || blade || x.n.IndexOf("leaf", StringComparison.OrdinalIgnoreCase) >= 0 || x.n == "Palm_dry")) { m.shader = wind; m.SetFloat("_Parallax", blade || x.cut ? 0.05f : 0.011f); }
+            bool blade = x.n.Contains("Blades"); if (wind && (x.cut || blade || x.n.IndexOf("leaf", StringComparison.OrdinalIgnoreCase) >= 0 || x.n == "Palm_dry")) { m.shader = wind; m.SetFloat("_Parallax", blade || x.cut ? 0.05f : 0.011f); m.SetFloat("_SpecularHighlights", 0); m.SetFloat("_EnvironmentReflections", 0); m.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); m.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF"); } // a leaf seen from its edge mirrored the sky and looked white
             EditorUtility.SetDirty(m); mats[x.n] = m;
         }
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single); var groups = new Dictionary<string, Transform>(); var parts = new Dictionary<string, Transform>(); int missing = 0;
@@ -185,7 +187,7 @@ public static class DropsScene
         if (!string.IsNullOrEmpty(d.sky))
         {
             var si = AssetImporter.GetAtPath(d.sky) as TextureImporter; if (si != null) { si.maxTextureSize = 4096; si.mipmapEnabled = false; si.wrapMode = TextureWrapMode.Repeat; si.SaveAndReimport(); }
-            var sm = new Material(Shader.Find("Skybox/Panoramic")); sm.SetTexture("_MainTex", AssetDatabase.LoadAssetAtPath<Texture>(d.sky)); sm.SetFloat("_Exposure", d.skyPower); sm.SetFloat("_Rotation", d.skyTurn); AssetDatabase.CreateAsset(sm, dir + "/Materials/Sky.mat"); RenderSettings.skybox = sm;
+            var sm = new Material(Shader.Find("Skybox/Panoramic")); sm.SetTexture("_MainTex", AssetDatabase.LoadAssetAtPath<Texture>(d.sky)); sm.SetFloat("_Exposure", Mathf.Pow(d.skyPower, 1 / 2.2f)); /* this shader takes its number as a colour: 0.5 came out as 0.21 */ sm.SetFloat("_Rotation", d.skyTurn); AssetDatabase.CreateAsset(sm, dir + "/Materials/Sky.mat"); RenderSettings.skybox = sm;
         }
         RenderSettings.ambientMode = AmbientMode.Skybox; RenderSettings.fog = true; RenderSettings.fogMode = FogMode.ExponentialSquared; RenderSettings.fogDensity = 0.003f; RenderSettings.fogColor = new Color(0.74f, 0.77f, 0.8f);
         var cam = new GameObject("Main Camera").AddComponent<Camera>(); cam.tag = "MainCamera"; cam.transform.SetPositionAndRotation(V(d.eye), Quaternion.LookRotation(V(d.look), V(d.up))); cam.fieldOfView = d.fov; cam.nearClipPlane = 0.05f; cam.farClipPlane = 1200; cam.allowHDR = true; cam.gameObject.AddComponent<AudioListener>();
@@ -209,8 +211,12 @@ public static class DropsScene
         const string core = ", Unity.RenderPipelines.Core.Runtime", urp = ", Unity.RenderPipelines.Universal.Runtime";
         Type profile = Type.GetType("UnityEngine.Rendering.VolumeProfile" + core), volume = Type.GetType("UnityEngine.Rendering.Volume" + core), tones = Type.GetType("UnityEngine.Rendering.Universal.Tonemapping" + urp), extra = Type.GetType("UnityEngine.Rendering.Universal.UniversalAdditionalCameraData" + urp);
         if (profile == null || volume == null || tones == null || extra == null) return;
+        // A renderer made by a script lacks the data for this, and then nothing happens, without a word.
+        var made = AssetDatabase.LoadAssetAtPath<ScriptableObject>("Assets/Settings/Renderer.asset"); var ro = made ? new SerializedObject(made) : null; var pd = ro?.FindProperty("postProcessData");
+        if (pd != null && !pd.objectReferenceValue) { pd.objectReferenceValue = AssetDatabase.LoadMainAssetAtPath("Packages/com.unity.render-pipelines.universal/Runtime/Data/PostProcessData.asset"); ro.ApplyModifiedPropertiesWithoutUndo(); }
+        var own = AssetDatabase.LoadAssetAtPath<ScriptableObject>("Assets/Settings/Pipeline.asset"); if (own) { var po = new SerializedObject(own); var q = po.FindProperty("m_ColorGradingMode"); if (q != null) { q.intValue = 1; po.ApplyModifiedPropertiesWithoutUndo(); } }
         var p = ScriptableObject.CreateInstance(profile); AssetDatabase.CreateAsset(p, dir + "/Materials/Light.asset");
-        var tone = (ScriptableObject)profile.GetMethod("Add", new[] { typeof(Type), typeof(bool) }).Invoke(p, new object[] { tones, true }); tone.name = "Tonemapping"; var mode = tones.GetField("mode").GetValue(tone); var value = mode.GetType().GetProperty("value"); value.SetValue(mode, Enum.Parse(value.PropertyType, "Neutral")); AssetDatabase.AddObjectToAsset(tone, p);
+        var tone = (ScriptableObject)profile.GetMethod("Add", new[] { typeof(Type), typeof(bool) }).Invoke(p, new object[] { tones, true }); tone.name = "Tonemapping"; var mode = tones.GetField("mode").GetValue(tone); var value = mode.GetType().GetProperty("value"); value.SetValue(mode, Enum.Parse(value.PropertyType, Enum.IsDefined(value.PropertyType, "AgX") ? "AgX" : "Neutral")); AssetDatabase.AddObjectToAsset(tone, p);
         var v = new GameObject("Light and colour").AddComponent(volume); volume.GetProperty("isGlobal").SetValue(v, true); volume.GetField("sharedProfile").SetValue(v, p);
         var c = cam.GetComponent(extra); if (!c) c = cam.gameObject.AddComponent(extra); extra.GetProperty("renderPostProcessing").SetValue(c, true);
     }

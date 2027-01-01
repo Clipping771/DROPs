@@ -208,6 +208,12 @@ test('the way into Unity carries the script that rebuilds the scene there', () =
   assert.equal(cs, require('../src/main/craft-unity-scene'), 'whole, nothing in it ends the text early');
   assert.match(cs, /public static void BuildAll\(\)/); assert.match(cs, /UniversalRenderPipelineAsset/);
   for (const key of ['name', 'sky', 'fbx', 'mats', 'objs', 'eye', 'look', 'up', 'sun', 'sunColour', 'fov', 'sunPower', 'skyPower', 'skyTurn']) assert.match(kit, new RegExp(`\\b${key}=|data\\['${key}'\\]`), `${key} is written by the kit`);
+  // C turns the world half round on its way to Unity: a sky that stays had its sun opposite the sunlight.
+  assert.match(kit, /C = Matrix\(\(\(-1, 0, 0, 0\), \(0, 0, 1, 0\), \(0, -1, 0, 0\)/); assert.match(kit, /skyTurn=180\.0/, 'the sky turns with the world');
+  assert.match(cs, /_Exposure", Mathf\.Pow\(d\.skyPower, 1 \/ 2\.2f\)/, 'the sky shader reads its number as a colour'); assert.match(cs, /postProcessData[\s\S]*m_ColorGradingMode/, 'bright light is softened, not cut off');
+  // The leg in front was pushed on instead of taken back, and arms and feet were stiff.
+  for (const bone of ['FootA', 'FootB', 'ForeA', 'ForeB']) assert.match(cs, new RegExp(`Bone\\("${bone}"`), `${bone}: an ankle and an elbow`);
+  const walker = require('../src/main/craft-unity-world')['DropsWalker.cs']; assert.match(walker, /up - l\.upAt/, 'how a part already leans comes off'); assert.match(cs, /WRONG: feet slide/, 'the play check looks at the feet');
 });
 
 test('short paths of the kit count from the project, not from where Blender was started', async () => {
@@ -432,7 +438,8 @@ import sys, os, json, bpy
 D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D); import drops_kit as kit
 bpy.ops.wm.read_factory_settings(use_empty=True); kit.HOME = D; R = {}
 kit.land('Ground', (120, 80), hills=0.5); kit.tree('T', 8, (0, -10, 0)); m = bpy.data.objects['T_Leaves']; R['faces'] = len(m.data.polygons)
-p = next(n for n in m.active_material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'); im = p.inputs['Alpha'].links[0].from_node.image; a = list(im.pixels)[3::4]; R['clear'] = sum(1 for v in a if v < .5) / len(a)
+p = next(n for n in m.active_material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'); im = p.inputs['Alpha'].links[0].from_node.image; im = im.copy(); a = list(im.pixels)[3::4]  # a copy is read from what is packed, as after opening the file again
+if 1: R['clear'] = sum(1 for v in a if v < .5) / len(a)
 R['n'] = kit.wood('Wood', [(-50, 25), (50, 25)], height=8, depth=8); tops = [o for o in bpy.data.objects if o.name.startswith('Wood_') and 'Bush' not in o.name and not o.parent]
 spans = sorted((min((k.matrix_world @ __import__('mathutils').Vector(c)).x for c in k.bound_box), max((k.matrix_world @ __import__('mathutils').Vector(c)).x for c in k.bound_box)) for o in tops for k in o.children if 'Leaves' in k.name)
 end = -46; 
