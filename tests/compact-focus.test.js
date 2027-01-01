@@ -58,6 +58,9 @@ test('inside a running task the names of the changed files are copied from the d
   assert.ok(!/\b(?:if|for)\(.*:\d/.test(kept) && !kept.includes('notes.md'));
   assert.ok(!(await pack([car])).includes('Names in the files'), 'one file needs no map');
   const { changedOutline } = require('../src/main/code-outline');
+  // After "continue" the files of the same request still belong to the work; those of an earlier request do not.
+  const later = changedOutline({ projectDir: dir, lastUserGoal: { at: 5 }, turns: [{ at: 2, files: { [text]: null } }, { at: 5, files: { [car]: null, [page]: null } }, { at: 9, files: {} }] }); assert.ok(later.includes('drive(') && later.includes('ids: hud'));
+  assert.equal(changedOutline({ projectDir: dir, lastUserGoal: { at: 9 }, turns: [{ at: 5, files: { [car]: null, [page]: null } }, { at: 9, files: {} }] }), '');
   const big = put('big.js', Array.from({ length: 3000 }, (_, i) => `export function name${i}(a, b) {}`).join('\n'));
   const all = changedOutline({ projectDir: dir, turns: [{ files: { [big]: null, [car]: null } }] }); assert.ok(all.length < 10_000 && /more names/.test(all) && all.includes('drive('), 'a huge file takes no room from the others');
 });

@@ -34,9 +34,10 @@ function outline(text, file) {
   return out;
 }
 
-/** The outline of all code files changed in this turn, or '' when there is only one. Small files first, so that each has its place. */
+/** The outline of all code files changed for this request, "continue" included, or '' when there is only one. Small files first, so that each has its place. */
 function changedOutline(data, budget = 9000) {
-  const files = Object.keys(data.turns?.at(-1)?.files || {}).filter((f) => CODE.test(f)), parts = [];
+  const since = data.lastUserGoal?.at || Infinity, turns = (data.turns || []).filter((x, i, all) => i === all.length - 1 || x.at >= since);
+  const files = [...new Set(turns.flatMap((x) => Object.keys(x.files || {})))].filter((f) => CODE.test(f)), parts = [];
   for (const abs of files) {
     let text; try { if (fs.statSync(abs).size > 400_000) continue; text = fs.readFileSync(abs, 'utf8'); } catch { continue; }
     const names = outline(text, abs); if (names.length) parts.push({ rel: path.relative(data.projectDir || '', abs).replace(/\\/g, '/'), lines: text.split('\n').length, names });
