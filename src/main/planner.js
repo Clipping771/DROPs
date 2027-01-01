@@ -222,7 +222,7 @@ async function doneBefore(session, task, { ctx, opts, run, started }) {
   if (!files?.size || !since || !root || !check || /--check\b|\bpy_compile\b/.test(check)) return false;
   for (const file of files) {
     const st = fs.statSync(path.resolve(root, file), { throwIfNoEntry: false });
-    if (!st?.isFile() || !st.size || st.birthtimeMs < since || st.birthtimeMs > started) return false;
+    if (!st?.isFile() || !st.size || st.birthtimeMs < since || Math.floor(st.birthtimeMs) > started) return false; // Date.now() has whole milliseconds
   }
   return (await session.runTaskAcceptance(task, ctx, run, opts)).passed && !task.unchecked;
 }
