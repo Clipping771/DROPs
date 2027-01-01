@@ -202,12 +202,15 @@ function codeTool(tools, server) {
   return tool && /blender/i.test(server + ' ' + tool.name) ? tool : null;
 }
 
+let packed = '';
+/** Packed: a call to a server may carry 64 KB, and the kit alone is more. */
+const packedKit = () => (packed ||= require('node:zlib').deflateSync(require('./craft-3d-kit'), { level: 9 }).toString('base64'));
 /** Puts the building tools into the open program before the model's first code, and again when the program was started anew. */
 async function giveKit(run, mcp, server, name, signal, again = false, sheet = null) {
   const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
   if (!tool || !run || name !== `mcp__${server}__${tool.name}` || (!again && run.mcpKit?.has(server))) return false;
   (run.mcpKit ||= new Set()).add(server);
-  const code = `import sys, types, json as _json, linecache as _lc\n_src = ${JSON.stringify(require('./craft-3d-kit'))}\n_lc.cache['drops_kit'] = (len(_src), None, _src.splitlines(True), 'drops_kit')\n_m = types.ModuleType('drops_kit'); _m.__file__ = 'drops_kit'\nexec(compile(_src, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}sys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
+  const code = `import sys, types, zlib, base64, json as _json, linecache as _lc\n_src = zlib.decompress(base64.b64decode('${packedKit()}')).decode('utf-8')\n_lc.cache['drops_kit'] = (len(_src), None, _src.splitlines(True), 'drops_kit')\n_m = types.ModuleType('drops_kit'); _m.__file__ = 'drops_kit'\nexec(compile(_src, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}sys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
   try { return /DROPS_KIT ready/.test((await mcp.call(name, { code }, signal))?.text || ''); }
   catch (e) { if (signal?.aborted) throw e; return false; }
 }

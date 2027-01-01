@@ -150,3 +150,12 @@ print('OK')
   const r = spawnSync('python', ['-'], { input: py, encoding: 'utf8' });
   assert.match(r.stdout, /OK/, r.stderr);
 });
+
+test('the kit fits through the connection: DROPs refuses a call over 64 KB, and the tools were gone without a word', async () => {
+  const { giveKit } = require('../src/main/craft-3d');
+  let bytes = 0;
+  const mcp = { servers: new Map([['blender', { tools: [{ name: 'execute_blender_code', inputSchema: { properties: { code: {} } } }] }]]),
+    call: async (/** @type {string} */ _n, /** @type {any} */ a) => { bytes = Buffer.byteLength(JSON.stringify(a)); if (bytes > 64 * 1024) throw new Error('MCP tool arguments must be a JSON object within 64 KB.'); return { text: 'DROPS_KIT ready' }; } };
+  assert.equal(await giveKit({}, mcp, 'blender', 'mcp__blender__execute_blender_code', null), true);
+  assert.ok(bytes < 48 * 1024, `room to grow: ${bytes} bytes`);
+});
