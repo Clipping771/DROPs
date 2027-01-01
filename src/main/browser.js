@@ -5,6 +5,7 @@
 const fs = require('fs');
 // playwright-core is large (~0.8 s to load); require it on first use so app start-up stays fast.
 let pw = null, _pwTried = false;
+const MAX_WAIT_MS = 60_000;
 function pwLoad() {
   if (!_pwTried) { _pwTried = true; try { pw = require('playwright-core'); } catch { pw = null; } }
   return pw;
@@ -1612,8 +1613,13 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
       }
       case 'wait': {
         emitCursor(true, input.target ? 'Waiting for ' + input.target : 'Waiting on page', 0.5, 0.45);
-        if (input.target) await (await locate(page, input.target, 'click', true)).waitFor({ state: 'visible', timeout: Math.min((input.seconds || 10) * 1000, 30000) });
-        else await require('node:timers/promises').setTimeout(Math.min((input.seconds || 2) * 1000, 15000), undefined, { signal });
+        if (input.target) await (await locate(page, input.target, 'click', true)).waitFor({ state: 'visible', timeout: Math.min((input.seconds || 10) * 1000, MAX_WAIT_MS) });
+        else {
+          // It used to come back after 15 seconds and say nothing: a model that asked for 90 took a running test for a stuck one, 24 times in one job.
+          const ms = Math.min((Number(input.seconds) || 2) * 1000, MAX_WAIT_MS);
+          await require('node:timers/promises').setTimeout(ms, undefined, { signal });
+          if (ms >= 15_000) s.waited = `Waited ${ms / 1000} seconds${Number(input.seconds) * 1000 > ms ? ` (the most for one call, not ${input.seconds})` : ''}. When the page says something at the end, give these words as \`target\` instead: the wait then ends the moment they appear.`;
+        }
         break;
       }
       case 'back': emitCursor(true, 'Going back', 0.45, 0.45); await page.goBack().catch(() => {}); await settle(); break;
@@ -2013,8 +2019,10 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
     s.playHinted = true;
     together = 'Tip: do the rest of this path in ONE call: action "play" with steps such as ["fill Name = Ana", "select Size = Large", "click Save", "read #total"].';
   }
+  const waited = s.waited || ''; s.waited = '';
   const extra = [
     usedOther,
+    waited,
     deviceLine,
     popupLine,
     unchanged ? 'Note: nothing on the page changed after this step (same address, same text). If it was meant to submit, save or navigate, it did not work: find out why (failed request? page code not loaded? validation?) and fix it.'

@@ -29,3 +29,14 @@ test('a page without a scene says nothing, and a player who was in the picture m
   assert.equal(inWords(null).line, '');
   assert.equal(inWords({ calls: 1, triangles: 2, follows: { name: '', meters: 5, degrees: 170, away: 0.4 } }).issue, '');
 });
+
+test('a long wait says how long it was, and a wait for words ends when they appear', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  const timers = require('node:timers/promises'), real = timers.setTimeout, asked = [];
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end('<!DOCTYPE html><title>w</title><p id="p">running</p><script>setTimeout(() => { p.textContent = "ALL TESTS FINISHED"; }, 1500)</script>'); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}/` });
+  const begun = Date.now(); assert.match((await browser.act('eye', { action: 'wait', target: 'ALL TESTS FINISHED', seconds: 60 })).text, /ALL TESTS FINISHED/); assert.ok(Date.now() - begun < 20_000);
+  /** @type {any} */ (timers).setTimeout = (ms, ...rest) => (ms >= 15_000 ? (asked.push(ms), Promise.resolve()) : real(ms, ...rest)); t.after(() => { timers.setTimeout = real; });
+  const long = (await browser.act('eye', { action: 'wait', seconds: 90 })).text; assert.match(long, /Waited 60 seconds \(the most for one call, not 90\)/); assert.match(long, /`target`/); assert.deepEqual(asked, [60_000]);
+  assert.doesNotMatch((await browser.act('eye', { action: 'wait', seconds: 1 })).text, /Waited/);
+});
