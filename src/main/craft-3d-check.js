@@ -155,6 +155,13 @@ def _drops_check():
     def bulk(g): return sum(max(1e-9, (p['hi'] - p['lo']).length) for p in g)
     order = sorted(groups.values(), key=bulk, reverse=True)
     out['groups'] = len(order)
+    lands = [(o.evaluated_get(dg), o.matrix_world.inverted()) for o in bpy.context.view_layer.objects if o.name in out['ground'] or o.get('drops_ground')]
+    def stands(g):  # the ground right under its lowest part, which on a hill is not the lowest point of the scene
+        p = min(g, key=lambda q: q['lo'].z); c = (p['lo'] + p['hi']) / 2
+        for o, back in lands:
+            a = back @ Vector((c.x, c.y, p['lo'].z + 1)); d = back @ Vector((c.x, c.y, p['lo'].z - 0.3)) - a
+            if o.ray_cast(a, d.normalized(), distance=d.length)[0]: return True
+        return False
     for g in order[1:9]:
         best, who, frm, to, mine = 1e9, '', None, None, ''
         for a in g[:4]:
@@ -163,7 +170,7 @@ def _drops_check():
                 d, f, t = gap(a, b)
                 if d < best: best, who, frm, to, mine = d, b['n'], f, t, a['n']
         # A second thing that stands on the same ground by itself (a cart beside a house) is no loose part.
-        if best > 0.5 and min(p['lo'].z for p in g) < out['lowest'] + 0.3: continue
+        if best > 0.5 and (min(p['lo'].z for p in g) < out['lowest'] + 0.3 or stands(g)): continue
         out['loose'].append({'parts': [p['n'] for p in g][:5], 'more': max(0, len(g) - 5), 'gap_mm': round(best * 1000, 1) if who else None, 'to': who, 'part': mine,
             'at': [round(c, 3) for c in frm] if frm else None, 'move': [round(c, 3) for c in (to - frm)] if frm else None})
     return out

@@ -436,6 +436,22 @@ print('RESULT ' + json.dumps(R))
   }
 });
 
+test('in a real Blender: a house on a hill is no loose part, one that floats over the same hill is', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-hill-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit')); fs.writeFileSync(path.join(dir, 'check.py'), require('../src/main/craft-3d-check'));
+  fs.writeFileSync(path.join(dir, 'run.py'), String.raw`
+import sys, os, bpy
+D = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, D); import drops_kit as kit
+bpy.ops.wm.read_factory_settings(use_empty=True); m = kit.surface('Stuff', (.5, .5, .5), px=64, wear=0)
+land = kit.mesh('Hill', [(-60, -60, 0), (60, -60, 0), (60, 60, 3), (-60, 60, 3)], [(0, 1, 2, 3)], material=m, into='Ground'); land['drops_ground'] = True
+for n, y, up in (('Low', -40, 0), ('High', 40, 0), ('Floats', 20, 1.5)): kit.box(n, (3, 3, 3), (0, y, 1.45 + 1.5 + y / 40 + up), material=m)
+bpy.context.view_layer.update(); exec(open(D + '/check.py', encoding='utf-8').read())
+`);
+  const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
+  const line = /DROPS_CHECK (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
+  assert.deepEqual(R.ground, ['Hill']); assert.deepEqual(R.loose.flatMap((g) => g.parts), ['Floats']);
+});
+
 test('in a real Blender: a tree has leaves cut out of a picture, few faces, and a wood stands closed on the ground', { skip: BLENDER ? false : 'needs Blender' }, (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-wood-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'drops_kit.py'), require('../src/main/craft-3d-kit'));
