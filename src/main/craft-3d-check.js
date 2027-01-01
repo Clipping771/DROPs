@@ -65,6 +65,14 @@ def _drops_check():
         x, y = box(a), box(b)
         if x and y and any(abs(x[i] - y[i]) > max(0.03 * max(y), 0.002) for i in range(3)):
             out['lod'].append({'name': name, 'size': [round(v, 3) for v in x], 'full': base, 'should': [round(v, 3) for v in y]})
+    # Parts pulled off their parent, usually by a loop that moved both.
+    from mathutils import Matrix
+    split = {}
+    for o in bpy.data.objects:
+        if not o.parent or 'drops_rest' not in o: continue
+        r = list(o['drops_rest']); off = (o.parent.matrix_world @ Matrix([r[i:i + 4] for i in (0, 4, 8, 12)])).translation - o.matrix_world.translation
+        if off.length > max(0.3, 0.15 * max(o.parent.dimensions)): split.setdefault(o.parent.name, []).append(round(off.length, 2))
+    out['split'] = [{'of': k, 'parts': len(v), 'far': max(v)} for k, v in split.items()][:12]
     if len(parts) > 250 or sum(len(p['o'].data.polygons) for p in parts) > 400000:
         out['skipped'] = 'too many parts to measure the gaps'; return out
     for p in parts:

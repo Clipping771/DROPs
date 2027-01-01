@@ -27,7 +27,7 @@ const KIT = `Ready building tools (tested, use them instead of writing these ste
 - kit.tube(name, points, radius) | kit.strip(name, points, across, width, thick, out) band lying on a surface | kit.mesh(name, points, faces, at) free shape
 - kit.cut(obj, tool_objects) takes shapes out: wheel arches, openings, and the thin joints between panels, doors, lids | kit.region(obj, outline2D, material, sink=.004, axis='Y', side='both') cuts an outline into a skin and gives it another material: windows in a cabin so that roof and pillars stay, stripes, soles | kit.wrap(part, onto, axis) bends a flat panel(..., cells=8) onto a curved skin: lamps, badges, plates
 - Buildings and nature: kit.house(name, length, width, height, ridge, at, doors=[('front', middle, width, height)], windows=[('front', middle, bottom, width, height)], over=.4, wall_material=, roof_material=, wood_material=, slopes=2) a whole simple house with door, shutters, rafters and tin roof, all in place: start every house with it, slopes=1 for a roof with one slope, and change it by calling it again | kit.wall(name, length, height, thick, at, axis, openings=[(middle, bottom, width, height)], gable=0, rough=.02, material=) one solid wall with real door and window holes, 'at' is the middle of its foot (z = 0 on the ground), axis is the direction it runs, rough for mud; kit.tin(name, length, run, low, high, at, axis, both=True, material=) a roof of wavy metal sheets; kit.palm(name, height, at, lean, turn, seed=) a coconut palm, another seed for another tree; kit.hut(name, across, height, top, at, door=(width, height), turn=, wall_material=, thatch_material=, wood_material=) a round hut with a thatched roof; kit.cart(name, at, length, width, wheel_size, material=, iron=) an ox cart; kit.wheel(name, across, at, spokes, material=, iron=) one wooden wheel
-- A whole place outdoors, in this order: kit.land(name, (x, y) metres, roads=[([(x, y), ...], width)], flat=[(x, y, radius)], hills=.25, material=, road_material=, into='Ground') uneven ground with roads in it, flat where houses stand | the houses, each with at=(x, y, 0) inside a flat place | kit.scatter(folder or object, name, count, (x0, y0, x1, y1), avoid=[(road points, width), (x, y, radius)], near=(road points, from, to), size_=(.8, 1.25), seed=) strews plants, stones or trees over the ground, hundreds at once | kit.drop('Ground', x, y) height of the ground there, for one thing you place yourself | kit.daylight(sky folder, height=28, turn=-50, warm=.45) photographed sky and sun | kit.view(path, eye, target, lens=35) the picture from a standing person's eyes (1.6 m). Near the eye the eye sees most: put more plants and things there than far away
+- A whole place outdoors, in this order: kit.land(name, (x, y) metres, roads=[([(x, y), ...], width)], flat=[(x, y, radius)], hills=.25, material=, road_material=, into='Ground') uneven ground with roads in it, flat where houses stand | the houses, each with at=(x, y, 0) inside a flat place | kit.scatter(folder or object, name, count, (x0, y0, x1, y1), avoid=[(road points, width), (x, y, radius)], near=(road points, from, to), size_=(.8, 1.25), seed=) strews plants, stones or trees over the ground, hundreds at once | kit.place(name, x, y, turn=) moves one whole house, hut, cart or palm onto the ground there, kit.mend(name) puts pulled-off parts back | kit.drop('Ground', x, y) height of the ground there, for one thing you place yourself | kit.grass(name, (x0, y0, x1, y1), density=5, height=.45, dry=.5, avoid=, near=) thick grass where the eye stands near, height=1.2 dry=.8 for a field | kit.daylight(sky folder, height=28, turn=-50, warm=.45) photographed sky and sun | kit.view(path, eye, target, lens=35) the picture from a standing person's eyes (1.6 m). Near the eye the eye sees most: put more plants and things there than far away
 - End wall of a curved cover: kit.panel with the cover's own side outline (points along the curve, then straight back)
 - kit.around(obj, count, axis, centre) spokes, bolts | kit.copies(obj, places) rivets | kit.twin(obj, new_name, axis='Y') other side | kit.hang(child, parent) | kit.move(what, (dx,dy,dz)) | kit.wipe(names)
 - kit.surface(name, (r,g,b), metallic, roughness, wear=.08, bumps=.15, grain='even'|'brushed'|'fine', metres=1) material with packed colour, roughness and normal pictures | kit.photo(name, folder, metres=2) a real photographed material from a folder that free_asset saved: take it before kit.surface for walls, roofs, wood, ground | kit.asset(folder, name, at, turn, scale) brings in a downloaded model with its pictures; call it again for more copies, only=0, 1 .. for one kind out of a set of plants | kit.glass(name) | kit.paint(obj, material)
@@ -147,6 +147,7 @@ function measured(m, last = true, projectDir = '') {
   // Small things only at the end: named in the middle of the work they draw a small model away from a shape that is still bad.
   if (last && m.lod?.length) say.push(`lighter versions that no longer match the full one (build them again from it, as the last step): ${m.lod.slice(0, 6).map((l) => `${l.name} is ${l.size.join(' x ')} m, ${l.full} is ${l.should.join(' x ')} m`).join('; ')}`);
   if (last && m.flat_uv?.length) say.push(`texture squeezed to a line, because the UVs of these faces have no area (unwrap them again): ${m.flat_uv.slice(0, 8).map((f) => `${f.part} (${f.faces} of ${f.of} faces)`).join(', ')}`);
+  if (m.split?.length) say.push(`pulled apart, because a script moved the parent and its parts too: ${m.split.map((t) => `${t.parts} part${t.parts > 1 ? 's' : ''} of ${t.of} ${t.far} m off`).join(', ')}. kit.mend(name) puts them back, kit.place(name, x, y) moves the whole thing`);
   if (m.through?.length) say.push(`comes out through the roof: ${m.through.slice(0, 8).map((t) => `${t.part} stands ${t.up} m above ${t.roof}`).join(', ')}. Shorten, lower or turn it until it ends under the roof`);
   if (m.inside_out?.length) say.push(`faces point inwards: ${list(m.inside_out)}`);
   if (m.displaced?.length) say.push(`real displacement is on (thin parts vanish, edges tear; set displacement_method to 'BUMP'): ${list(m.displaced)}`);
@@ -280,8 +281,10 @@ const busy = (server, message) => (PROGRAM.test(server) && /timed out|timeout/i.
 const gone = (text) => (/not connected to|connection to [\w ]{1,30} lost|could not connect to|connection (?:was )?(?:refused|aborted)/i.test(text)
   ? '\n\n[DROPs] The program behind this server seems to be closed. Work since the last save is lost. Wait about 20 seconds and try a reading call; when it is back, open the last saved file first and check what is there. Do not run the same step again unchanged: it would close the program again. The usual reason is a mesh with a wrong point number in its faces; check each mesh right after making it, and run the step in smaller parts, saving after each. If it stays away, say so plainly, and what could not be checked.' : '');
 
-/** @type {[RegExp, RegExp, string][]} */
+/** @type {[RegExp, RegExp, string, boolean?][]} The fourth: said although the code uses the kit already. */
 const BY_HAND = [
+  [/\bfor \w+ in\b/, /\.location(?:\.[xyz])?\s*\+=/, 'kit.place(name, x, y) moves a whole built thing onto the ground at that place. A part with a parent already goes along: added to the location of both, it lands twice as far away', true],
+  [/camera|\bcam\b/i, /\b(?:cam\w*|camera\w*)\.rotation_euler\s*=/, 'kit.view(path, eye, target, lens) stands the camera at the eye point, turns it to the target, renders, and says how much of the picture each thing fills', true],
   [/ShaderNodeTexImage/, /FreeAssets|_diff|_nor_gl|_arm/i, 'kit.photo(name, folder, metres) makes the whole material from that folder in one line'],
   [/house|ghor|\bhut\b|building/i, /from_pydata|primitive_cube_add|bmesh\.ops\.create_cube/, 'kit.house(name, length, width, height, ridge, at, doors, windows, over, wall_material, roof_material, wood_material) makes a whole simple house with every part in place'],
   [/ground|terrain|\bland\b|road|rasta/i, /from_pydata|primitive_plane_add|primitive_grid_add/, 'kit.land(name, (x, y), roads, flat, hills, material, road_material) makes uneven ground with roads lying in it'],
@@ -293,6 +296,15 @@ const BY_HAND = [
   [/palm|coconut/i, /from_pydata|primitive_cylinder_add|bevel_depth/, 'kit.palm(name, height, at, lean, turn, seed) makes the tree'],
   [/import_scene|fbx_import/, /FreeAssets/, 'kit.asset(folder, name, at, turn, scale) brings the model in with its pictures'],
 ];
+/** An error out of Blender is a page of paths and ^^^^ signs: what counts is its last line and the line of the own script. */
+function plainError(text) {
+  const at = String(text || '').indexOf('{"exception_type"');
+  if (at < 0) return text;
+  try {
+    const e = JSON.parse(text.slice(at, text.lastIndexOf('}') + 1)), line = [...String(e.traceback || '').matchAll(/File "<string>", line (\d+)/g)].pop()?.[1];
+    return `${text.slice(0, at).replace(/Communication error with Blender:\s*$/, '')}${e.exception_type}: ${e.message}${line ? ` (line ${line} of your script)` : ''}${text.slice(text.lastIndexOf('}') + 1)}`;
+  } catch { return text; }
+}
 /** Every call starts a new script: the model forgets the import line, and the whole step fails for it. */
 function withKit(input) {
   const key = Object.keys(input || {}).find((k) => typeof input[k] === 'string' && /\bkit\.\w+\(/.test(input[k]) && !/\bdrops_kit\b|^\s*kit\s*=/m.test(input[k]));
@@ -317,10 +329,10 @@ function kitNote(run, code, projectDir = '') {
   const told = (run.kitTold ||= new Set());
   const photos = projectDir && /\bkit\.surface\(/.test(text) && !/\bkit\.photo\(/.test(text) && !told.has('photo') ? photoFolders(projectDir) : [];
   if (photos.length) { told.add('photo'); return `\n\n[DROPs] kit.surface paints a made-up surface. This project has real photographed ones: ${photos.slice(0, 12).join(', ')}. Take kit.photo(name, ${JSON.stringify(path.join(projectDir, path.dirname(photos[0])).replace(/\\/g, '/'))} + '/<folder>', metres) for what they show, under the same material name: everything that has the material changes with it.`; }
-  if (/\bkit\.\w+\(/.test(text)) return '';
-  const hits = BY_HAND.filter(([a, b, say]) => a.test(text) && b.test(text) && !told.has(say));
+  const kitUsed = /\bkit\.\w+\(/.test(text);
+  const hits = BY_HAND.filter(([a, b, say, always]) => (always || !kitUsed) && a.test(text) && b.test(text) && !told.has(say));
   for (const h of hits) told.add(h[2]);
   return hits.length ? `\n\n[DROPs] You wrote this by hand. The ready tools do it better and shorter (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nUse them from the next step on, and to repair these parts: the same name replaces the old object.` : '';
 }
 
-module.exports = { kitNote, withKit, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { kitNote, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };

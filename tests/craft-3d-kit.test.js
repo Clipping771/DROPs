@@ -106,7 +106,7 @@ print(json.dumps(out))
 
 test('the notes for Blender name the tools for downloaded surfaces and models', () => {
   const { KIT } = require('../src/main/craft-3d');
-  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm', 'house', 'hut', 'wheel', 'cart', 'land', 'drop', 'scatter', 'daylight', 'view']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
+  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm', 'house', 'hut', 'wheel', 'cart', 'land', 'drop', 'scatter', 'place', 'mend', 'grass', 'daylight', 'view']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
 });
 
 test('a step that builds by hand what the kit has is told so, each tool once, and never when the kit is used', () => {
@@ -179,4 +179,24 @@ test('the kit fits into one call with room to spare', async () => {
   const sent = [], craft = require('../src/main/craft-3d'), tool = { name: 'execute_blender_code', inputSchema: { type: 'object', properties: { code: { type: 'string' } } } };
   await craft.giveKit({}, { servers: new Map([['blender', { tools: [tool] }]]), call: async (_n, input) => { sent.push(JSON.stringify(input)); return { text: 'DROPS_KIT ready' }; } }, 'blender', 'mcp__blender__execute_blender_code');
   assert.ok(Buffer.byteLength(sent[0]) < 60 * 1024, `${Buffer.byteLength(sent[0])} bytes`);
+});
+
+test('an error of a 3D program arrives as what went wrong and where in the own script, without the path through the program', () => {
+  const { plainError } = require('../src/main/craft-3d');
+  const trace = 'Traceback (most recent call last):\\n  File \\"C:\\\\b\\\\blender_mcp.py\\", line 2651, in execute_code\\n    exec(code, namespace)\\n    ~~~~^^^^^^^^^^\\n  File \\"<string>\\", line 8, in <module>\\n  File \\"drops_kit\\", line 242, in house\\n    made.append(wall())\\n ^^^^^^\\nValueError: Hut: too wide\\n';
+  const raw = `Error executing code: Communication error with Blender: {"exception_type": "ValueError", "message": "Hut: too wide", "traceback": "${trace}"}`;
+  assert.equal(plainError(raw), 'Error executing code: ValueError: Hut: too wide (line 8 of your script)');
+  for (const other of ['Error: no connection', 'Error executing code: Communication error with Blender: {broken', '']) assert.equal(plainError(other), other);
+});
+
+test('a camera set by hand is answered with the tool for it', () => {
+  const { kitNote } = require('../src/main/craft-3d');
+  assert.match(kitNote({}, "cam = bpy.data.objects.new('Camera', bpy.data.cameras.new('Cam'))\ncam.rotation_euler = (1.57, 0, 3.14)"), /kit\.view\(/);
+  assert.match(kitNote({}, "import drops_kit as kit\nz = kit.drop('Ground', 0, -33)\ncam = bpy.data.objects['Camera']\ncam.rotation_euler = (1.57, 0, 3.14)"), /kit\.view\(/, 'also beside other kit tools');
+});
+
+test('things pulled apart by a loop that moved parent and parts are named, and the loop is answered with the tool', () => {
+  const { measured, kitNote } = require('../src/main/craft-3d');
+  assert.match(measured({ parts: 482, size: [44, 96, 17], split: [{ of: 'Hut1_Wall', parts: 9, far: 14.2 }] }, false), /pulled apart[\s\S]*9 parts of Hut1_Wall 14\.2 m off\. kit\.mend\(/);
+  assert.match(kitNote({}, "import drops_kit as kit\nfor o in parts:\n    o.location.x += dx; o.location.y += dy\nkit.picture('A', 'a.png')"), /kit\.place\(/);
 });

@@ -585,8 +585,33 @@ def twin(o, name, axis='Y'):
     return n
 def hang(child, parent):
     """Parent without a jump: the child stays where it is and follows the parent from now on."""
-    for c in _objs(child): w = _world(c); c.parent = parent; c.matrix_parent_inverse = _world(parent).inverted(); c.matrix_basis = w
+    for c in _objs(child): w = _world(c); c.parent = parent; c.matrix_parent_inverse = _world(parent).inverted(); c.matrix_basis = w; _rest(c)
     return child
+def _rest(o):
+    # Where the part belongs on its parent: a script that moves parent and parts pulls them apart, and nobody notices.
+    if o.parent: o['drops_rest'] = [v for row in _world(o.parent).inverted() @ _world(o) for v in row]
+def _named(name):
+    """All parts of one built thing: the object, the collection, or everything called name_..."""
+    if not isinstance(name, str): return _objs(name)
+    obs = [o for o in bpy.data.objects if o.name == name or o.name.startswith(name + '_')]
+    return obs or _objs(name)
+def mend(name):
+    """Puts parts that were pulled off back where they belong on their parent."""
+    n = 0
+    for o in _named(name):
+        if not o.parent or 'drops_rest' not in o: continue
+        r = list(o['drops_rest']); m = Matrix([r[i:i + 4] for i in (0, 4, 8, 12)]); n += ((_world(o.parent) @ m).translation - _world(o).translation).length > 0.001
+        o.matrix_basis = o.matrix_parent_inverse.inverted() @ m
+    bpy.context.view_layer.update(); return f'{n} parts of {name} put back'
+def place(name, x, y, turn=None, ground='Ground', sink=0.0):
+    """Moves one whole built thing (a house, hut, cart, palm by its name) so that its foot stands on the ground at x, y; turn = degrees it is turned further. Parts go along: never add to the location of single parts."""
+    obs = _named(name)
+    if not obs: raise ValueError(f'There is nothing called {name}')
+    heads = [o for o in obs if o.parent not in obs]; lo, hi, s = size(obs); main = heads[0]; at = _world(main).translation; c = Vector((at.x, at.y, lo[2])) if len(heads) == 1 else Vector(((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]))
+    mine = {o.name for o in obs}; under = [o for o in (_objs(ground) if not isinstance(ground, str) or bpy.data.collections.get(ground) or bpy.data.objects.get(ground) else []) if o.name not in mine]; z = drop(under, x, y, sink) if under else None
+    m = Matrix.Translation((x, y, c.z if z is None else z)) @ Matrix.Rotation(math.radians(turn or 0), 4, 'Z') @ Matrix.Translation(-c)
+    for o in heads: w = m @ _world(o); o.matrix_basis = (_world(o.parent) @ o.matrix_parent_inverse).inverted() @ w if o.parent else w
+    bpy.context.view_layer.update(); return f'{name} stands at {round(x, 2)}, {round(y, 2)}, {round(c.z if z is None else z, 2)}'
 def move(what, by):
     """Move by this much, once. Children go with their parent."""
     obs = _objs(what)
@@ -604,6 +629,7 @@ def fit(what, dims=None, ground=True, centre=True):
         if o.type == 'MESH':
             if o.data.users > 1: o.data = o.data.copy()
             o.data.transform(t.inverted() @ S @ w[o]); o.data.update()
+    for o in obs: _rest(o)
     bpy.context.view_layer.update(); return size(obs)
 def _up(o): return [o] + _up(o.parent) if o.parent else []
 
@@ -932,7 +958,25 @@ def scatter(folder, name, count, area, ground='Ground', size_=(0.8, 1.25), seed=
         for i, o in enumerate(part):
             q = o.copy(); q.parent = None; q['drops_copy'] = True; q.name = f'{name}_{done}' + (f'_{i}' if i else ''); c.objects.link(q); q.matrix_world = t @ mid @ home @ (Matrix.Identity(4) if foot.get('drops_asset') else _world(o))
         done += 1
-    bpy.context.view_layer.update(); return f'{done} of {count} {name} placed'
+    bpy.context.view_layer.update(); room = max(1, abs((x1 - x0) * (y1 - y0)))
+    if near: room = min(room, sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(line, line[1:])) * 2 * (near[2] - near[1]))
+    thin = done / room < 0.05 and re.search(r'grass|weed|plant|ghash|flower|straw', name + str(folder), re.I)
+    return f'{done} of {count} {name} placed, {done / room:.2f} for each square metre' + (f'. That looks empty: for ground that is grown over take about {int(room * 0.6)}, or kit.grass' if thin else '')
+def grass(name, area, density=5, height=0.45, dry=0.5, ground='Ground', avoid=(), near=None, seed=1, into='Plants'):
+    """Thick natural grass over an area (x0, y0, x1, y1): tufts of curved blades on the ground, density = tufts for each square metre (2 thin, 5 a meadow, 9 thick). dry = 0 green to 1 straw. Tall and dry (height=1.2) makes a field. avoid and near as in kit.scatter. Take it where the eye stands near; 6000 tufts at most."""
+    rng = np.random.default_rng(seed); wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); g, d = np.array((0.075, 0.13, 0.02)), np.array((0.34, 0.25, 0.10)); tufts = []; x0, y0, x1, y1 = area
+    for v in range(4):
+        mat = surface(f'{name}_Blades_{v % 2}', tuple(float(c) for c in g + (d - g) * min(1, max(0, dry + (0.18 if v % 2 else -0.12)))), roughness=0.95, wear=0.35, bumps=0.05, px=128); pts, faces = [], []
+        for b in range(34):
+            a = float(rng.uniform(0, 2 * math.pi)); q = 0.17 * math.sqrt(float(rng.uniform(0, 1))); h = height * float(rng.uniform(0.45, 1.1)); out = float(rng.uniform(0.1, 0.55)) * h; w = float(rng.uniform(0.005, 0.011)) * (1 + height); dirn = a + float(rng.uniform(-0.8, 0.8)); e = Vector((math.cos(dirn), math.sin(dirn), 0)); c = Vector((q * math.cos(a), q * math.sin(a), 0)); side = Vector((-e.y, e.x, 0)) * w; z = len(pts)
+            for t in (0, 0.45, 0.8): m = c + e * out * t * t + Vector((0, 0, h * (t - 0.18 * t * t))); pts += [tuple(m - side * (1 - 0.6 * t)), tuple(m + side * (1 - 0.6 * t))]
+            pts.append(tuple(c + e * out + Vector((0, 0, h * 0.82)))); faces += [(z, z + 1, z + 3, z + 2), (z + 2, z + 3, z + 5, z + 4), (z + 4, z + 5, z + 6)]
+        tufts.append(mesh(f'{name}_Tuft_{v}', pts, faces, (0, 0, 0), smooth=180, material=mat, into=into))
+    want = (x1 - x0) * (y1 - y0) * density
+    if near: l = _curve(near[0]); want = min(want, sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(l, l[1:])) * 2 * (near[2] - near[1]) * density)
+    n = int(min(6000, want)); said = []
+    for v, t in enumerate(tufts): said.append(scatter(t.name, f'{name}{"ABCD"[v]}', n // 4, area, ground, (0.7, 1.35), seed * 10 + v, avoid, near, 0.01, into))
+    wipe(*[t.name for t in tufts]); return f'{sum(int(x.split(" ", 1)[0]) for x in said)} tufts of {name}' + (f' (it would take {int(want)} for density {density}: make the area smaller, near the eye)' if want > 6000 else '')
 def daylight(sky=None, height=28, turn=-50, strength=5.0, warm=0.45, sky_strength=0.8):
     """Daylight for a place outdoors: the photographed sky of a free_asset folder around everything and a sun with soft shadows. height = degrees over the horizon (low is a golden evening, 60 is noon), turn = where it shines from (0 = from +Y), warm = 0 white to 1 orange."""
     wipe('Studio'); sc = bpy.context.scene; old = bpy.data.objects.get('Sun_Daylight')
@@ -960,7 +1004,20 @@ def view(path, eye, target, lens=35, res=(1920, 1080), exposure=0.0, samples=48)
         for k, v in (('taa_render_samples', samples), ('use_raytracing', True), ('use_shadows', True)):
             if hasattr(sc.eevee, k): setattr(sc.eevee, k, v)
     sc.view_settings.exposure = exposure; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = os.path.abspath(path); bpy.context.view_layer.update(); bpy.ops.render.render(write_still=True)
-    return sc.render.filepath
+    return f'{sc.render.filepath}\n{_shares(cam, res)}'
+def _shares(cam, res):
+    """How much of the picture each thing fills, by looking through a grid of 36 x 20 points."""
+    dg = bpy.context.evaluated_depsgraph_get(); sc = bpy.context.scene; w = cam.matrix_world; tx = cam.data.sensor_width / 2 / cam.data.lens; ty = tx * res[1] / res[0]; got = {}; first = {}
+    for i in range(36):
+        for j in range(20):
+            d = (w.to_3x3() @ Vector(((i + 0.5) / 18 * tx - tx, (j + 0.5) / 10 * ty - ty, -1))).normalized(); hit, p, _, _, o, _ = sc.ray_cast(dg, w.translation, d)
+            n = re.sub(r'(?<=[a-z])[A-D]$', '', re.split(r'_(?=\d|Wall|Roof|Door|Window|Shutter|Rafter|Ridge|Beam|Wheel|Post|Nuts|Leaves|Fronds)', o.name)[0]) if hit and 'Road' not in o.name else o.name if hit else 'sky'
+            got[n] = got.get(n, 0) + 1
+            if hit: first[n] = min(first.get(n, 1e9), (p - w.translation).length)
+    ground = {o.name for o in _objs('Ground')} if bpy.data.collections.get('Ground') else set(); bare = sum(v for k, v in got.items() if k in ground or re.search(r'land|ground|road|terrain', k, re.I)); sky = got.get('sky', 0); things = 720 - bare - sky
+    text = 'In the picture: ' + ', '.join(f'{k} {round(v / 7.2)}%' + (f' (from {first[k]:.0f} m)' if k in first else '') for k, v in sorted(got.items(), key=lambda x: -x[1])[:12])
+    if bare + sky > 720 * 0.72: text += f'. Bare ground and sky fill {round((bare + sky) / 7.2)}%, everything you built only {round(things / 7.2)}%: bring the buildings and plants nearer (3 to 12 m from the eye), cover the ground (kit.grass), or go nearer with the eye and take a longer lens'
+    return text
 
 def collision(what, name=None, into='Collision'):
     """Simplified box collision mesh (UCX_<name>) for game engines; hidden from renders, kept in its own collection."""

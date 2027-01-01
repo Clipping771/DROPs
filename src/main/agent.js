@@ -2564,7 +2564,7 @@ class AgentSession {
         });
       }
       const kitBack = !!res.isError && require('./craft-3d').noKit(res.text || '') && await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, true, run?.designSheet);
-      const red = shell.redact(res.text);
+      const red = shell.redact(res.isError || res.stopped ? require('./craft-3d').plainError(res.text) : res.text);
       const text = red.text.length > 60000 ? red.text.slice(0, 60000) + '\n…(truncated)' : red.text;
       // With the text: only so the guard sees that a repaired script now fails for another reason (progress, not a loop).
       run.guard.record(u.name, u.input, !res.isError, text);
