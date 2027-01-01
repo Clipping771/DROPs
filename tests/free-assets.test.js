@@ -143,7 +143,7 @@ test('delete_file takes away an old folder without a single file in it, and one 
 });
 
 test('a small model has the tool at hand with Blender or Unity connected, or in a Unity project, and not in other work', (t) => {
-  const names = (/** @type {any} */ mcp, model = 'ollama:qwen3:4b', projectDir = os.tmpdir()) => new AgentSession(/** @type {any} */ ({ id: 'a', projectDir, messages: [], turns: [], mode: 'ask' }), /** @type {any} */ ({ send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'k', getProviderKey: () => 'k', mcp })).toolDefs(model).map((d) => d.name);
+  const names = (/** @type {any} */ mcp, model = 'ollama:qwen3:4b', projectDir = os.tmpdir(), goal = '') => new AgentSession(/** @type {any} */ ({ id: 'a', projectDir, messages: [], turns: [], mode: 'ask', ...(goal ? { lastUserGoal: { text: goal } } : {}) }), /** @type {any} */ ({ send: () => {}, save: () => {}, getSettings: () => ({}), getApiKey: () => 'k', getProviderKey: () => 'k', mcp })).toolDefs(model).map((d) => d.name);
   const with3d = { servers: new Map([['Blender', { status: 'connected', tools: [] }]]), toolDefs: () => [], resourceServers: () => [] };
   assert.ok(names(with3d).includes('free_asset'));
   assert.ok(names(with3d, 'claude-opus-5-6').includes('free_asset'));
@@ -152,4 +152,8 @@ test('a small model has the tool at hand with Blender or Unity connected, or in 
   assert.ok(names(undefined, undefined, folder(t, true).root).includes('free_asset'));
   const plain = folder(t).root;
   assert.ok(!names(undefined, undefined, plain).includes('free_asset'));
+  // A game for the browser: a real run hid the tool, and the model took toy-like models from a web page.
+  assert.ok(names(undefined, undefined, plain, 'CREATE A GTA-STYLE 3D OPEN-WORLD GAME').includes('free_asset'));
+  assert.ok(names(undefined, undefined, plain, 'A three.js page with free models').includes('free_asset'));
+  assert.ok(!names(undefined, undefined, plain, 'Make a memory game').includes('free_asset') && !names(undefined, undefined, plain, 'A 3D button for the page').includes('free_asset'));
 });
