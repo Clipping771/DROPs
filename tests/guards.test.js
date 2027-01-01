@@ -1428,3 +1428,14 @@ test('a command that only names a check, or asks a runner for help, is no check'
   assert.equal(isVerificationCommand('echo "node app.js"', [], ['app.js']), false);
   assert.equal(isVerificationCommand('grep -q ready out.txt', ['grep -q ready out.txt']), true, 'the user chose this check');
 });
+
+test('two different downloads that begin with the same setting are not one failure, and one edit sent to multi_edit is done', () => {
+  const { failureKey } = require('../src/main/guards'), key = (command) => failureKey('shell', { command });
+  const quiet = "$ProgressPreference='SilentlyContinue'; ";
+  assert.notEqual(key(`${quiet}Invoke-WebRequest -Uri https://a.example/a.glb`), key(`${quiet}npm run build`));
+  assert.equal(key(`${quiet}npm run build`), key('npm run build'));
+  const { repairInput } = require('../src/main/tool-input'), schema = require('../src/main/tools').TOOL_DEFS?.find((x) => x.name === 'multi_edit')?.input_schema
+    || { type: 'object', properties: { path: { type: 'string' }, edits: { type: 'array', items: { type: 'object', properties: { old_string: { type: 'string' }, new_string: { type: 'string' } } } } }, required: ['path', 'edits'] };
+  const one = { path: 'a.html', old_string: 'x', new_string: 'y' }; repairInput(one, schema);
+  assert.deepEqual(one, { path: 'a.html', edits: [{ old_string: 'x', new_string: 'y' }] });
+});

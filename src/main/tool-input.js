@@ -59,6 +59,11 @@ function repairInput(input, schema) {
     input[name] = input[given[0]];
     delete input[given[0]];
   }
+  // One edit sent to the tool for several, in the shape of edit_file.
+  if (props.edits && !props.old_string && input.edits == null && typeof input.old_string === 'string' && typeof input.new_string === 'string') {
+    input.edits = [{ old_string: input.old_string, new_string: input.new_string, ...(typeof input.replace_all === 'boolean' ? { replace_all: input.replace_all } : {}) }];
+    delete input.old_string; delete input.new_string; delete input.replace_all;
+  }
   // A new plan whose steps all come without a status: nothing of it is done yet.
   if (props.todos && Array.isArray(input.todos) && input.todos.length && input.todos.every((t) => t && typeof t === 'object' && typeof t.content === 'string' && t.status == null)) {
     for (const t of input.todos) t.status = 'pending';

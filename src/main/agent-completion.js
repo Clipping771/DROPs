@@ -560,7 +560,7 @@ function askedFindings(session, t, findings) {
   if (!unseen.length) return;
   if (run.askNudged) { run.unseenAsks = unseen; return; }
   run.askNudged = true;
-  findings.push(`[DROPs request check] The user asked for ${wanted.length} things. Nothing in the files you changed mentions: ${unseen.slice(0, 6).map((ask) => `"${ask.slice(0, 120)}"`).join('; ')}. Do each of these now and check it. If one is already done under another name, say in which file; if it cannot be done, say so plainly.`);
+  findings.push(`[DROPs request check] The user asked for ${wanted.length} things. Nothing in the files you changed mentions: ${unseen.slice(0, 20).map((ask) => `"${ask.slice(0, 120)}"`).join('; ')}. Do each of these now and check it. If one is already done under another name, say in which file; if it cannot be done, say so plainly.`);
   session.emit('notice', { internal: true, message: `Request check: ${unseen.length} of ${wanted.length} things asked for left no trace in the changed files; sending the agent back.` });
 }
 

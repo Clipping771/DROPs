@@ -61,12 +61,12 @@ function noteUserRequest(session, t) {
   // "Thik ache" or "yes please" answers a question: it is no request of its own.
   if (!continuation && !continuationKind(text) && String(text || '').trim().length > 4) {
     // The text is cut for prompts; what it lists is kept whole, so a plan can be held to all of it.
-    const { requestAsks, requestLimits, inlineParts } = require('./plan-quality');
+    const { requestAsks, requestLimits, requestSections, inlineParts } = require('./plan-quality');
     // A document of plain bullet points is a list like one in the message itself.
     const points = session.data.projectDir ? readSpec(session.data.projectDir, text)?.points || [] : [];
-    const asks = [...new Set([...requestAsks(text), ...points])].slice(0, 40), limits = requestLimits(text), parts = inlineParts(text);
+    const asks = [...new Set([...requestAsks(text), ...points])].slice(0, 250), limits = requestLimits(text), parts = inlineParts(text), sections = asks.length > 30 ? requestSections(text) : [];
     session.data.lastUserGoal = { text: String(text || '').trim().slice(0, 500), full: fullRequest(text), at: Date.now(), ...(asks.length ? { asks } : {}),
-      ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}),
+      ...(parts.length ? { parts } : {}), ...(limits.length ? { limits } : {}), ...(sections.length ? { sections } : {}),
       ...(wantsPlanOnly(text) ? { planOnly: true } : {}), ...(wantsTestsKept(text) ? { keepTests: true } : {}) };
     t.noChange = wantsNoChange(text);
   } else if (session.data.lastUserGoal?.planOnly) {

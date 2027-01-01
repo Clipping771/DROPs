@@ -415,8 +415,9 @@ class AgentSession {
     // offered: an engineer needs them on every real codebase. The rest are opt-in and stay discoverable through
     // `search_tools`, which loads them for the next call (see searchTools in agent-tool-dispatch.js).
     const OPT_IN_TOOLS = optInToolNames();
-    // With Blender or Unity connected a small model needs ready assets at hand; elsewhere they are found by search_tools.
-    if (require('./craft-3d').connected(this.deps.mcp) || (this.data.projectDir && require('./free-assets').isUnity(this.data.projectDir))) { LITE_CORE_TOOLS.add('free_asset'); OPT_IN_TOOLS.delete('free_asset'); }
+    // With Blender or Unity connected, or for a 3D game in the browser, a small model needs ready assets at hand; elsewhere they are found by search_tools.
+    const builds3d = /\b(?:3-?d|three\.?js)\b/i.test(String(this.data.lastUserGoal?.text || '')) && /\b(?:games?|khela|models?|assets?)\b/i.test(String(this.data.lastUserGoal?.text || ''));
+    if (builds3d || require('./craft-3d').connected(this.deps.mcp) || (this.data.projectDir && require('./free-assets').isUnity(this.data.projectDir))) { LITE_CORE_TOOLS.add('free_asset'); OPT_IN_TOOLS.delete('free_asset'); }
     let defs = this.builtinToolDefs();
     if (this.light) {
       const { TOOLS } = require('./light-mode');

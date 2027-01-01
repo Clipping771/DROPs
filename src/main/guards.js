@@ -69,7 +69,8 @@ function failureKey(name, input = {}) {
     case 'shell': case 'powershell': case 'start_process': {
       // Command family: first two meaningful words, ignoring quotes, flags, numbers and paths.
       // Changing into the folder first is no part of what is done, and another test file is another check.
-      const line = norm(input.command || '').replace(/^cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*(?:&&|;)\s*/, '');
+      const line = norm(input.command || '').replace(/^cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*(?:&&|;)\s*/, '')
+        .replace(/^(?:\$\w+\s*=\s*(?:'[^']*'|"[^"]*"|\$?\w+)\s*;\s*)+/, ''); // "$ProgressPreference='SilentlyContinue';" is a setting, not what is done
       const tests = [...new Set(line.match(/[\w./*-]*(?:test|spec)[\w./*-]*\.(?:[cm]?[jt]sx?|py|rb|go)\b/g) || [])].slice(0, 3);
       const words = line.replace(/["'`]/g, ' ').split(/[\s;|&]+/)
         .filter((w) => w && !w.startsWith('-') && !/^\d+$/.test(w) && !w.includes('/') && !w.includes('.'));

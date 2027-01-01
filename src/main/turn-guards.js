@@ -74,6 +74,8 @@ function isUserBugReport(text) {
   // "Jodi crash kore tahole log koro" asks for a feature.
   const s = withoutGoodNews(text).split(/(?<=[.!?।\n])/).filter((said) => !/\bjodi\b|যদি/iu.test(said)).join('').trim();
   if (!s) return false;
+  // A long order to build something says "Fix broken interactions" as one of its points. Nothing exists yet that could be broken.
+  if (s.length > 1000 && require('./providers').inferTaskCategory(text) === 'feature') return false;
   return /\b(not working|doesn'?t work|does not work|still broken|broken|reversed|inverted|wrong direction|ulta|kaj korche na|kaj kore na|baal kaj|bug|glitch|stuck|crash(?:ing|ed)?|fix (?:all|this|the|it|them|kor|koro))\b/i.test(s) || bugInBangla(s);
 }
 

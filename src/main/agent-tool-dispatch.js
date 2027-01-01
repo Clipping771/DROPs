@@ -310,7 +310,7 @@ function planTasks(session, { u, run, fail }, plan, rawSteps, earlier) {
   takeOver();
   try {
     plannedTodos(tasks, { allowDeepLinear: !hasExplicitDeps });
-    const problems = planProblems(plan, tasks, session.data.lastUserGoal?.asks);
+    const problems = planProblems(plan, tasks, session.data.lastUserGoal?.sections || session.data.lastUserGoal?.asks?.slice(0, 40));
     if (problems.length) {
       const back = sendBack(`The plan was not saved; it is too weak to carry out:\n${problems.map((problem, index) => `${index + 1}. ${problem}`).join('\n')}\n`, 'weak plan');
       if (back) return back;
