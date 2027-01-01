@@ -1131,13 +1131,22 @@ def view(path, eye, target, lens=35, res=(1920, 1080), exposure=0.0, samples=48,
         for k, v in (('taa_render_samples', samples), ('use_raytracing', True), ('use_shadows', True)):
             if hasattr(sc.eevee, k): setattr(sc.eevee, k, v)
     sc.view_settings.exposure = exposure; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = shot; os.makedirs(os.path.dirname(sc.render.filepath), exist_ok=True); bpy.context.view_layer.update(); bpy.ops.render.render(write_still=True)
-    said = f'{sc.render.filepath}\n{_shares(cam, res)}' + (_unlike(sc.render.filepath, _path(like)) if like else ''); print(said); return said
+    said = f'{sc.render.filepath}\n{_shares(cam, res)}' + (_unlike(sc.render.filepath, _path(like), exposure) if like else ''); print(said)
+    try: print('DROPS_VIEW ' + _beside(sc.render.filepath, _path(like) if like else None))
+    except (RuntimeError, OSError, ValueError): pass
+    return said
+def _beside(mine, wanted=None, tall=620):
+    # What DROPs shows the model: the finished picture itself, with the wanted one to its left.
+    row = []
+    for f in [q for q in (wanted, mine) if q]:
+        im = bpy.data.images.load(f, check_existing=False); w = max(1, round(im.size[0] * tall / im.size[1])); im.scale(w, tall); a = np.empty(w * tall * 4, np.float32); im.pixels.foreach_get(a); bpy.data.images.remove(im); row += [a.reshape(tall, w, 4), np.ones((tall, 12, 4), np.float32)]
+    a = np.concatenate(row[:-1], 1); a[..., 3] = 1; im = bpy.data.images.new('drops_view', a.shape[1], tall); im.pixels.foreach_set(np.ascontiguousarray(a).ravel()); out = os.path.join(bpy.app.tempdir, 'drops_view.jpg'); im.filepath_raw = out; im.file_format = 'JPEG'; im.save(); bpy.data.images.remove(im); return out
 def _shot(path, like=None):
     # Where a picture may be written: always a .png, never over the picture that is to be matched.
     stem = os.path.splitext(path)[0] if os.path.splitext(path)[1].lower() in ('.png', '.jpg', '.jpeg', '.webp') else path; out = _path(stem + '.png')
     if re.match(r'ref(?:erence)?(?:[_\s-]|\d|$)', os.path.basename(stem), re.I) or like and os.path.normcase(os.path.splitext(_path(like))[0]) == os.path.normcase(os.path.splitext(out)[0]): raise ValueError(f"{path} is the picture to come close to and is never written over. The first argument is the new picture: kit.view('Art/scene.png', eye, target, like='reference.jpg')")
     return out
-def _unlike(mine, other):
+def _unlike(mine, other, exposure=0.0):
     """Where the picture differs from the wanted one: both as 3 x 4 fields, in words and numbers."""
     import colorsys
     def fields(f):
@@ -1150,8 +1159,12 @@ def _unlike(mine, other):
     for j, row in enumerate(('top', 'upper middle', 'lower middle', 'bottom')):
         for i, col in enumerate(('left', 'centre', 'right')):
             x, y = a[j][i].mean(0), b[j][i].mean(0); d = float(np.abs(x - y).sum()) + 0.5 * abs(float(a[j][i].std() - b[j][i].std())); out.append((d, f'{row} {col}: wanted {word(y)} {tuple(int(v * 255) for v in y)}, yours {word(x)} {tuple(int(v * 255) for v in x)}'))
+    lin = lambda q: np.median(np.concatenate([(np.maximum(c, 0) ** 2.2) @ np.array((.21, .72, .07), np.float32) for line in q for c in line])) + 1e-4
+    step = math.log2(float(lin(b) / lin(a))); sat = lambda q: float(np.mean([c.max(1) - c.min(1) for line in q for c in line])); help_ = ''
+    if abs(step) > 0.25: help_ += f' It is too {"dark" if step > 0 else "light"}: kit.view(..., exposure={exposure + max(-2, min(2, step)):.1f}).'
+    if sat(b) > sat(a) * 1.25: help_ += ' The wanted colours are stronger: make the materials again with kit.photo(name, folder, tint=...) in the colour of the wanted picture, and the sun warmer with kit.daylight(warm=).'
     out.sort(reverse=True); far = [t for d, t in out if d > 0.22][:5]
-    return f'\n{max(0, round(100 - 100 * sum(d for d, _ in out) / 12 / 1.2))} of 100 like the wanted picture in colour and light.' + (' Biggest differences: ' + '; '.join(far) + '. Change what stands there (ground, plants, tint of the material, sky) before anything small.' if far else '')
+    return f'\n{max(0, round(100 - 100 * sum(d for d, _ in out) / 12 / 0.8))} of 100 like the wanted picture in colour and light.' + help_ + (' Biggest differences: ' + '; '.join(far) + '. Change what stands there (ground, plants, tint of the material, sky) before anything small.' if far else '')
 def _shares(cam, res):
     """How much of the picture each thing fills, by looking through a grid of 36 x 20 points."""
     dg = bpy.context.evaluated_depsgraph_get(); sc = bpy.context.scene; w = cam.matrix_world; tx = cam.data.sensor_width / 2 / cam.data.lens; ty = tx * res[1] / res[0]; got = {}; first = {}

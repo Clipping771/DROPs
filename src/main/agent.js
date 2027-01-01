@@ -2567,6 +2567,9 @@ class AgentSession {
         });
       }
       const kitBack = require('./craft-3d').noKit(res.text || '') && await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, true, run?.designSheet, this.data.projectDir);
+      const done = require('./craft-3d').codeTool([hit.tool], hit.server.name) ? require('./craft-3d').rendered(res.text) : { text: res.text, image: null };
+      if (done.image) res.images = [done.image];
+      res.text = done.text;
       const red = shell.redact(res.isError || res.stopped ? require('./craft-3d').plainError(res.text) : res.text);
       const text = red.text.length > 60000 ? red.text.slice(0, 60000) + '\n…(truncated)' : red.text;
       // With the text: only so the guard sees that a repaired script now fails for another reason (progress, not a loop).

@@ -47,6 +47,22 @@ function notesFor(server, tools = [], unity = null) {
   return `\n\n[DROPs: how to get a finished look]\n${NOTES}${library.length ? `\nReady textures and models come through this server's own tools: ${library.join(', ')}. Use these before you download anything yourself. Things around the main object (plants, rocks, furniture, small props) can be ready models from there; build yourself what the user asked for.` : '\nReady surfaces, plants, rocks, furniture, small props and skies: the tool free_asset. Search there before you make one of these yourself; build yourself what the user asked for.'}${codeTool(tools, server) ? `\n\n${KIT}` : ''}`;
 }
 
+/**
+ * The finished picture of kit.view goes to the model with the same answer, beside the wanted one: before, it saw the rough
+ * view of the program and had to open the file. Only the small copy the kit itself writes is taken.
+ */
+function rendered(text) {
+  const found = /^DROPS_VIEW (.+[\\/]drops_view\.jpg)\s*$/m.exec(String(text || ''));
+  if (!found) return { text, image: null };
+  const rest = text.replace(found[0], '').trimEnd();
+  try {
+    const fs = require('node:fs'), data = fs.readFileSync(found[1]);
+    if (data.length > 4e6 || data[0] !== 0xff || data[1] !== 0xd8) return { text: rest, image: null };
+    return { image: { media_type: 'image/jpeg', data: data.toString('base64') },
+      text: `${rest}\n\n[DROPs] The finished picture is attached${/like the wanted picture/.test(rest) ? ', right; the wanted one is beside it, left. Name the two or three biggest differences you see (place and size of things, colours, light, what is missing), change those, then take it again' : ': look at it as a stranger would'}.` };
+  } catch { return { text: rest, image: null }; }
+}
+
 const EVERY = 2;
 
 /**
@@ -404,4 +420,4 @@ function kitNote(run, code, projectDir = '') {
   return hits.length ? `\n\n[DROPs] You wrote this by hand. The ready tools do it better and shorter (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nUse them from the next step on, and to repair these parts: the same name replaces the old object.` : '';
 }
 
-module.exports = { kitNote, codeName, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { rendered, kitNote, codeName, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };

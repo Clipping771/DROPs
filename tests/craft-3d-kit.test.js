@@ -311,3 +311,15 @@ print('RESULT ' + json.dumps(R))
   assert.match(R.stuff, /no material 'Mud' yet[\s\S]*kit\.photo/);
   assert.match(R.said, /No ground at/); assert.ok(R.list.some((l) => /H at \(9\.0, 7\.0\)/.test(l)), R.list.join(' | '));
 });
+
+test('the finished picture goes to the model with the answer, beside the wanted one; any other file named there is not read', (t) => {
+  const { rendered } = require('../src/main/craft-3d'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-view-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const view = path.join(dir, 'drops_view.jpg'), other = path.join(dir, 'passport.jpg');
+  for (const f of [view, other]) fs.writeFileSync(f, Buffer.from([0xff, 0xd8, 1, 2]));
+  const said = rendered(`a.png\n61 of 100 like the wanted picture.\nDROPS_VIEW ${view}\n`);
+  assert.equal(said.image.media_type, 'image/jpeg'); assert.doesNotMatch(said.text, /DROPS_VIEW/); assert.match(said.text, /wanted one is beside it, left/);
+  assert.equal(rendered(`DROPS_VIEW ${other}`).image, null);
+  fs.writeFileSync(view, 'no picture'); assert.equal(rendered(`DROPS_VIEW ${view}`).image, null);
+  assert.deepEqual(rendered('done'), { text: 'done', image: null }); assert.equal(rendered(undefined).image, null);
+});
