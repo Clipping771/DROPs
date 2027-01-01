@@ -60,3 +60,20 @@ test('steps written like calls of their own are read, as a real run sent them', 
   assert.ok(!put(input)); assert.deepEqual(input.steps, ['wait 2', 'hold w 1.5', 'press e', 'fill Name = Ana', 'click Save']); assert.deepEqual(input.read, ['game.state']);
   const odd = /** @type {any} */ ({ action: 'play', steps: [{ action: 'dance' }] }); assert.match(String(put(odd)), /steps/);
 });
+
+// In a real run a player began between two houses, and after 44 looks nobody had been told that the picture was only wall.
+// The game also ran in a frame of its own test page, where the scene was not measured at all.
+test('a picture that is only wall is named, also in a frame, and an open place is not', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  // A wall of two triangles across the whole view, `far` units before the camera; lying flat it is a ground.
+  const wall = (far, flat = false) => page(1).replace('const r = new Renderer();', `
+    const c = [[-90,-90],[90,-90],[90,90],[-90,90]], i = [0,1,2,0,2,3], side = thing(0, ${5 - far});
+    side.material = { side: 0 }; side.geometry = { index: { count: 6, getX: (n) => i[n] }, boundingSphere: { center: { x: 0, y: 0, z: 0 }, radius: 128 },
+      attributes: { position: { count: 4, getX: (n) => c[n][0], getY: (n) => ${flat ? '-2' : 'c[n][1]'}, getZ: (n) => ${flat ? 'c[n][1]' : '0'} } } };
+    scene.traverseVisible = (f) => { f(side); }; const r = new Renderer();`);
+  const pages = { '/wall': wall(6), '/far': wall(60), '/ground': wall(6, true), '/frame': '<!DOCTYPE html><title>t</title><p>test page</p><iframe src="/wall"></iframe>' };
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(pages[q.url] || ''); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const see = async (path) => { await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}${path}` }); return (await browser.act('eye', { action: 'wait', seconds: 0.5 })).text; };
+  for (const path of ['/wall', '/frame']) assert.match(await see(path), /3D scene: 7 draw calls.*100% of the upper half of the picture is a wall less than 15 units away/, path);
+  for (const path of ['/far', '/ground']) { const said = await see(path); assert.match(said, /3D scene/, path); assert.doesNotMatch(said, /is a wall/, path); }
+});
