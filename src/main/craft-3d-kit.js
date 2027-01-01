@@ -1,7 +1,7 @@
 // Building tools that DROPs puts into the open Blender as the module drops_kit: every step small models get wrong by hand
 // (origins, applied scale, parents, UVs, lighter versions, camera distance) is done here once and right. It changes nothing by itself.
 module.exports = String.raw`import bpy, bmesh, math, os, re
-import numpy as np
+import numpy as np, json
 from mathutils import Vector, Matrix, Euler
 
 def _v(p): return Vector([float(c) for c in p])
@@ -1258,6 +1258,7 @@ def spots(points, horizon, eye=None, lens=35, res=(1920, 1080)):
         far = math.hypot(x - eye[0], y - eye[1]); tall = 0.0
         if len(q) > 2: t = ray(q[0], q[2]); tall = eye[2] + t.z * far / math.hypot(t.x, t.y) - z
         got[n] = (round(x, 1), round(y, 1), round(tall, 1)); said.append(f'{n} at ({x:.1f}, {y:.1f}), {far:.0f} m away' + (f', {tall:.1f} m high' if tall else ''))
+    bpy.context.scene['drops_spots'] = json.dumps({n: (*v[:2], math.hypot(v[0] - eye[0], v[1] - eye[1])) for n, v in got.items()})
     way = sorted((v[:2] for n, v in got.items() if re.search('road|path|rasta', n, re.I)), key=lambda p: p[1])
     if len(way) > 1: said.append(f'The road of the picture, nearest first, for kit.land: roads=[({way}, width)]. Keep its bends; if it has to be longer, go on in the direction of its last piece.')
     print('\n'.join(said) + '\nIf a height is not that of the real thing (a door is 2 m, a house 3 to 5, a coconut palm 8 to 15), change eye height or lens, not the points.'); return got
@@ -1623,7 +1624,7 @@ def _stands():
         if land and not q['ground'] and q['kind'] not in ('grass', 'scatter'):
             z = drop(land, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2); q['off'] = None if z is None else round(lo[2] - z, 2)
         stem = re.sub(r'[_\s.]*(?:\d+|[A-Z])$', '', n) if q['kind'] not in ('grass', 'scatter', 'land') else n; same.setdefault((q['where'], stem, q['kind']), []).append((n, q))
-    out = []; f = lambda v: f'{v:.1f}'.replace('-0.0', '0.0')
+    out = []; f = lambda v: f'{v:.1f}'.replace('-0.0', '0.0'); spots_ = json.loads(bpy.context.scene.get('drops_spots', '{}'))
     for (where, stem, kind), l in sorted(same.items()):
         say = f'{where}: '; head = f' ({kind})' if kind else ''
         if kind in ('grass', 'scatter') or len(l) > 14:
@@ -1633,6 +1634,8 @@ def _stands():
             say += '; '.join(f"{n} at ({f(q['at'].x)}, {f(q['at'].y)}), {' x '.join(f(q['hi'][i] - q['lo'][i]) for i in range(3))} m" for n, q in l[:14]) + head
         wrong = [(n, q['off']) for n, q in l if q['off'] is not None and (q['off'] > 0.12 or q['off'] < -0.6)]
         if wrong and land: say += '. NOT ON THE GROUND: ' + ', '.join(f"{n} {abs(d)} m {'above' if d > 0 else 'under'} it" for n, d in wrong[:6]) + '. kit.place(name, x, y) stands a whole thing on it (fine when it hangs or lies on something)'
+        away = [(n, *at) for n, q in l for at in [spots_.get(n)] if at and math.hypot(q['at'].x - at[0], q['at'].y - at[1]) > max(3, at[2] * 0.12)]
+        if away: say += '. NOT WHERE THE PICTURE HAS IT: ' + ', '.join(f'{n} belongs at ({f(x)}, {f(y)})' for n, x, y, _ in away[:8]) + '. kit.place(name, x, y) moves it, unless the user gave another place'
         out.append((f'{where}/{stem}/{kind}', say))
     sc = bpy.context.scene; cam = sc.camera; w = sc.world; sky = next((n.image.name for n in w.node_tree.nodes if n.type == 'TEX_ENVIRONMENT' and n.image), '') if w and w.node_tree else ''
     out.append(('~light', f"Light: {'sky ' + sky if sky else 'no photographed sky (kit.daylight)'}, {', '.join(o.name for o in sc.objects if o.type == 'LIGHT') or 'no lamp'}. Camera: {f'{cam.name} at ({f(cam.location.x)}, {f(cam.location.y)}, {f(cam.location.z)})' if cam else 'none (kit.view makes it)'}"))

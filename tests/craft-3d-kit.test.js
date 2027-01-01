@@ -419,6 +419,7 @@ except ValueError as e: R['none'] = str(e)
 kit.land('Ground', (120, 120), hills=0); m = kit.surface('Stuff', (.5, .5, .5), px=64, wear=0)
 g = kit.spots({'Pole_L': (.1, .1, .8), 'Pole_R': (.7, .7, .3), 'Cloud': (.5, .4)}, horizon=.6, eye=(0, -24, 1.7)); R['got'] = g
 for n in ('Pole_L', 'Pole_R'): x, y, h = g[n]; kit.box(n, (.3, .3, h), (x, y, h / 2), material=m)
+told = lambda: ' '.join(x for _, x in kit._stands()); R['right'] = told(); p_ = bpy.data.objects['Pole_R']; p_.location.x += 30; R['moved'] = told(); p_.location.x -= 30
 v = kit.spots({'Palm_L': (.12, .8, .04), 'Palm_R': (.82, .82, .06), 'Palm_mid': (.29, .74, .38), 'House_L': (.1, .74, .66), 'House_R': (.93, .77, .65), 'Tree_1': (.36, .72, .54), 'Road_1': (.7, .98), 'Road_5': (.42, .69)}, horizon=.53); R['v'] = v; R['up'] = bpy.data.objects['Scene_Camera'].location.z
 c_ = bpy.data.objects['Scene_Camera']; was = [tuple(round(x, 3) for x in r) for r in c_.matrix_world]; bpy.data.objects.remove(c_); k_ = kit._stood(); bpy.context.view_layer.update(); R['again'] = bool(k_) and [tuple(round(x, 3) for x in r) for r in k_.matrix_world] == was and kit._stood() == k_
 kit.spots({'Pole_L': (.1, .1, .8)}, horizon=.6, eye=(0, -24, 1.7)); bpy.data.images.new('w', 64, 36).save(filepath=D + '/wanted.png'); R['said'] = kit.view('b.png', like='wanted.png', res=(320, 180), samples=4); cam = bpy.data.objects['Scene_Camera']; R['eye'] = [round(c, 1) for c in cam.location]
@@ -427,6 +428,8 @@ print('RESULT ' + json.dumps(R))
   const r = spawnSync(BLENDER, ['--background', '--factory-startup', '--python', path.join(dir, 'run.py')], { encoding: 'utf8' });
   const line = /RESULT (.*)/.exec(r.stdout); assert.ok(line, r.stdout.slice(-1500) + r.stderr.slice(-800)); const R = JSON.parse(line[1]);
   assert.match(R.none, /needs eye and target/); assert.ok(R.help > 100, 'the help can be cut'); assert.match(r.stdout, /Cloud[^\n]*LOWEST point/); assert.match(r.stdout, /roads=\[\(\[\(-?[\d.]+, -?[\d.]+\), \(-?[\d.]+, -?[\d.]+\)\], width\)\]/, 'the road through its points, ready to take over'); assert.deepEqual(Object.keys(R.got), ['Pole_L', 'Pole_R']); assert.match(r.stdout, /Cloud: its foot at 0\.4 is not under the horizon/); assert.deepEqual(R.eye, [0, -24, 1.7], 'the picture is taken from there');
+  // Places were measured and then given up: the front palms came to stand 18 m beside them, and nothing said so.
+  assert.doesNotMatch(R.right, /PICTURE HAS IT/); assert.match(R.moved, /NOT WHERE THE PICTURE HAS IT: Pole_R belongs at \(-?[\d.]+, -?[\d.]+\)\./);
   assert.ok(R.again, 'cleared with the start scene, the camera comes back where kit.spots had set it');
   // A picture from above taken for one from a person's eyes made houses of 0.65 m.
   assert.ok(R.up > 3 && R.up < 7, `eye at ${R.up} m`); assert.ok(R.v.Palm_L[2] > 8 && R.v.Palm_L[2] < 16, `palm ${R.v.Palm_L[2]} m`); assert.ok(R.v.Road_5[1] - R.v.Road_1[1] > 20, `road ${R.v.Road_5[1] - R.v.Road_1[1]} m: 27 by geometry, 12 from a person's eyes`);
