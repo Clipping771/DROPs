@@ -47,6 +47,12 @@ test('a search puts the asset with all the words first, with its real size, and 
   await assert.rejects(assets.search({ query: ' ' }, { get }), /one or two English words/);
 });
 
+test('a model of millions of triangles stands last, whatever its name', async () => {
+  const trees = async () => Buffer.from(JSON.stringify({ tree_small_02: { name: 'Tree Small 02', tags: ['tree'], polycount: 4652585, download_count: 99 }, stump: { name: 'Stump', tags: ['tree'], polycount: 9000, download_count: 1 }, jacaranda_tree: { name: 'Jacaranda Tree', tags: ['tree'], polycount: 312356 } }));
+  const text = await assets.search({ kind: 'model', query: 'tree' }, { get: trees });
+  assert.deepEqual([...text.matchAll(/^- (\w+):/gm)].map((m) => m[1]), ['jacaranda_tree', 'stump', 'tree_small_02']); assert.match(text, /4652585 triangles \(TOO HEAVY/);
+});
+
 test('a Unity project gets the FBX with plain pictures below Assets, any other the glTF set', async (t) => {
   const unity = folder(t, true), p = await assets.plan(unity.root, { id: 'lamp' }, unity.opts);
   assert.deepEqual([p.folder, p.need.map((f) => f.rel)], ['Assets/FreeAssets/lamp', ['lamp_1k.fbx', 'textures/lamp_diff_1k.jpg', 'textures/lamp_arm_1k.jpg', 'textures/lamp_nor_gl_1k.jpg', 'textures/lamp_opacity_1k.png']]);
