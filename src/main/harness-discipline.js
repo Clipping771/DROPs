@@ -700,9 +700,11 @@ function endlessReadingNote(data, run, uses, now = Date.now()) {
   return `[DROPs] "${String(task.content || '').slice(0, 120)}" is in progress, but the last ${steps} steps only read files. If you know where the change goes, make it now, the smallest version that works, and let a test show what is missing. If something is still unknown, look up that one thing. If this task is only about reading, mark it done and go on.`;
 }
 
-const BEHIND_AFTER = 12, UNRUN_FILES = 4, UNRUN_CHARS = 25_000, CODE_FILE = /\.(?:[cm]?[jt]sx?|py|cs|java|kt|go|rs|php|rb|html?|vue|svelte)$/i;
+const HUNTS = new Set(['web_search', 'fetch_url', 'free_asset']);
+const HUNT_AFTER = 20, HUNT_NOTES = 3, BEHIND_AFTER = 12, UNRUN_FILES = 4, UNRUN_CHARS = 25_000, CODE_FILE = /\.(?:[cm]?[jt]sx?|py|cs|java|kt|go|rs|php|rb|html?|vue|svelte)$/i;
 /**
- * Two ways a long job goes astray, seen in one real run: 2,000 lines of a game were written in nine files before it was started
+ * Ways a long job goes astray, seen in real runs: 64 pages were opened in ten minutes to find free models, with 70 of them
+ * already on the disk and no line of the game written; 2,000 lines of a game were written in nine files before it was started
  * once, and the plan still said "step 3 of 10" when the work of steps 4 to 8 was written. Advice only, nothing is refused.
  */
 function driftNote(data, run, uses) {
@@ -716,6 +718,13 @@ function driftNote(data, run, uses) {
   }
   if (run.ranBehaviorCheck || uses.some((u) => ['browser', 'start_process', 'verify_build'].includes(u.name))) drift.ran = true;
   for (const u of uses) if (u.name === 'write_file' && CODE_FILE.test(String(u.input?.path || ''))) { drift.files.add(u.input.path); drift.chars += String(u.input.content || '').length; }
+  if (uses.some((u) => EDIT_TOOLS.has(u.name) && CODE_FILE.test(String(u.input?.path || '')))) drift.hunt = 0;
+  else drift.hunt = (drift.hunt || 0) + uses.filter((u) => HUNTS.has(u.name) || (['shell', 'powershell'].includes(u.name) && /\b(?:curl|wget|iwr|Invoke-WebRequest)\b/i.test(String(u.input?.command || '')))).length;
+  if (run.planRequired && open && drift.hunt >= HUNT_AFTER && (drift.huntNotes || 0) < HUNT_NOTES) {
+    drift.hunt = 0; drift.huntNotes = (drift.huntNotes || 0) + 1;
+    const have = require('./code-outline').assetsOutline(data, 1200);
+    notes.push(`[DROPs] ${HUNT_AFTER} searches and downloads in a row, and nothing was built with them. Stop searching now and build the next step of the plan with what is there${have ? '' : ' and with simple shapes of your own'}. What is still missing gets a simple stand-in made in code; a better file can take its place at the end.${have ? `\n${have}` : ''}`);
+  }
   if (!drift.ran && !drift.told && drift.files.size >= UNRUN_FILES && drift.chars >= UNRUN_CHARS) {
     drift.told = true;
     notes.push(`[DROPs] ${drift.files.size} files are written and nothing was started yet. Before the next part, connect what is there to the smallest version that starts, run it and use it once. Then add one part at a time and try each one: a mistake is found at once instead of under everything else.`);

@@ -99,3 +99,18 @@ test('a plan that stays behind the work is asked for, and much new code is start
   assert.equal(driftNote({ mode: 'plan', todos: data.todos }, {}, write(1)), null);
   const none = {}; for (let i = 1; i <= 14; i++) assert.equal(driftNote({ mode: 'yolo', todos: [] }, none, write(1, 50)), null);
 });
+
+// The second run of the same game: ten minutes and 64 web pages in search of models, most of them already on the disk.
+test('a long search for files ends in building, with the list of what is there', (t) => {
+  const fs = require('node:fs'), path = require('node:path'), dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'drops-hunt-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { driftNote } = require('../src/main/harness-discipline'), { assetsOutline } = require('../src/main/code-outline');
+  const put = (n) => { fs.mkdirSync(path.dirname(path.join(dir, n)), { recursive: true }); fs.writeFileSync(path.join(dir, n), 'x'); };
+  const data = { projectDir: dir, mode: 'yolo', lastUserGoal: { at: Date.now() - 1000 }, turns: [], todos: [{ content: 'Build the city', status: 'in_progress' }] }, page = [{ name: 'fetch_url', input: { url: 'x' } }], run = { planRequired: true };
+  assert.equal(assetsOutline(data), ''); put('assets/models/taxi.glb'); put('assets/models/bus.glb'); put('node_modules/a/b.png'); put('notes.txt');
+  const said = []; for (let i = 1; i <= 90; i++) { const n = driftNote(data, run, page); if (n) said.push([i, n]); }
+  assert.deepEqual(said.map(([i]) => i), [20, 40, 60]); assert.match(said[0][1], /assets\/models\/ \(2\): bus\.glb, taxi\.glb/); assert.doesNotMatch(said[0][1], /node_modules|notes/);
+  // Research without a build, and searches between which something is built, are left alone; files from before the request are no news.
+  const free = {}; for (let i = 0; i < 50; i++) assert.equal(driftNote(data, free, page), null);
+  const builds = { planRequired: true }; for (let i = 1; i <= 50; i++) { data.todos[0].content = `s${i}`; assert.equal(driftNote(data, builds, i % 15 ? page : [{ name: 'write_file', input: { path: 'a.js', content: 'x' } }]), null); }
+  assert.equal(assetsOutline({ ...data, lastUserGoal: { at: Date.now() + 60_000 } }), '');
+});

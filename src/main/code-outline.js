@@ -51,4 +51,30 @@ function changedOutline(data, budget = 9000) {
   return `Names in the files of this work, read from the disk just now (":12" is the line). Use them to connect the files; do not read whole files again for that. To change something, read only the lines around it (offset, limit).\n${shown.join('\n')}`;
 }
 
-module.exports = { outline, changedOutline };
+const ASSET = /\.(?:glb|gltf|fbx|obj|hdr|exr|png|jpe?g|webp|avif|svg|mp3|ogg|wav|m4a|ttf|otf|woff2?|mp4|webm)$/i, NO_ASSETS = /^(?:node_modules|\.git|\.drops|dist|build|Library|Temp)$/;
+/** Models, pictures and sounds that came into the project during this request, by folder: [{ dir, names }]. */
+function newAssets(data) {
+  const since = data.lastUserGoal?.at || data.turns?.at(-1)?.at || Infinity, root = data.projectDir, found = []; let seen = 0;
+  const walk = (dir, deep) => {
+    let entries; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    const names = [];
+    for (const e of entries) {
+      if (++seen > 5000) return;
+      const abs = path.join(dir, e.name);
+      if (e.isDirectory()) { if (deep < 6 && !NO_ASSETS.test(e.name)) walk(abs, deep + 1); } else if (ASSET.test(e.name)) try { if (fs.statSync(abs).ctimeMs >= since) names.push(e.name); } catch { /* gone meanwhile */ }
+    }
+    if (names.length) found.push({ dir: path.relative(root, dir).replace(/\\/g, '/') || '.', names });
+  };
+  if (root && Number.isFinite(since)) walk(root, 0);
+  return found;
+}
+
+/** The same in words, or ''. A real run had 70 models on the disk, forgot them, and searched the web for the same ones again. */
+function assetsOutline(data, budget = 2500) {
+  const all = newAssets(data); if (!all.length) return '';
+  let left = budget;
+  const lines = all.sort((a, b) => b.names.length - a.names.length).slice(0, 12).map(({ dir, names }) => { const kept = names.filter((n) => (left -= n.length + 2) > 0); return `${dir}/ (${names.length}): ${kept.join(', ')}${kept.length < names.length ? `, … ${names.length - kept.length} more` : ''}`; });
+  return `Models, pictures and sounds already in the project for this request. Use these; do not search for the same again.\n${lines.join('\n')}`;
+}
+
+module.exports = { outline, changedOutline, newAssets, assetsOutline };
