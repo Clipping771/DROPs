@@ -764,22 +764,54 @@ def tree(name, height=6, at=(0, 0, 0), width=None, trunk=0.28, seed=1, colour=(0
 def _soft_light(m, normals):
     # Leaves and blades take the light of the whole crown or meadow: each by its own flat face they flicker black and white.
     m.polygons.foreach_set('use_smooth', [True] * len(m.polygons)); m.normals_split_custom_set_from_vertices(normals); m.update()
+def _named_seed(name): return sum(map(ord, name)) % 61
 def person(name, height=1.75, at=(0, 0, 0), turn=0, stride=0.3, skin=(0.055, 0.028, 0.016), shirt=(0.45, 0.4, 0.32), trousers=(0.06, 0.07, 0.1), load=None, into='Model'):
-    """A dressed grown-up who walks (stride in metres, 0 stands), facing -Y turned by 'turn' degrees: for the middle distance (5 m and more), not for a close portrait. load = material: a bundle carried on the head with one hand up. Parts: name (shirt), name_Trousers, name_Skin, name_Hair, name_Shoes."""
+    """A dressed grown-up who walks (stride in metres, 0 stands), facing -Y turned by 'turn' degrees: for the middle distance (5 m and more), not for a close portrait. load = material: a bundle carried on the head with one hand up. Parts: name (shirt), name_Trousers, name_Skin, name_Hair, name_Shoes, name_Eyes."""
     wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); h = height / 1.75; s_ = stride / 2; p = lambda *q: tuple(c * h for c in q); k = dict(into=into, faces=2600)
     m = [surface(f'{name}_{n}', c, roughness=g, wear=w, bumps=b, px=256) for n, c, g, w, b in (('skin', skin, 0.55, 0.15, 0.02), ('shirt', shirt, 0.95, 0.2, 0.05), ('trousers', trousers, 0.95, 0.25, 0.06), ('hair', (0.008, 0.007, 0.006), 0.95, 0.2, 0.8), ('shoes', (0.05, 0.035, 0.025), 0.8, 0.3, 0.3))]
     up = load is not None; sway = s_ * 0.75
-    arm = [(0.2, 0.0, 1.42), (0.29, 0.01, 1.5), (0.30, -0.02, 1.64)] if up else [(0.2, 0.0, 1.40), (0.25, sway * 0.5, 1.16), (0.25, sway * 0.55 - 0.05, 0.92)]
-    left = [(-0.2, 0.0, 1.40), (-0.25, -sway * 0.5, 1.16), (-0.25, -sway * 0.55 - 0.07, 0.92)]
-    half = lambda a, b, t: tuple(a[i] + (b[i] - a[i]) * t for i in range(3)); hand = lambda e: [p(*half(e[1], e[2], 0.15), 0.036), p(*half(e[1], e[2], 0.6), 0.033), p(*e[2], 0.026), p(e[2][0], e[2][1] - 0.01, e[2][2] + (0.08 if up and e is arm else -0.08), 0.036), p(e[2][0], e[2][1] - 0.02, e[2][2] + (0.15 if up and e is arm else -0.16), 0.02)]
-    top = body(name, [[p(0, 0.01, 0.9, 0.19, 0.14), p(0, 0.01, 0.97, 0.188, 0.14), p(0, 0.0, 1.1, 0.165, 0.118), p(0, 0.0, 1.27, 0.185, 0.12), p(0, 0.01, 1.41, 0.17, 0.095), p(0, 0.012, 1.475, 0.07, 0.06)], *[[p(e[0][0] * 0.55, 0.0, 1.41, 0.075), p(*e[0], 0.072), p(*half(e[0], e[1], 0.55), 0.064), p(*half(e[0], e[1], 0.95), 0.06)] for e in (arm, left)]], at, detail=0.012, material=m[1], **k)
-    legs = [[p(x * 0.5, 0.0, 0.94, 0.1), p(x, -y * 0.25, 0.8, 0.098), p(x, -y * 0.75 - 0.02, 0.5, 0.068), p(x, -y + (0.05 if y < 0 else 0), 0.3, 0.064), p(x, -y + (0.08 if y < 0 else 0), 0.11, 0.06)] for x, y in ((0.09, s_), (-0.09, -s_))]
-    made = [top, body(name + '_Trousers', [[p(-0.07, 0.01, 0.97, 0.11), p(0.07, 0.01, 0.97, 0.11)], *legs], at, detail=0.012, material=m[2], **k)]
-    made.append(body(name + '_Skin', [[p(0, 0.012, 1.45, 0.052), p(0, 0.0, 1.53, 0.05), p(0, -0.012, 1.585, 0.058, 0.07), p(0, -0.01, 1.655, 0.074, 0.092), p(0, 0.0, 1.70, 0.066, 0.082)], [p(0, -0.075, 1.655, 0.018), p(0, -0.1, 1.632, 0.015)], [p(0.06, 0.0, 1.645, 0.016), p(0.082, 0.008, 1.65, 0.014)], [p(-0.06, 0.0, 1.645, 0.016), p(-0.082, 0.008, 1.65, 0.014)]], at, detail=0.006, material=m[0], **k))
-    for q, e in (('R', arm), ('L', left)): made.append(body(f'{name}_Skin_{q}', [hand(e)], at, detail=0.007, material=m[0], **k))
-    made.append(body(name + '_Hair', [[p(0, 0.022, 1.665, 0.078, 0.082), p(0, 0.012, 1.712, 0.072, 0.082)]], at, detail=0.008, material=m[3], **k))
-    for q, (x, y) in (('R', (0.09, s_)), ('L', (-0.09, -s_))): f = -y + (0.08 if y < 0 else 0); made.append(body(f'{name}_Shoes_{q}', [[p(x, f + 0.03, 0.05, 0.042), p(x, f - 0.06, 0.045, 0.043, 0.04), p(x, f - 0.16, 0.034, 0.042, 0.03)]], at, detail=0.008, material=m[4], **k))
-    if up: made.append(body(name + '_Load', [[p(-0.26, 0, 1.86, 0.1), p(-0.1, 0.01, 1.87, 0.15), p(0.1, -0.01, 1.87, 0.15), p(0.27, 0, 1.85, 0.1)]], at, detail=0.02, material=load, **k))
+    arm = [(0.172, 0.0, 1.39), (0.27, 0.01, 1.5), (0.26, -0.02, 1.69)] if up else [(0.172, 0.0, 1.39), (0.228, sway * 0.5, 1.13), (0.235, sway * 0.55 - 0.05, 0.9)]
+    left = [(-0.172, 0.0, 1.39), (-0.228, -sway * 0.5, 1.13), (-0.235, -sway * 0.55 - 0.07, 0.9)]
+    half = lambda a, b, t: tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+    def hand(e):  # forearm, palm, four fingers and a thumb; the thumb looks forward when the arm hangs
+        x, y, z = e[2]; d = 1 if up and e is arm else -1; i_ = -1 if x > 0 else 1; got = [[p(*half(e[0], e[1], 0.55), 0.043), p(*half(e[0], e[1], 0.85), 0.04), p(*half(e[1], e[2], 0.0), 0.037), p(*half(e[1], e[2], 0.35), 0.036), p(*half(e[1], e[2], 0.75), 0.027), p(x, y, z, 0.023), p(x, y - 0.006, z + d * 0.045, 0.014, 0.034), p(x, y - 0.008, z + d * 0.085, 0.013, 0.036)]]
+        for k_, (b_, l) in enumerate(((-0.03, 0.062), (-0.01, 0.07), (0.01, 0.066), (0.028, 0.052))): got.append([p(x, y - 0.008 + b_, z + d * 0.075, 0.0095), p(x + i_ * 0.005, y - 0.008 + b_ * 1.1, z + d * (0.085 + l * 0.55), 0.0088), p(x + i_ * 0.018, y - 0.008 + b_ * 1.1, z + d * (0.085 + l), 0.007)])
+        got.append([p(x, y - 0.02, z + d * 0.025, 0.012), p(x + i_ * 0.01, y - 0.05, z + d * 0.055, 0.0105), p(x + i_ * 0.014, y - 0.056, z + d * 0.09, 0.008)]); return got
+    def cloth(o, much):  # folds: cloth is never a smooth shell
+        q = _named_seed(name)
+        for v, n in [(v, v.normal.copy()) for v in o.data.vertices]: c = v.co / h; v.co += n * h * much * (_wobble(c.x * 5, c.y * 5, c.z * 13 + c.x * 6, q) + 0.5 * _wobble(c.x * 16, c.y * 16, c.z * 9, q + 3))
+        o.data.update(); return o
+    def hem(o, where, out, inside=lambda c: True):  # a straight cut, closed: a hem, not the round end of a sausage
+        b = bmesh.new(); b.from_mesh(o.data); near = {v for v in b.verts if inside(v.co / h)}; fs = {f for f in b.faces if all(v in near for v in f.verts)}; es = {e for f in fs for e in f.edges}
+        got = bmesh.ops.bisect_plane(b, geom=[*near, *es, *fs], plane_co=p(*where), plane_no=Vector(out), clear_outer=True); rim = [e for e in got['geom_cut'] if isinstance(e, bmesh.types.BMEdge)]
+        if rim: bmesh.ops.holes_fill(b, edges=rim, sides=0)
+        bmesh.ops.recalc_face_normals(b, faces=b.faces[:]); b.to_mesh(o.data); b.free(); o.data.update(); shade(o, 50)
+    top = cloth(body(name, [[p(0, 0.005, 0.74, 0.186, 0.15), p(0, 0.006, 0.84, 0.184, 0.15), p(0, 0.01, 0.95, 0.173, 0.13), p(0, 0.0, 1.1, 0.152, 0.108), p(0, -0.005, 1.27, 0.164, 0.113), p(0, 0.008, 1.385, 0.14, 0.088), p(0, 0.014, 1.462, 0.062, 0.06)], *[[p(e[0][0] * 0.4, 0.004, 1.395, 0.07), p(*e[0], 0.058), p(*half(e[0], e[1], 0.2), 0.045)] for e in (arm, left)]], at, detail=0.012, material=m[1], **k), 0.0065); hem(top, (0, 0, 0.825), (0, 0, -1), lambda c: c.z < 0.9)
+    b = bmesh.new(); b.from_mesh(top.data)
+    for e in (arm, left):  # the sleeves are sewn on: one skin with the body could not be cut without a hole under the arm
+        one = cloth(body(name + '_Sleeve', [[p(e[0][0] * 0.55, 0.004, 1.392, 0.055), p(*e[0], 0.061), p(*half(e[0], e[1], 0.45), 0.058), p(*half(e[0], e[1], 1.05), 0.056)]], at, detail=0.01, material=m[1], **dict(k, faces=900)), 0.005); hem(one, half(e[0], e[1], 0.8), Vector(e[1]) - Vector(e[0])); b.from_mesh(one.data); wipe(one.name)
+    b.to_mesh(top.data); b.free(); top.data.update(); shade(top, 50)
+    unwrap(top)
+    legs = [[p(x * 0.6, 0.005, 0.93, 0.09), p(x, -y * 0.25, 0.8, 0.083), p(x, -y * 0.75 - 0.02, 0.5, 0.062), p(x, -y + (0.05 if y < 0 else 0), 0.3, 0.06), p(x, -y + (0.08 if y < 0 else 0), 0.1, 0.06)] for x, y in ((0.088, s_), (-0.088, -s_))]
+    made = [top, cloth(body(name + '_Trousers', [[p(-0.06, 0.01, 0.95, 0.1), p(0.06, 0.01, 0.95, 0.1)], *legs], at, detail=0.012, material=m[2], **k), 0.007)]
+    fine = dict(k, faces=9000); pair = lambda f: [f(1), f(-1)]
+    made.append(body(name + '_Skin', [[p(0, 0.018, 1.42, 0.054), p(0, 0.012, 1.52, 0.05), p(0, 0.005, 1.6, 0.05)], [p(0, -0.045, 1.558, 0.034, 0.03), p(0, -0.028, 1.59, 0.056, 0.064), p(0, -0.012, 1.635, 0.068, 0.084), p(0, -0.002, 1.69, 0.071, 0.09), p(0, 0.006, 1.725, 0.055, 0.07)],
+        [p(0, -0.07, 1.668, 0.009), p(0, -0.098, 1.638, 0.0115), p(0, -0.106, 1.622, 0.0135)], [p(-0.012, -0.093, 1.618, 0.0085), p(0.012, -0.093, 1.618, 0.0085)], [p(0, -0.045, 1.562, 0.026), p(0, -0.068, 1.558, 0.017)],
+        *pair(lambda q: [p(q * 0.008, -0.08, 1.674, 0.0085), p(q * 0.032, -0.082, 1.678, 0.009), p(q * 0.052, -0.066, 1.67, 0.008)]), *pair(lambda q: [p(q * 0.013, -0.074, 1.6565, 0.0045), p(q * 0.029, -0.0795, 1.6615, 0.0055), p(q * 0.046, -0.07, 1.6565, 0.0045)]), *pair(lambda q: [p(q * 0.014, -0.073, 1.645, 0.004), p(q * 0.029, -0.077, 1.6405, 0.0048), p(q * 0.045, -0.068, 1.645, 0.004)]),
+        *pair(lambda q: [p(q * 0.025, -0.058, 1.615, 0.02), p(q * 0.05, -0.046, 1.622, 0.018)]),
+        *pair(lambda q: [p(q * 0.066, 0.008, 1.625, 0.008), p(q * 0.076, 0.014, 1.642, 0.01), p(q * 0.078, 0.018, 1.664, 0.0095)])], at, detail=0.0045, soften=4, material=m[0], **fine))
+    lip = surface(f'{name}_lips', tuple(c * f + g for c, f, g in zip(skin, (1.35, 1.0, 1.0), (0.018, 0.006, 0.006))), roughness=0.5, wear=0.1, bumps=0.02, px=64)
+    made.append(body(name + '_Lips', [[p(-0.024, -0.083, 1.588, 0.0045), p(-0.01, -0.0945, 1.5925, 0.0065), p(0, -0.0955, 1.5915, 0.006), p(0.01, -0.0945, 1.5925, 0.0065), p(0.024, -0.083, 1.588, 0.0045)], [p(-0.02, -0.084, 1.583, 0.0045), p(0, -0.0935, 1.5795, 0.0075), p(0.02, -0.084, 1.583, 0.0045)]], at, detail=0.003, soften=2, material=lip, **k))
+    white = bpy.data.materials.get('Eye_white') or surface('Eye_white', (0.55, 0.52, 0.47), roughness=0.25, wear=0, bumps=0, px=64); dark = bpy.data.materials.get('Eye_dark') or surface('Eye_dark', (0.012, 0.007, 0.004), roughness=0.15, wear=0, bumps=0, px=64)
+    def balls(n_, r_, where, mat):
+        b = bmesh.new()
+        for x, y, z in where: bmesh.ops.create_icosphere(b, subdivisions=3, radius=r_ * h, matrix=Matrix.Translation(p(x, y, z)) @ Matrix.Diagonal((1, 1, 0.8, 1)))
+        me = bpy.data.meshes.new(n_); b.to_mesh(me); b.free(); o = bpy.data.objects.new(n_, me); _coll(into).objects.link(o); o.location = _v(at); shade(o, 180); unwrap(o); paint(o, mat); bpy.context.view_layer.update(); return o
+    made += [balls(name + '_Eyes', 0.0125, [(q * 0.029, -0.0718, 1.6505) for q in (1, -1)], white), balls(name + '_Iris', 0.0066, [(q * 0.029, -0.0793, 1.6505) for q in (1, -1)], dark)]
+    for q, e in (('R', arm), ('L', left)): made.append(body(f'{name}_Skin_{q}', hand(e), at, detail=0.005, soften=3, material=m[0], **dict(k, faces=5000)))
+    made.append(body(name + '_Hair', [[p(0, 0.03, 1.645, 0.0705, 0.066), p(0, 0.012, 1.7, 0.0765, 0.089), p(0, 0.006, 1.735, 0.066, 0.083), p(0, 0.008, 1.75, 0.052, 0.066)], *pair(lambda q: [p(q * 0.06, 0.012, 1.7, 0.014), p(q * 0.0655, -0.004, 1.672, 0.0075)])], at, detail=0.007, material=m[3], **k))
+    for q, (x, y) in (('R', (0.088, s_)), ('L', (-0.088, -s_))): f = -y + (0.08 if y < 0 else 0); made.append(body(f'{name}_Shoes_{q}', [[p(x, f + 0.035, 0.05, 0.038), p(x, f - 0.05, 0.045, 0.04, 0.038), p(x, f - 0.13, 0.034, 0.043, 0.03), p(x, f - 0.17, 0.028, 0.034, 0.023)]], at, detail=0.008, material=m[4], **k))
+    if up: made.append(body(name + '_Load', [[p(-0.26, 0, 1.875, 0.085), p(-0.1, 0.01, 1.89, 0.14), p(0.1, -0.01, 1.89, 0.14), p(0.27, 0, 1.87, 0.085)]], at, detail=0.02, material=load, **k))
     for o in made[1:]: hang(o, top)
     import json; top['drops_rig'] = json.dumps(dict(kind='person', height=height, stride=stride, load=load is not None, pecking=False))  # in Unity they walk
     top.matrix_basis = Matrix.Translation(_v(at)) @ Matrix.Rotation(math.radians(turn), 4, 'Z'); bpy.context.view_layer.update(); return made

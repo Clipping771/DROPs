@@ -95,7 +95,7 @@ public static class DropsScene
         if (man)
         {
             // 0 body, 1 thigh A, 2 shin A, 3 thigh B, 4 shin B, 5 arm A, 6 arm B. A is the leg that stands in front.
-            var w = root.gameObject.AddComponent<DropsWalker>(); w.body = body; w.legA = Bone("LegA", body, -0.09f, 0.92f, 0); w.shinA = Bone("ShinA", w.legA, -0.09f, 0.5f, rig.stride * 0.37f); w.legB = Bone("LegB", body, 0.09f, 0.92f, 0); w.shinB = Bone("ShinB", w.legB, 0.09f, 0.5f, -rig.stride * 0.37f); w.armA = Bone("ArmA", body, 0.2f, 1.4f, 0); w.armB = Bone("ArmB", body, -0.2f, 1.4f, 0);
+            var w = root.gameObject.AddComponent<DropsWalker>(); w.body = body; w.legA = Bone("LegA", body, -0.09f, 0.92f, 0); w.shinA = Bone("ShinA", w.legA, -0.09f, 0.5f, rig.stride * 0.37f); w.legB = Bone("LegB", body, 0.09f, 0.92f, 0); w.shinB = Bone("ShinB", w.legB, 0.09f, 0.5f, -rig.stride * 0.37f); w.armA = Bone("ArmA", body, 0.172f, 1.39f, 0); w.armB = Bone("ArmB", body, -0.172f, 1.39f, 0);
             w.height = rig.height; w.stride = rig.stride; w.load = rig.load; if (rig.path != null && rig.path.Length >= 6) w.path = Enumerable.Range(0, rig.path.Length / 3).Select(i => new Vector3(rig.path[i * 3], rig.path[i * 3 + 1], rig.path[i * 3 + 2])).ToArray();
         }
         else { var h = root.gameObject.AddComponent<DropsHen>(); h.body = body; h.neck = Bone("Neck", body, 0, 0.2f, 0.08f); h.legA = Bone("LegA", root, 0.035f, 0.13f, 0); h.legB = Bone("LegB", root, -0.035f, 0.13f, 0); h.pecking = rig.pecking; h.size = rig.height; }
@@ -111,8 +111,8 @@ public static class DropsScene
                     if (n != "") return Two(1, 0, 0);
                     return Two(0, 1, rig.pecking ? Ease(0.09f, 0.16f, v.z) : Ease(0.2f, 0.27f, v.y) * Ease(0.02f, 0.06f, v.z));
                 }
-                if (n.StartsWith("_Skin_R") || n == "" && v.x < 0 && v.y > 1.05f) return Two(0, 6, n != "" ? 1 : Ease(0.165f, 0.215f, -v.x));
-                if (n.StartsWith("_Skin_L") || n == "" && v.x > 0 && v.y > 1.05f) return Two(0, 5, n != "" ? 1 : Ease(0.165f, 0.215f, v.x));
+                if (n.StartsWith("_Skin_R") || n == "" && v.x < 0 && v.y > 1.05f) return Two(0, 6, n != "" ? 1 : Ease(0.14f, 0.19f, -v.x));
+                if (n.StartsWith("_Skin_L") || n == "" && v.x > 0 && v.y > 1.05f) return Two(0, 5, n != "" ? 1 : Ease(0.14f, 0.19f, v.x));
                 if (n.StartsWith("_Shoes")) return Two(v.x < 0 ? 2 : 4, 0, 0);
                 if (n != "_Trousers") return Two(0, 0, 0);
                 int leg = v.x < 0 ? 1 : 3; return v.y > 0.62f ? Two(leg, 0, Mathf.Max(Ease(0.8f, 0.97f, v.y), 1 - Ease(0, 0.035f, Mathf.Abs(v.x)) * 0.999f)) : Two(leg + 1, leg, Ease(0.44f, 0.56f, v.y));
