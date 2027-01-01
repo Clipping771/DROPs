@@ -2549,7 +2549,7 @@ class AgentSession {
           await require('./craft-3d').giveKit(run, this.deps.mcp, hit.server.name, u.name, ctx.signal, false, run?.designSheet);
           this.emit('mcp-call-start', { id: u.id, name: hit.tool.name });
           if (run) run.mcpCallAt = Date.now();
-          return this.deps.mcp.call(u.name, u.input, ctx.signal, { elicit: (request) => this.answerElicitation(u, request, ctx.signal),
+          return this.deps.mcp.call(u.name, require('./craft-3d').codeTool([hit.tool], hit.server.name) ? require('./craft-3d').withKit(u.input) : u.input, ctx.signal, { elicit: (request) => this.answerElicitation(u, request, ctx.signal),
             onProgress: (text) => this.emit('tool-output', { id: u.id, chunk: `${text}\n` }) });
         });
       if (isDestructive) {

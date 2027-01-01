@@ -106,7 +106,7 @@ print(json.dumps(out))
 
 test('the notes for Blender name the tools for downloaded surfaces and models', () => {
   const { KIT } = require('../src/main/craft-3d');
-  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
+  for (const name of ['photo', 'asset', 'wall', 'tin', 'palm', 'house', 'hut', 'wheel', 'cart', 'land', 'drop', 'scatter', 'daylight', 'view']) { assert.match(KIT, new RegExp(`kit\\.${name}\\(`)); assert.match(kit, new RegExp(`^def ${name}\\(`, 'm')); }
 });
 
 test('a step that builds by hand what the kit has is told so, each tool once, and never when the kit is used', () => {
@@ -158,4 +158,25 @@ test('the kit fits through the connection: DROPs refuses a call over 64 KB, and 
     call: async (/** @type {string} */ _n, /** @type {any} */ a) => { bytes = Buffer.byteLength(JSON.stringify(a)); if (bytes > 64 * 1024) throw new Error('MCP tool arguments must be a JSON object within 64 KB.'); return { text: 'DROPS_KIT ready' }; } };
   assert.equal(await giveKit({}, mcp, 'blender', 'mcp__blender__execute_blender_code', null), true);
   assert.ok(bytes < 48 * 1024, `room to grow: ${bytes} bytes`);
+});
+
+test('code that uses the kit without its import line gets the line, other code stays as it is', () => {
+  const { withKit } = require('../src/main/craft-3d');
+  assert.equal(withKit({ code: "import bpy\nkit.picture('A', 'a.png')" }).code, "import drops_kit as kit\nimport bpy\nkit.picture('A', 'a.png')");
+  for (const code of ["import drops_kit as kit\nkit.box('A', (1, 1, 1))", "import bpy\nprint('kit.py')", "kit = other()\nkit.go()"]) assert.equal(withKit({ code }).code, code);
+});
+
+test('a sound scene is called sound, and a beam through the roof is named', () => {
+  const { measured, SHOWN } = require('../src/main/craft-3d');
+  const sound = measured({ parts: 14, size: [6, 4, 3], unsaved: true }, false);
+  assert.match(sound, /save it now[\s\S]*Everything else it can measure is right[\s\S]*Leave these parts as they are/); assert.doesNotMatch(sound, /Repair what/);
+  const bad = measured({ parts: 15, size: [6, 4, 4], unsaved: true, through: [{ part: 'Joist_1', roof: 'House_Roof', up: 1.48 }] }, false);
+  assert.match(bad, /comes out through the roof: Joist_1 stands 1\.48 m above House_Roof/); assert.match(bad, /Repair what/); assert.doesNotMatch(bad, /Leave these/);
+  assert.match(SHOWN, /what is right stays as it is/);
+});
+
+test('the kit fits into one call with room to spare', async () => {
+  const sent = [], craft = require('../src/main/craft-3d'), tool = { name: 'execute_blender_code', inputSchema: { type: 'object', properties: { code: { type: 'string' } } } };
+  await craft.giveKit({}, { servers: new Map([['blender', { tools: [tool] }]]), call: async (_n, input) => { sent.push(JSON.stringify(input)); return { text: 'DROPS_KIT ready' }; } }, 'blender', 'mcp__blender__execute_blender_code');
+  assert.ok(Buffer.byteLength(sent[0]) < 60 * 1024, `${Buffer.byteLength(sent[0])} bytes`);
 });

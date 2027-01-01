@@ -176,12 +176,12 @@ def panel(name, outline, thick, at=(0, 0, 0), axis='Z', bevel=0.002, cells=0, **
 def _wobble(x, y, z, seed):
     """A soft unevenness between -1 and 1, the same at the same place."""
     return sum(math.sin(x * f + y * g + z * h + seed * k) for f, g, h, k in ((1.7, 2.3, 1.1, 1), (3.1, -1.9, 2.7, 2), (-4.3, 3.7, 5.1, 3))) / 3
-def wall(name, length, height, thick=0.3, at=(0, 0, 0), axis='X', openings=(), gable=0, rough=0.0, **k):
-    """One solid wall standing on 'at' (the middle of its foot), running along axis 'X' or 'Y', with real holes: openings = [(middle along the wall, bottom, width, height), ...]. gable = height of the triangle on top. rough = how uneven the faces are in metres (mud .02, plaster .006)."""
+def wall(name, length, height, thick=0.3, at=(0, 0, 0), axis='X', openings=(), gable=0, rough=0.0, lean=0, **k):
+    """One solid wall standing on 'at' (the middle of its foot), running along axis 'X' or 'Y', with real holes: openings = [(middle along the wall, bottom, width, height), ...]. gable = height of the triangle on top, lean = how much higher the + end of the wall is (for a roof with one slope). rough = how uneven the faces are in metres (mud .02, plaster .006)."""
     h2 = length / 2; holes = [(a - w / 2, a + w / 2, b, b + h) for a, b, w, h in openings]
     for x0, x1, z0, z1 in holes:
         if x0 < -h2 + 0.01 or x1 > h2 - 0.01 or z1 > height - 0.01 or z0 < -1e-6: raise ValueError(f'{name}: the opening from {round(x0, 2)} to {round(x1, 2)}, {round(z0, 2)} to {round(z1, 2)} high does not lie inside a wall from {-h2} to {h2}, {height} high')
-    step = 0.16 if rough else 1e9
+    step = 0.16 if rough else 1e9; low_ = max([0] + [o[3] for o in holes])
     def cuts(v):
         v = sorted({round(c, 5) for c in v}); out = []
         for a, b in zip(v, v[1:]): n = max(1, round((b - a) / step)); out += [a + (b - a) * i / n for i in range(n)]
@@ -194,6 +194,7 @@ def wall(name, length, height, thick=0.3, at=(0, 0, 0), axis='X', openings=(), g
         if (i, j, side) not in at_i:
             x, z = xs[i], zs[j]
             if j > flat: z = height + (zs[j] - height) * (1 - abs(x) / h2)
+            z += lean * (x / length + 0.5) * max(0, min(1, (z - low_) / max(1e-6, height - low_)))
             y = side * thick / 2
             if rough: y += side * rough * _wobble(x, side, z, seed); x += rough * 0.6 * _wobble(z, x, side, seed + 5) * (abs(x) < h2 - 1e-4); z += rough * 0.5 * _wobble(x, z, side, seed + 9) * (0 < j < flat)
             at_i[(i, j, side)] = len(pts); pts.append((x, y, z) if along else (-y, x, z))
@@ -206,10 +207,10 @@ def wall(name, length, height, thick=0.3, at=(0, 0, 0), axis='X', openings=(), g
             for (c, d), n in zip(zip(q, q[1:] + q[:1]), ((i, j - 1), (i + 1, j), (i, j + 1), (i - 1, j))):
                 if not full(*n): faces.append([p(*d, -1), p(*c, -1), p(*c, 1), p(*d, 1)])
     return mesh(name, pts, faces, at, **{'bevel': 0 if rough else 0.004, 'smooth': 50 if rough else 30, **k})
-def tin(name, length, run, low, high, at=(0, 0, 0), axis='X', wave=0.018, pitch=0.1, sheets=0.9, both=True, **k):
-    """A roof of wavy metal sheets that overlap a little unevenly. length = along the ridge, run = level distance from ridge to edge (half the house + overhang), low and high = heights of edge and ridge. both=False makes one slope (a lean-to). axis = direction of the ridge."""
+def tin(name, length, run, low, high, at=(0, 0, 0), axis='X', wave=0.018, pitch=0.1, sheets=0.9, both=True, front=False, **k):
+    """A roof of wavy metal sheets that overlap a little unevenly. length = along the ridge, run = level distance from ridge to edge (half the house + overhang), low and high = heights of edge and ridge. both=False makes one slope (a lean-to) that starts high at 'at' and falls to +Y, with front=True to -Y. axis = direction of the ridge."""
     n = max(1, round(length / sheets)); w = length / n; out = []; along = axis.upper() == 'X'; slope = math.atan2(high - low, run); up = (math.sin(slope), math.cos(slope)); seed = sum(map(ord, name)) % 89; pts, faces = [], []
-    for side in (1, -1) if both else (1,):
+    for side in (1, -1) if both else (-1,) if front else (1,):
         for s in range(n):
             a = -length / 2 + s * w; m = max(6, round((w + pitch) / pitch * 6)); lift = 0.004 * (s % 2); slip = 0.05 * _wobble(s * 2.1, side, 0, seed); base = len(pts)
             for j in range(4):
@@ -227,18 +228,20 @@ def _boards(name, blocks, at=(0, 0, 0), **k):
         z = len(p); p += [tuple(c[i] + s[i] * d[i] / 2 for i in range(3)) for s in ((-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1))]
         f += [tuple(z + i for i in q) for q in ((3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))]
     return mesh(name, p, f, at, **{'bevel': 0.004, **k})
-def house(name, length, width, height, ridge, at=(0, 0, 0), thick=0.3, doors=(('front', 0, 0.9, 2.0),), windows=(('front', 1.8, 1.0, 0.6, 0.6),), over=0.4, rough=0.02, wall_material=None, roof_material=None, wood_material=None, into='Model'):
-    """A whole simple house, every part in its right place, standing on 'at': walls with real holes, door with frame, windows with frame and open shutters, rafters, ridge beam, wavy tin roof. length along X (the ridge), width along Y, height = top of the walls, ridge = highest point. Sides: 'front' (-Y), 'back', 'left' (-X), 'right'. doors = [(side, middle, width, height)], windows = [(side, middle, bottom, width, height)]; middle is measured along the wall from its centre."""
+def house(name, length, width, height, ridge, at=(0, 0, 0), thick=0.3, doors=(('front', 0, 0.9, 2.0),), windows=(('front', 1.8, 1.0, 0.6, 0.6),), over=0.4, rough=0.02, wall_material=None, roof_material=None, wood_material=None, into='Model', slopes=2):
+    """A whole simple house, every part in its right place, standing on 'at': walls with real holes, door with frame, windows with frame and open shutters, rafters, ridge beam, wavy tin roof. length along X (the ridge), width along Y, height = top of the walls, ridge = highest point. Sides: 'front' (-Y), 'back', 'left' (-X), 'right'. doors = [(side, middle, width, height)], windows = [(side, middle, bottom, width, height)]; middle is measured along the wall from its centre. slopes=1: one slope, low (height) at the front, high (ridge) at the back. To change anything call it again with other numbers, it replaces the old house: never mend its parts by hand."""
     sides = {'front': ('X', 0, -1), 'back': ('X', 0, 1), 'left': ('Y', -1, 0), 'right': ('Y', 1, 0)}
     for o in list(doors) + list(windows):
         if o[0] not in sides: raise ValueError(f'{name}: side {o[0]!r}, use front, back, left or right')
     if not height < ridge: raise ValueError(f'{name}: the ridge ({ridge}) must be higher than the walls ({height})')
-    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); base = _v(at); slope = (ridge - height) / (width / 2); ang = math.atan(slope); made = []; k = dict(into=into)
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); base = _v(at); one = slopes == 1; slope = (ridge - height) / (width if one else width / 2); ang = math.atan(slope); made = []; k = dict(into=into)
     wood = dict(k, material=wood_material)
     for side, (axis, sx, sy) in sides.items():
         long = length if axis == 'X' else width - 2 * thick + 0.02; holes = [(m, 0, w, h) for q, m, w, h in doors if q == side] + [(m, b, w, h) for q, m, b, w, h in windows if q == side]
         mid = Vector((sx * (length - thick) / 2, sy * (width - thick) / 2, 0)); cut_ = slope * thick
-        made.append(wall(f'{name}_Wall_{side}', long, height + (0 if axis == 'X' else cut_), thick, base + mid, axis, holes, gable=0 if axis == 'X' else ridge - height - cut_, rough=rough, material=wall_material, **k))
+        if one: tall, top_ = (height if side == 'front' else ridge - cut_ if side == 'back' else height + cut_ * 0.5), dict(lean=0 if axis == 'X' else ridge - height - cut_)
+        else: tall, top_ = height + (0 if axis == 'X' else cut_), dict(gable=0 if axis == 'X' else ridge - height - cut_)
+        made.append(wall(f'{name}_Wall_{side}', long, tall, thick, base + mid, axis, holes, rough=rough, material=wall_material, **top_, **k))
         put = lambda u, v, z: (u, sy * v, z) if axis == 'X' else (sx * v, u, z); dim = lambda u, v, z: (u, v, z) if axis == 'X' else (v, u, z); foot = base + Vector((mid.x, mid.y, 0))
         for i, (q, m, w, h) in enumerate([d for d in doors if d[0] == side]):
             j = 0.07; n = max(3, round(w / 0.17)); b = (w - 2 * j) / n; out = thick / 2 - 0.05
@@ -248,13 +251,68 @@ def house(name, length, width, height, ridge, at=(0, 0, 0), thick=0.3, doors=(('
             j = 0.05; c = b + h / 2; f = thick / 2 + 0.04
             made.append(_boards(f'{name}_Window_{side}{i}', [(dim(j, thick + 0.04, h), put(m + e * (w - j) / 2, 0, c)) for e in (-1, 1)] + [(dim(w + 0.14, thick + 0.07, 0.06), put(m, 0, z)) for z in (b - 0.005, b + h + 0.005)] + [(dim(0.022, 0.022, h), put(m - w / 2 + w * e / 4, 0, c)) for e in (1, 2, 3)], foot, **wood))
             made.append(_boards(f'{name}_Shutter_{side}{i}', [(dim(w / 4 - 0.006, 0.028, h), put(m + e * (w / 2 + w / 4 * (x + 0.5) + 0.01), f - 0.012, c)) for e in (-1, 1) for x in (0, 1)] + [(dim(w / 2 - 0.03, 0.022, 0.06), put(m + e * (w * 0.75 + 0.01), f + 0.012, z)) for e in (-1, 1) for z in (b + h * 0.2, b + h * 0.8)], foot, **wood))
-    run = width / 2 + over; top = lambda y: ridge - slope * abs(y); n = max(3, round((length + over) / 0.8)); L = run / math.cos(ang); deep = 0.08
-    for side in (1, -1):
-        p = []
-        for i in range(n + 1): p.append(((0.06, L - 0.03, deep), (-(length / 2 + over * 0.7) + (length + over * 1.4) * i / n, 0, 0)))
-        made.append(_boards(f'{name}_Rafters_{"back" if side > 0 else "front"}', p, base + Vector((0, side * run / 2, top(run / 2) + 0.035 - deep / 2 / math.cos(ang))), rot=(-side * math.degrees(ang), 0, 0), **wood))
-    made.append(box(f'{name}_RidgeBeam', (length + over * 1.6, 0.09, 0.11), base + Vector((0, 0, ridge - 0.07)), **wood))
-    made.append(tin(f'{name}_Roof', length + 2 * over, run + 0.04, top(run + 0.04) + 0.05, ridge + 0.05, base, material=roof_material, **k))
+    run = width + 2 * over if one else width / 2 + over; n = max(3, round((length + over) / 0.8)); L = run / math.cos(ang); deep = 0.08
+    top = (lambda y: ridge - slope * (width / 2 - y)) if one else (lambda y: ridge - slope * abs(y))
+    for side in (-1,) if one else (1, -1):
+        p = [((0.06, L - 0.03, deep), (-(length / 2 + over * 0.7) + (length + over * 1.4) * i / n, 0, 0)) for i in range(n + 1)]; mid = 0 if one else side * run / 2
+        made.append(_boards(f'{name}_Rafters_{"back" if side > 0 else "front"}', p, base + Vector((0, mid, top(mid) + 0.035 - deep / 2 / math.cos(ang))), rot=(-side * math.degrees(ang), 0, 0), **wood))
+    if one:
+        for q, y in (('front', -width / 2 - over + 0.12), ('back', width / 2 + over - 0.12)): made.append(box(f'{name}_Beam_{q}', (length + over * 1.6, 0.09, 0.1), base + Vector((0, y, top(y) - 0.09)), **wood))
+        made.append(tin(f'{name}_Roof', length + 2 * over, run + 0.04, top(-width / 2 - over - 0.04) + 0.038, top(width / 2 + over) + 0.038, base + Vector((0, width / 2 + over, 0)), both=False, front=True, material=roof_material, **k))
+    else:
+        made.append(box(f'{name}_RidgeBeam', (length + over * 1.6, 0.09, 0.11), base + Vector((0, 0, ridge - 0.07)), **wood))
+        made.append(tin(f'{name}_Roof', length + 2 * over, run + 0.04, top(run + 0.04) + 0.05, ridge + 0.05, base, material=roof_material, **k))
+    for o in made[1:]: hang(o, made[0])
+    return made
+def hut(name, across=3.5, height=1.8, top=3.4, at=(0, 0, 0), door=(0.8, 1.6), over=0.45, turn=0, wall_material=None, thatch_material=None, wood_material=None, into='Model'):
+    """A round hut: mud wall with a real doorway (width, height) at the front (-Y, turned by 'turn' degrees), posts, and a roof of thatch in ragged layers of single bundles. height = top of the wall, top = tip of the roof. Give each hut its own name and a little other size: the name also changes its unevenness."""
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); R = across / 2; base = _v(at); seed = sum(map(ord, name)) % 97; rng = np.random.default_rng(seed); made = []; k = dict(into=into); turn_ = Matrix.Rotation(math.radians(turn), 3, 'Z')
+    w = wall(name + '_Wall', 2 * math.pi * R, height, 0.2, (0, 0, 0), 'X', [(0, 0, door[0], door[1])], rough=0.03, material=wall_material, **k)
+    for v in w.data.vertices: a = v.co.x / R; d = R - 0.1 - v.co.y; v.co = turn_ @ Vector((d * math.sin(a), -d * math.cos(a), v.co.z))
+    w.location = base; w.data.update(); made.append(w); rise = top - height; out = R + over; slope = rise / R; low = height - slope * over
+    posts = []; np_ = max(6, round(across * 2.2))
+    for i in range(np_):
+        a = math.radians(turn - 90) + (i + 0.5) * 2 * math.pi / np_; c = Vector((math.cos(a), math.sin(a), 0)) * (R + over * 0.55); h = height - slope * over * 0.55 - 0.05
+        posts.append(box(f'{name}_Post_{i}', (0.08, 0.08, h), base + Vector((c.x, c.y, h / 2)), rot=(2.5 * _wobble(i, 0, 1, seed), 2.5 * _wobble(i, 0, 2, seed), math.degrees(a)), bevel=0.03, material=wood_material, **k))
+    made += posts; top += 0.11; low += 0.11; layers = max(5, round(math.hypot(rise, out) / 0.34)); pts, faces = [], []; n = 72
+    for i in range(7):
+        for j in range(n): a = 2 * math.pi * j / n; u = i / 6; q = (out - 0.1) * u + 0.02; pts.append((q * math.cos(a), q * math.sin(a), top - 0.06 - (top - low) * u + 0.03 * _wobble(a * 3, u * 4, 0, seed)))
+    faces = [(i * n + j, (i + 1) * n + j, (i + 1) * n + (j + 1) % n, i * n + (j + 1) % n) for i in range(6) for j in range(n)] + [tuple(range(n))[::-1]]
+    made.append(mesh(name + '_Roof', pts, faces, base, smooth=50, solid=0.05, material=thatch_material, **k)); pts, faces = [], []
+    for l in range(layers):
+        u1 = (l + 1.15) / layers; u0 = max(0, u1 - 2.1 / layers); m = max(14, round(2 * math.pi * out * u1 / 0.085))
+        for j in range(m):
+            a = 2 * math.pi * (j + float(rng.uniform(-0.4, 0.4))) / m; e = u1 + float(rng.uniform(-0.045, 0.05)); w_ = float(rng.uniform(0.05, 0.085)); z = len(pts); side = Vector((-math.sin(a), math.cos(a), 0)); twist = float(rng.uniform(-0.25, 0.25))
+            for t_, lift, wide in ((u0, 0.02, 0.5), ((u0 + e) / 2, 0.06, 0.9), (e, 0.075 + float(rng.uniform(0, 0.05)), 0.75)):
+                q = out * t_; c = Vector((q * math.cos(a + twist * 0.1 * (t_ - u0)), q * math.sin(a + twist * 0.1 * (t_ - u0)), top - (top - low) * t_ + lift - 0.25 * max(0, t_ - 1)))
+                for s_, h_ in ((-1, 0), (0, 0.022), (1, 0)): pts.append(tuple(c + side * (w_ * wide * s_ * (0.35 if t_ < 0.06 else 1)) + Vector((0, 0, h_))))
+            faces += [(z + 3 * y + x, z + 3 * y + x + 3, z + 3 * y + x + 4, z + 3 * y + x + 1) for y in (0, 1) for x in (0, 1)]
+    t = mesh(name + '_Roof_Thatch', pts, faces, base, smooth=50, material=thatch_material, **k); made.append(t); uv = t.data.uv_layers.active.data
+    for f in t.data.polygons:  # every bundle shows its own piece of the photo, its length along the straw: no band of the photo runs over the roof
+        for c in f.loop_indices: i = t.data.loops[c].vertex_index; b_, q = divmod(i, 9); uv[c].uv = (0.13 * (b_ * 0.618 % 7) + 0.05 * (q % 3), 0.03 + 0.11 * (q // 3) + 0.05 * (b_ * 0.382 % 1))
+    for o in made[1:]: hang(o, made[0])
+    return made
+def wheel(name, across=1.2, at=(0, 0, 0), spokes=12, thick=0.07, material=None, iron=None, into='Model'):
+    """A wooden cart wheel with spokes, hub and iron tyre, standing upright: it rolls along X, its axle lies along Y. at = its middle."""
+    R = across / 2; n = 48
+    def ring(nm, r0, r1, t, m):
+        p = [(r_ * math.cos(2 * math.pi * i / n), y, r_ * math.sin(2 * math.pi * i / n)) for i in range(n) for r_, y in ((r0, -t / 2), (r1, -t / 2), (r1, t / 2), (r0, t / 2))]
+        return mesh(nm, p, [(4 * i + j, 4 * i + (j + 1) % 4, 4 * ((i + 1) % n) + (j + 1) % 4, 4 * ((i + 1) % n) + j) for i in range(n) for j in range(4)], at, bevel=0.005, smooth=40, material=m, into=into)
+    made = [ring(name + '_Rim', R - 0.1, R - 0.012, thick, material), ring(name + '_Tyre', R - 0.014, R, thick * 0.85, iron or material), ring(name + '_Hub', 0.001, 0.095, 0.24, material)]
+    for i in range(spokes):
+        a = 360 * i / spokes; l = R - 0.15; c = Vector((math.cos(math.radians(a)), 0, math.sin(math.radians(a)))) * (0.075 + l / 2)
+        made.append(box(f'{name}_Spoke_{i}', (l, 0.035, 0.05), _v(at) + c, rot=(0, -a, 0), bevel=0.008, material=material, into=into))
+    for o in made[1:]: hang(o, made[0])
+    return made
+def cart(name, at=(0, 0, 0), length=2.2, width=1.2, wheel_size=1.2, material=None, iron=None, into='Model'):
+    """An old two-wheeled ox cart: plank bed, rails with posts, axle, two spoked wheels, two long shafts to the front (+X) resting on a prop."""
+    wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); b = _v(at); z = wheel_size / 2 + 0.14; k = dict(material=material, into=into); n = max(5, round(width / 0.15)); pw = width / n
+    made = [_boards(name + '_Bed', [((length + 0.05 * _wobble(i, 1, 0, 3), pw - 0.008, 0.035), (0.02 * _wobble(i, 0, 0, 5), -width / 2 + pw * (i + 0.5), z + 0.1)) for i in range(n)] + [((0.09, width + 0.04, 0.08), (x, 0, z + 0.045)) for x in (-length * 0.4, 0, length * 0.4)], b, **k),
+            _boards(name + '_Rails', [((0.05, 0.05, 0.42), (x, y, z + 0.31)) for x in (-length * 0.46, -length * 0.15, length * 0.15, length * 0.46) for y in (-width / 2 + 0.03, width / 2 - 0.03)] + [((length, 0.03, 0.09), (0, y, z + h)) for y in (-width / 2 + 0.03, width / 2 - 0.03) for h in (0.28, 0.46)], b, **k),
+            box(name + '_Axle', (0.09, width + 0.5, 0.1), b + Vector((0, 0, z - 0.1)), **k), _boards(name + '_Blocks', [((0.12, 0.07, 0.1), (0, y, z - 0.02)) for y in (-width / 2 + 0.1, width / 2 - 0.1)], b, **k)]
+    made += [box(f'{name}_Shaft_{i}', (length * 0.5 + 1.9, 0.07, 0.08), b + Vector((length * 0.25 + 0.95, y, z - 0.005)), **k) for i, y in enumerate((-width / 2 + 0.14, width / 2 - 0.14))]
+    made += [box(name + '_Yoke', (0.08, width + 0.1, 0.08), b + Vector((length * 0.5 + 1.8, 0, z + 0.06)), **k), box(name + '_Prop', (0.06, 0.06, z + 0.03), b + Vector((length * 0.5 + 1.5, width / 2 - 0.14, (z + 0.03) / 2 - 0.01)), rot=(0, 4, 0), **k)]
+    for q, y in (('L', width / 2 + 0.16), ('R', -width / 2 - 0.16)): made.append(wheel(f'{name}_Wheel{q}', wheel_size, b + Vector((0, y, wheel_size / 2)), material=material, iron=iron, into=into)[0])
     for o in made[1:]: hang(o, made[0])
     return made
 def palm(name, height=12, at=(0, 0, 0), lean=1.5, turn=0, fronds=20, length=3.4, nuts=6, seed=1, bark=None, leaf=None, nut=None, into='Model'):
@@ -263,7 +321,7 @@ def palm(name, height=12, at=(0, 0, 0), lean=1.5, turn=0, fronds=20, length=3.4,
     n = max(24, int(height * 5)); rings = []
     for i in range(n + 1):
         t = i / n; w = (0.15 + 0.13 * math.exp(-t * 14) - 0.04 * t) * (1.07 if i % 2 else 0.97); c = q(t); rings.append([(c.x + w * math.cos(a), c.y + w * math.sin(a), c.z) for a in (2 * math.pi * j / 12 for j in range(12))])
-    bark = bark or surface('Palm_bark', (0.16, 0.12, 0.085), roughness=0.95, wear=0.3, bumps=0.6); leaf = leaf or surface('Palm_leaf', (0.05, 0.12, 0.018), roughness=0.5, wear=0.35, bumps=0.1); nut = nut or surface('Palm_nut', (0.13, 0.17, 0.03), roughness=0.5, wear=0.3)
+    bark = bark or surface('Palm_bark', (0.16, 0.12, 0.085), roughness=0.95, wear=0.3, bumps=0.6); leaf = leaf or surface('Palm_leaf', (0.10, 0.145, 0.014), roughness=0.9, wear=0.35, bumps=0.1); nut = nut or surface('Palm_nut', (0.13, 0.17, 0.03), roughness=0.5, wear=0.3)
     trunk = loft(name, rings, at, subdiv=0, smooth=60, into=into, material=bark); top = q(1); pts, faces = [], []
     for f in range(fronds):
         k = f / fronds; yaw = f * 2.39996 + r(-0.2, 0.2); rise = math.radians(78 - 105 * k + r(-7, 7)); long = length * r(0.85, 1.1) * (0.7 + 0.3 * min(1, k * 3)); drop = 0.55 + 0.5 * k; d = Vector((math.cos(yaw), math.sin(yaw), 0)); side = Vector((-d.y, d.x, 0)); roll = r(-0.35, 0.35)
@@ -794,6 +852,114 @@ def picture(what, path, view=(1, -1.3, 0.55), fill=0.72, res=(1600, 1000), groun
     try: bpy.ops.render.render(write_still=True)
     finally:
         for o, h in keep.items(): o.hide_render = h
+    return sc.render.filepath
+
+def _near(path, x, y):
+    """Distance from (x, y) to a line of points, and how far along it in metres."""
+    best, along, run = 1e9, 0, 0
+    for (ax, ay), (bx, by) in zip(path, path[1:]):
+        dx, dy = bx - ax, by - ay; l = math.hypot(dx, dy) or 1e-9; t = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / l / l)); d = math.hypot(x - ax - dx * t, y - ay - dy * t)
+        if d < best: best, along = d, run + t * l
+        run += l
+    return best, along
+def _curve(path, step=0.8):
+    """Rounds a line of points and cuts it into short pieces."""
+    p = [Vector((float(a[0]), float(a[1]))) for a in path]; p = [p[0] * 2 - p[1]] + p + [p[-1] * 2 - p[-2]]; out = []
+    for a, b, c, d in zip(p, p[1:], p[2:], p[3:]):
+        n = max(1, round((c - b).length / step))
+        for i in range(n): t = i / n; out.append(tuple(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3)))
+    return out + [tuple(p[-2])]
+def land(name, size_, at=(0, 0, 0), hills=0.25, roads=(), flat=(), material=None, road_material=None, into='Ground', step=None):
+    """Uneven ground of size_ (x, y) metres with roads lying in it. roads = [([(x, y), ...], width), ...]: each becomes name_Road_0, 1 ... with worn wheel tracks and ragged edges. flat = [(x, y, radius), ...] places that stay level, for houses. hills = height of the unevenness."""
+    sx, sy = size_; lines = [(_curve(p), w) for p, w in roads]; seed = sum(map(ord, name)) % 83; x0, y0, z0 = _v(at); step = step or max(0.5, max(sx, sy) / 160)
+    def high(x, y):
+        h = hills * (_wobble(x * 0.055, y * 0.055, 0, seed) + 0.25 * _wobble(x * 0.3, y * 0.3, 1, seed)); k = 1
+        for l, w in lines: d = _near(l, x, y)[0]; k = min(k, max(0.25, min(1, (d - w * 0.5) / 3)))
+        for fx, fy, r in flat: k = min(k, max(0, min(1, (math.hypot(x - fx, y - fy) - r) / 3)))
+        return h * k
+    nx, ny = max(2, round(sx / step)), max(2, round(sy / step)); X = [-sx / 2 + sx * i / nx for i in range(nx + 1)]; Y = [-sy / 2 + sy * j / ny for j in range(ny + 1)]
+    def dip(x, y): return min([0] + [-0.07 for l, w in lines if _near(l, x, y)[0] < w * 0.5 - step * 0.75])
+    pts = [(x, y, high(x, y) + dip(x, y)) for y in Y for x in X]; faces = [(j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i) for j in range(ny) for i in range(nx)]
+    wipe(*[o.name for o in bpy.data.objects if o.name == name or o.name.startswith(name + '_Road_')]); made = [_sheet(name, pts, faces, at, material, into)]
+    for r_, (l, w) in enumerate(lines):
+        p, f = [], []; m = 16
+        for i, (x, y) in enumerate(l):
+            a = Vector(l[max(0, i - 1)]); b = Vector(l[min(len(l) - 1, i + 1)]); d = (b - a).normalized(); n = Vector((-d.y, d.x))
+            for j in range(m + 1):
+                u = j / m * 2 - 1; edge = abs(u) > 0.99; v = u * (w / 2) * (1 + 0.07 * _wobble(i * 0.13, math.copysign(2, u), 0, seed + r_) + 0.035 * _wobble(i * 0.41, math.copysign(3, u), 1, seed)); q = Vector((x, y)) + n * v
+                track = -0.045 * (math.exp(-((abs(v) - 0.75) / 0.2) ** 2)) * (1 + 0.5 * _wobble(i * 0.5, v, 1, seed)); p.append((q.x, q.y, high(q.x, q.y) + (-0.03 if edge else 0.025 * (1 - abs(u) ** 6) + 0.012 + track + 0.012 * _wobble(q.x * 2.1, q.y * 2.3, 0, seed))))
+        k = m + 1; f = [(i * k + j, (i + 1) * k + j, (i + 1) * k + j + 1, i * k + j + 1) for i in range(len(l) - 1) for j in range(m)]
+        o = _sheet(f'{name}_Road_{r_}', p, f, at, road_material or material, into); made.append(o)
+    return made
+def _sheet(name, pts, faces, at, material, into):
+    """An open surface that looks up."""
+    m = bpy.data.meshes.new(name); m.from_pydata(pts, [], faces); m.update()
+    if sum(f.normal.z for f in m.polygons) < 0: m.flip_normals()
+    o = bpy.data.objects.new(name, m); _coll(into).objects.link(o); o.location = _v(at); shade(o, 80); unwrap(o)
+    if material: paint(o, material)
+    bpy.context.view_layer.update(); return o
+def _tops(what):
+    """Search trees of the ground, built once: a ray at the object itself makes Blender work out the whole scene again every time."""
+    from mathutils.bvhtree import BVHTree
+    out = []
+    for o in _objs(what):
+        if o.type == 'MESH' and o.data.polygons: w = _world(o); out.append(BVHTree.FromPolygons([w @ v.co for v in o.data.vertices], [tuple(p.vertices) for p in o.data.polygons]))
+    return out
+def drop(what, x, y, sink=0.0):
+    """The height of the ground (everything in the collection or list 'what') at x, y; None beside it."""
+    trees = what if isinstance(what, list) and what and type(what[0]).__name__ == 'BVHTree' else _tops(what)
+    hits = [h[0].z for h in (t.ray_cast(Vector((x, y, 1000)), Vector((0, 0, -1))) for t in trees) if h[0] is not None]
+    return max(hits) - sink if hits else None
+def scatter(folder, name, count, area, ground='Ground', size_=(0.8, 1.25), seed=1, avoid=(), near=None, sink=0.02, into=None, only=None):
+    """Strews copies of a downloaded model over the ground: every copy on the ground, turned and sized differently, sharing one mesh. area = (x0, y0, x1, y1). avoid = [([(x, y), ...], width), (x, y, radius), ...] roads and places to leave free. near = ([(x, y), ...], from, to): only so far from that line, for plants along a road. folder = a folder of free_asset, or the name of an object or list of objects already built (kit.palm)."""
+    rng = np.random.default_rng(seed); x0, y0, x1, y1 = area; into = into or name; done = 0; tries = 0; wipe(*[o.name for o in bpy.data.objects if o.name.startswith(name + '_')]); kinds = None
+    roads = [(_curve(a[0]), a[1]) for a in avoid if hasattr(a[0], '__len__')]; spots = [a for a in avoid if not hasattr(a[0], '__len__')]; line = _curve(near[0]) if near else None; c = _coll(into)
+    if isinstance(folder, str) and os.path.isdir(folder):
+        probe = asset(folder, name + '_probe', (0, 0, -500), into=into); probe = probe if isinstance(probe, list) else [probe]; wipe(*[o.name for o in probe]); key = os.path.normpath(folder)
+        kinds = [[o] for o in sorted([o for o in bpy.data.objects if o.get('drops_asset') == key and not o.get('drops_copy')], key=lambda o: o['drops_kind'])]; kinds = [kinds[only]] if only is not None else kinds
+    else:
+        kinds = [[o for o in _objs(folder)]] if not isinstance(folder, str) or folder not in bpy.data.objects else [[bpy.data.objects[folder]] + list(bpy.data.objects[folder].children)]
+    ground = _tops(ground)
+    if not ground: raise ValueError(f'{name}: there is no ground to stand on, build it with kit.land first or name its collection')
+    while done < count and tries < count * 30:
+        tries += 1; x, y = float(rng.uniform(x0, x1)), float(rng.uniform(y0, y1))
+        if any(_near(l, x, y)[0] < w / 2 for l, w in roads) or any(math.hypot(x - a, y - b) < r for a, b, r in spots): continue
+        if line and not near[1] <= _near(line, x, y)[0] <= near[2]: continue
+        z = drop(ground, x, y, sink)
+        if z is None: continue
+        k = float(rng.uniform(*size_)); t = Matrix.Translation((x, y, z)) @ Matrix.Rotation(float(rng.uniform(0, 2 * math.pi)), 4, 'Z') @ Matrix.Diagonal((k, k, k, 1)); part = kinds[int(rng.integers(len(kinds)))]; foot = part[0]
+        mid = Matrix.Translation(-Vector(foot['drops_mid'])) if foot.get('drops_mid') else Matrix.Identity(4); home = Matrix.Identity(4) if foot.get('drops_asset') else Matrix.Translation(_world(foot).translation).inverted()
+        for i, o in enumerate(part):
+            q = o.copy(); q.parent = None; q['drops_copy'] = True; q.name = f'{name}_{done}' + (f'_{i}' if i else ''); c.objects.link(q); q.matrix_world = t @ mid @ home @ (Matrix.Identity(4) if foot.get('drops_asset') else _world(o))
+        done += 1
+    bpy.context.view_layer.update(); return f'{done} of {count} {name} placed'
+def daylight(sky=None, height=28, turn=-50, strength=5.0, warm=0.45, sky_strength=0.8):
+    """Daylight for a place outdoors: the photographed sky of a free_asset folder around everything and a sun with soft shadows. height = degrees over the horizon (low is a golden evening, 60 is noon), turn = where it shines from (0 = from +Y), warm = 0 white to 1 orange."""
+    wipe('Studio'); sc = bpy.context.scene; old = bpy.data.objects.get('Sun_Daylight')
+    if old: bpy.data.objects.remove(old)
+    for o in bpy.data.objects:
+        if o.type == 'LIGHT' and o.name.startswith('Light'): o.hide_render = True
+    l = bpy.data.lights.new('Sun_Daylight', 'SUN'); l.energy = strength; l.angle = math.radians(0.8); l.color = (1, 1 - 0.28 * warm, 1 - 0.62 * warm); o = bpy.data.objects.new('Sun_Daylight', l); _coll('Light').objects.link(o)
+    a, b = math.radians(turn), math.radians(height); d = Vector((math.sin(a) * math.cos(b), math.cos(a) * math.cos(b), math.sin(b))); o.location = d * 50; o.rotation_euler = d.to_track_quat('Z', 'Y').to_euler()
+    w = bpy.data.worlds.get('Daylight') or bpy.data.worlds.new('Daylight'); sc.world = w; w.use_nodes = True; t = w.node_tree; t.nodes.clear(); out = t.nodes.new('ShaderNodeOutputWorld'); g = t.nodes.new('ShaderNodeBackground'); g.inputs[1].default_value = sky_strength; t.links.new(g.outputs[0], out.inputs[0]); g.inputs[0].default_value = (0.35, 0.55, 0.9, 1)
+    if sky:
+        f = next((os.path.join(r, x) for r, _, fs in os.walk(sky) for x in fs if x.lower().endswith(('.hdr', '.exr'))), None) if os.path.isdir(sky) else sky
+        if not f or not os.path.isfile(f): raise ValueError(f'No sky (.hdr) in {sky}')
+        e = t.nodes.new('ShaderNodeTexEnvironment'); e.image = bpy.data.images.load(f, check_existing=True); t.links.new(e.outputs[0], g.inputs[0])
+    sc.view_settings.view_transform = 'AgX' if 'AgX' in [i.identifier for i in type(sc.view_settings).bl_rna.properties['view_transform'].enum_items] else sc.view_settings.view_transform
+    try: sc.view_settings.look = 'AgX - Medium High Contrast'
+    except TypeError: pass
+    return o
+def view(path, eye, target, lens=35, res=(1920, 1080), exposure=0.0, samples=48):
+    """Renders the whole place as somebody standing there sees it: eye and target are points in metres (1.6 over the ground for a person). The camera stays as Scene_Camera."""
+    wipe('Studio'); sc = bpy.context.scene; cam = bpy.data.objects.get('Scene_Camera')
+    if not cam: cam = bpy.data.objects.new('Scene_Camera', bpy.data.cameras.new('Scene_Camera')); _coll('Light').objects.link(cam)
+    cam.data.lens = lens; cam.data.clip_start = 0.05; cam.data.clip_end = 2000; cam.location = _v(eye); cam.rotation_euler = (_v(target) - _v(eye)).to_track_quat('-Z', 'Y').to_euler(); sc.camera = cam
+    sc.render.resolution_x, sc.render.resolution_y = res; sc.render.resolution_percentage = 100; ids = [e.identifier for e in type(sc.render).bl_rna.properties['engine'].enum_items]; sc.render.engine = next((e for e in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT') if e in ids), sc.render.engine)
+    if hasattr(sc, 'eevee'):
+        for k, v in (('taa_render_samples', samples), ('use_raytracing', True), ('use_shadows', True)):
+            if hasattr(sc.eevee, k): setattr(sc.eevee, k, v)
+    sc.view_settings.exposure = exposure; sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = os.path.abspath(path); bpy.context.view_layer.update(); bpy.ops.render.render(write_still=True)
     return sc.render.filepath
 
 def collision(what, name=None, into='Collision'):
