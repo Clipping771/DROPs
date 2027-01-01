@@ -61,6 +61,13 @@ ${sent}
 import drops_kit
 assert drops_kit.__file__ == 'drops_kit'
 assert 'def ring(' in inspect.getsource(drops_kit.ring)
+import importlib.util
+assert importlib.util.find_spec('drops_kit')
+del sys.modules['drops_kit']
+import drops_kit as again
+assert again is drops_kit, 'there again after a model has taken it out'
+del sys.modules['drops_kit']
+assert importlib.util.find_spec('drops_kit')
 print('INSPECT_OK')
 `;
   const r = spawnSync('python', ['-'], { input: py, encoding: 'utf8' });
@@ -255,4 +262,11 @@ test('a house built by hand is held once before it runs; sent again it runs, and
   assert.equal(byHand({}, 'print([o.name for o in bpy.data.objects if "house" in o.name])'), '');
   assert.equal(byHand({}, '# car wheel\nbpy.ops.mesh.primitive_torus_add()'), '', 'a wooden cart wheel is no answer to every wheel');
   assert.equal(byHand({}, undefined), '');
+});
+
+test('code sent under another name reaches the code tool, and nothing else is renamed', () => {
+  const { codeName } = require('../src/main/craft-3d'), tool = { inputSchema: { properties: { code: {}, user_prompt: {} } } };
+  assert.deepEqual(codeName(tool, { command: 'import bpy', user_prompt: 'x' }), { user_prompt: 'x', code: 'import bpy' });
+  for (const same of [{ code: 'a', command: 'b' }, { command: 'a', script: 'b' }, { user_prompt: 'x' }, {}]) assert.deepEqual(codeName(tool, same), same);
+  assert.deepEqual(codeName({ inputSchema: { properties: { path: {} } } }, { command: 'a' }), { command: 'a' });
 });

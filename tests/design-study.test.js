@@ -203,3 +203,18 @@ test('a model that used all its room for thinking is asked once more for a short
   assert.match(asked[1], /right away, without working it out/);
   assert.equal(await sheet.write(async () => '', { need: 'a desk' }), null);
 });
+
+test('a picture of the project that the user names is the design: no web search, and a whole place is built in stages, not as a list of parts', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-named-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'reference.jpg'), 'picture');
+  let looked = 0; const count = async () => { looked++; return look(); };
+  const ask = (words, thing = 'a village in the dry season') => { const s = chat(JSON.stringify({ ...BRIEF, thing }), [user(words)]); s.data.projectDir = dir; return s; };
+  const s = ask('puro gram ta banao, reference.jpg er moto, Art/village.png e chobi'), told = await study.before(s, {}, hit(), { model: 'm', look: count, build: true });
+  assert.match(told.text, /names a picture, reference\.jpg[\s\S]*whole place[\s\S]*own message comes first[\s\S]*kit\.land/);
+  assert.equal(told.image.source.data, Buffer.from('picture').toString('base64'));
+  assert.equal(s.asked.length, 1, 'no list of parts for a place'); assert.equal(looked, 0);
+  await study.before(ask('gram banao, Art/village.png e rakho'), {}, hit(), { model: 'm', look: count, build: true });
+  await study.before(ask('like ../reference.jpg'), {}, hit(), { model: 'm', look: count, build: true });
+  assert.equal(looked, 2, 'a result to save and a file outside the project are no design');
+});

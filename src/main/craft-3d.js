@@ -249,13 +249,23 @@ let packed = '';
 const packedKit = () => (packed ||= require('node:zlib').deflateSync(require('./craft-3d-kit'), { level: 9 }).toString('base64'));
 /** Puts the building tools into the open program before the model's first code, and again when the program was started anew. */
 const PART = 30000;
+/** A model that "cleans up" takes the module out of sys.modules: the next import finds it again, and find_spec too. */
+const FINDER = `import importlib.machinery as _mm, importlib.util as _mu
+class _DropsKit:
+    drops_kit = _m
+    def find_spec(self, name, path=None, target=None): return _mm.ModuleSpec('drops_kit', self, origin='drops_kit') if name == 'drops_kit' else None
+    def create_module(self, spec): return self.drops_kit
+    def exec_module(self, module): pass
+sys.meta_path[:] = [f for f in sys.meta_path if not hasattr(f, 'drops_kit')] + [_DropsKit()]
+_m.__spec__ = sys.meta_path[-1].find_spec('drops_kit')
+`;
 async function giveKit(run, mcp, server, name, signal, again = false, sheet = null, home = '') {
   const tool = codeTool(mcp?.servers?.get(server)?.tools, server);
   if (!tool || !run || name !== `mcp__${server}__${tool.name}` || (!again && run.mcpKit?.has(server))) return false;
   (run.mcpKit ||= new Set()).add(server);
   // A call carries 64 KB at most: what does not fit goes ahead in parts.
   const pack = packedKit(), parts = pack.match(new RegExp(`.{1,${PART}}`, 'g')) || [], last = parts.pop();
-  const code = `import sys, types, zlib, base64, json as _json, linecache as _lc\n_src = zlib.decompress(base64.b64decode(${parts.length ? "''.join(sys.drops_kit_parts) + " : ''}'${last}')).decode('utf-8')\n_lc.cache['drops_kit'] = (len(_src), None, _src.splitlines(True), 'drops_kit')\n_m = types.ModuleType('drops_kit'); _m.__file__ = 'drops_kit'\nexec(compile(_src, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}${home ? `_m.HOME = ${JSON.stringify(home.replace(/\\/g, '/'))}\n` : ''}sys.modules['drops_kit'] = _m\nprint('DROPS_KIT ready')`;
+  const code = `import sys, types, zlib, base64, json as _json, linecache as _lc\n_src = zlib.decompress(base64.b64decode(${parts.length ? "''.join(sys.drops_kit_parts) + " : ''}'${last}')).decode('utf-8')\n_lc.cache['drops_kit'] = (len(_src), None, _src.splitlines(True), 'drops_kit')\n_m = types.ModuleType('drops_kit'); _m.__file__ = 'drops_kit'\nexec(compile(_src, 'drops_kit', 'exec'), _m.__dict__)\n${sheet ? `_m.SHEETS[${JSON.stringify(sheet.name)}] = _json.loads(${JSON.stringify(JSON.stringify(sheet))})\n` : ''}${home ? `_m.HOME = ${JSON.stringify(home.replace(/\\/g, '/'))}\n` : ''}sys.modules['drops_kit'] = _m\n${FINDER}print('DROPS_KIT ready')`;
   try {
     for (const [i, part] of parts.entries()) await mcp.call(name, { code: `import sys\nsys.drops_kit_parts = ${i ? 'sys.drops_kit_parts + ' : ''}['${part}']\nprint('DROPS_KIT part')` }, signal);
     return /DROPS_KIT ready/.test((await mcp.call(name, { code }, signal))?.text || '');
@@ -357,6 +367,13 @@ function plainError(text) {
     return `${text.slice(0, at).replace(/Communication error with Blender:\s*$/, '')}${e.exception_type}: ${e.message}${line ? ` (line ${line} of your script)` : ''}${text.slice(text.lastIndexOf('}') + 1)}`;
   } catch { return text; }
 }
+/** A small model names the code argument 'command' or 'script', as in other tools: the refusal cost it a step. */
+function codeName(tool, input) {
+  const has = Object.keys(input || {}), other = has.filter((k) => /^(?:command|script|source|python|python_code|text)$/.test(k) && typeof input[k] === 'string');
+  if (!tool?.inputSchema?.properties?.code || 'code' in (input || {}) || other.length !== 1 || other[0] in tool.inputSchema.properties) return input;
+  const { [other[0]]: code, ...rest } = input;
+  return { ...rest, code };
+}
 /** Every call starts a new script: the model forgets the import line, and the whole step fails for it. */
 function withKit(input) {
   const key = Object.keys(input || {}).find((k) => typeof input[k] === 'string' && /\bkit\.\w+\(/.test(input[k]) && !/\bdrops_kit\b|^\s*kit\s*=/m.test(input[k]));
@@ -387,4 +404,4 @@ function kitNote(run, code, projectDir = '') {
   return hits.length ? `\n\n[DROPs] You wrote this by hand. The ready tools do it better and shorter (import drops_kit as kit):\n${hits.map((h) => `- ${h[2]}`).join('\n')}\nUse them from the next step on, and to repair these parts: the same name replaces the old object.` : '';
 }
 
-module.exports = { kitNote, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
+module.exports = { kitNote, codeName, standing, standsNote, byHand, withKit, plainError, connected, codeTool, sceneList, showColours, giveKit, noKit, KIT, busy, notesFor, blind, took, gone, hiddenCopy, scriptBeside, sameAsLast, heightNote, resetsProgram, measure, measured, aim, SHOWN, PLAIN, NOTES };
