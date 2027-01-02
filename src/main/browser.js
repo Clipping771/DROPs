@@ -226,6 +226,19 @@ const graphicsArgs = (platform = process.platform) => (platform === 'win32' ? ['
 
 let graphicsWork = true; // until a launch on this PC shows otherwise
 
+/**
+ * Runs in every page: pointer lock kept inside the page. The real one confines the mouse of the whole PC to the field of this
+ * browser, though nobody sees it: while a game was tested the user could not reach the right and the bottom of their screen.
+ */
+function ownPointerLock() {
+  let on = null;
+  const set = (el) => { if (on === el) return; on = el; queueMicrotask(() => document.dispatchEvent(new Event('pointerlockchange'))); };
+  Object.defineProperty(Document.prototype, 'pointerLockElement', { configurable: true, get: () => (on?.isConnected ? on : null) });
+  Element.prototype.requestPointerLock = function () { set(this); return Promise.resolve(); };
+  Document.prototype.exitPointerLock = () => set(null);
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') set(null); }, true);
+}
+
 /** On a PC without a usable card these options leave no WebGL at all, so a 3D page would stay empty: look first. */
 async function draws3d(browser) {
   const page = await browser.newPage();
@@ -382,6 +395,7 @@ class BrowserSession {
       this.context = await this.browser.newContext(saved.state ? { ...options, storageState: saved.state } : options)
         .catch((e) => { if (!saved.state) throw e; return this.browser.newContext(options); });
       await this.context.addInitScript(require('./scene-eye').listen);
+      await this.context.addInitScript(ownPointerLock);
       if (phone) {
         await this.context.addInitScript(({ platform, major, fullVersion }) => {
           try {
@@ -2302,4 +2316,4 @@ async function inspectActionTarget(key, target) {
   }
 }
 
-module.exports = { available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, activeHost, inspectActionTarget, inspectUploadTarget, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };
+module.exports = { ownPointerLock, available, graphicsArgs, launch, act, interact, closeAll, closeKey, isOpen, locate, frame, hostAllowed, isLoopbackHost, isRequestAllowed, guardRequest, sessionFor, activeHost, inspectActionTarget, inspectUploadTarget, setStreamHandler, setErrorSink, setColorScheme, streamControl, previewSync, loginInfo, rememberLogin };

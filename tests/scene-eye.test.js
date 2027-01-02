@@ -133,3 +133,17 @@ test('a fault of a 3D scene seen while it was played holds back the end, until a
   for (let i = 0; i < 4; i++) uiAndPlanFindings(session, t, 'Done.', said);
   assert.equal(said.filter((x) => /half of it is black/.test(x)).length, 2, 'twice, then it may end');
 });
+
+// Measured: while a game with mouse look ran in the hidden browser, the owner's real mouse could not leave a 1280x720 field of the screen.
+test('a page that locks the pointer gets its lock, and the real mouse of the user stays free', { timeout: 60_000 }, async (t) => {
+  const browser = require('../src/main/browser'); if (!browser.available()) return t.skip('playwright-core not installed');
+  const page = await (await require('playwright-core').chromium.launch({ headless: true }).catch(() => null))?.newPage(); if (!page) return t.skip('no browser here');
+  t.after(() => page.context().browser().close());
+  await page.addInitScript({ content: `window.real = 0; Element.prototype.requestPointerLock = async () => { window.real++; }; (${browser.ownPointerLock})();` });
+  await page.goto(`data:text/html,${encodeURIComponent('<canvas id="c" width="600" height="400"></canvas><script>n = 0; m = 0; c.onclick = () => c.requestPointerLock(); document.addEventListener("pointerlockchange", () => n++); document.addEventListener("mousemove", (e) => { if (document.pointerLockElement === c) m += e.movementX; });</script>')}`);
+  await page.mouse.click(100, 100); await page.waitForTimeout(50); await page.mouse.move(160, 100);
+  const now = () => page.evaluate('({ real, n, m, id: document.pointerLockElement?.id || null })');
+  assert.deepEqual(await now(), { real: 0, n: 1, m: 60, id: 'c' });
+  await page.keyboard.press('Escape'); assert.deepEqual(await now(), { real: 0, n: 2, m: 60, id: null }, 'Escape gives it back, as in a real browser');
+  await page.mouse.click(100, 100); await page.evaluate('document.exitPointerLock()'); assert.equal((await now()).id, null);
+});
