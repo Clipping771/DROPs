@@ -139,9 +139,56 @@ function flushAgentDeltas(sessionId) {
   sendAgentEvent(sessionId, pending.type, pending.payload);
 }
 
+// DROPs on the phone. What a phone may do is exactly this list.
+const phonePage = new (require('./remote').Remote)({
+  load: () => store.getPhones(), save: (phones) => store.setPhones(phones),
+  onChange: (what, phone) => { if (win && !win.isDestroyed()) win.webContents.send('phone:changed', { what, name: phone?.name || '' }); },
+  acts: {
+    chats: () => ({
+      projects: (store.getSettings().recentProjects || []).filter((dir) => fs.existsSync(dir)).map((dir) => ({ dir, name: path.basename(dir) })),
+      chats: store.listSessions().filter((s) => s.hasHistory && s.projectExists !== false).sort((a, b) => (b.updated || 0) - (a.updated || 0)).slice(0, 30)
+        .map((s) => { const a = agents.get(s.id); return { id: s.id, title: s.title || 'New chat', project: path.basename(s.projectDir || ''), at: s.updated || s.created || 0, busy: !!a?.busy, asks: a ? phonePage.now_(s.id, (id) => a.pending.has(id)).asks.length : 0 }; }),
+    }),
+    chat: ({ chat }) => { const a = phoneChat(chat); return { title: a.data.title || 'New chat', busy: !!a.busy, lines: require('./remote').chatLines(a.data.messages), ...phonePage.now_(chat, (id) => a.pending.has(id)) }; },
+    send: async ({ chat, text }) => {
+      const a = phoneChat(chat), words = phoneWords(text), question = phonePage.now_(chat, (id) => a.pending.has(id)).asks.find((q) => q.kind === 'question');
+      if (question) return phoneAnswer(a, question.id, 'answer', words);
+      sendAgentEvent(chat, 'user-elsewhere', { text: words });
+      const r = await sendToAgent(chat, words, { model: a.data.model, effort: a.data.effort, mode: a.data.mode }, [], { action: a.busy ? 'steer' : 'queue' });
+      return r?.error ? { error: r.error } : { ok: true };
+    },
+    new: async ({ project, text }) => {
+      const s = store.getSettings(), dir = (s.recentProjects || []).find((p) => p === project), words = phoneWords(text);
+      if (!dir || !fs.existsSync(dir)) return { error: 'This project is not on the computer any more.' };
+      const data = store.newSession(dir);
+      store.saveSession(data); registerAgent(data.id, new AgentSession(data, deps));
+      const r = await sendToAgent(data.id, words, { model: data.model, effort: data.effort, mode: data.mode }, [], { action: 'queue' });
+      return r?.error ? { error: r.error } : { chat: data.id };
+    },
+    stop: ({ chat }) => { phoneChat(chat); return { ok: stopAgent(chat) }; },
+    answer: ({ chat, ask, decision, text }) => {
+      if (!['allow', 'deny', 'answer'].includes(decision)) return { error: 'Not known.' }; // "always" is a click at the computer
+      return phoneAnswer(phoneChat(chat), String(ask), decision, String(text || ''));
+    },
+    picture: ({ chat }) => {
+      const p = phonePage.picture(chat); if (!p) return { error: 'There is no picture yet.' };
+      const img = nativeImage.createFromBuffer(Buffer.from(p.data, 'base64')); if (img.isEmpty()) return { error: 'This picture cannot be shown.' };
+      return { type: 'image/jpeg', data: (img.getSize().width > 900 ? img.resize({ width: 900 }) : img).toJPEG(70).toString('base64') };
+    },
+  },
+});
+function phoneChat(id) { const a = typeof id === 'string' && /^[\w-]{1,80}$/.test(id) ? getAgent(id) : null; if (!a) throw new Error('This chat is not there any more.'); return a; }
+function phoneWords(text) { const words = String(text || '').trim().slice(0, 20_000); if (!words) throw new Error('There is nothing to send.'); return words; }
+function phoneAnswer(a, reqId, decision, text) {
+  if (!answerPermission(a, reqId, decision, text)) return { error: 'This question was answered already.' };
+  sendAgentEvent(a.data.id, 'permission-expired', { reqId, toolId: reqId.replace(/:(perm|ask)$/, '') }); // the card in the window goes too
+  return { ok: true };
+}
+
 const deps = {
   userDataDir: app.getPath('userData'),
   send: (sessionId, type, payload) => {
+    phonePage.track(sessionId, type, payload);
     if (type === 'status' && typeof payload.busy === 'boolean') {
       try { require('./dream').markAgentBusy(sessionId, payload.busy); }
       catch (error) { console.error('Could not save Dream activity status:', error.message); }
@@ -735,6 +782,7 @@ function gracefulShutdown() {
     mcp.closeAll(),
     preview.closeAll(),
     browser.closeAll(),
+    phonePage.stop(),
     require('./lsp').closeAll(),
     require('./shell').destroyAllSandboxes(),
   ];
@@ -917,6 +965,13 @@ handle('visual:report', (id, report) => visual.reportVisual(String(id), report))
 const phone = require('./phone');
 const tellPhone = phone.teller({ address: () => store.getSettings().phoneAddress, idleSeconds: () => powerMonitor.getSystemIdleTime(), language: () => store.getSettings().uiLanguage });
 handle('phone:test', (address) => phone.send(String(address), store.getSettings().uiLanguage === 'bn' ? 'DROPs এখান থেকে জানাবে।' : 'DROPs can reach you here.'));
+handle('phone:page', () => phonePage.status());
+handle('phone:switch', async (on) => {
+  if (on === true) await phonePage.start(); else await phonePage.stop();
+  store.setSettings({ phonePage: on === true }); return phonePage.status();
+});
+handle('phone:join', (ip) => phonePage.join(typeof ip === 'string' && phonePage.status().addresses.some((a) => a.ip === ip) ? ip : undefined));
+handle('phone:remove', async (id) => { await phonePage.remove(String(id)); return phonePage.status(); });
 handle('notification:show', (title, body, sessionId, silent, replyable) => {
   // A chat asks something (with sound) or has ended (silent, may be answered). The phone hears which of the two, no words.
   if (typeof sessionId === 'string' && sessionId && (silent !== true || replyable === true)) tellPhone(silent === true ? 'done' : 'answer').then((r) => { if (r.error) require('./logger').warn('phone', r.error); });
@@ -1849,7 +1904,7 @@ handle('outputStyle:set', async (name) => {
 });
 
 // ---------- agent & tasks ----------
-handle('agent:send', async (id, text, opts, images, extra = {}) => {
+async function sendToAgent(id, text, opts, images, extra = /** @type {any} */ ({})) {
   const a = getAgent(id);
   if (!a) return { error: 'Session not found' };
   if (trashingProject?.(a.data.projectDir)) return { error: 'This project folder is being removed.' };
@@ -1869,13 +1924,15 @@ handle('agent:send', async (id, text, opts, images, extra = {}) => {
   } catch (err) {
     return { error: err.message };
   }
-});
-handle('agent:stop', (id) => {
+}
+handle('agent:send', sendToAgent);
+function stopAgent(id) {
   const activeTask = tasks().getActiveTaskForSession(id);
   if (activeTask) tasks().cancelTask(activeTask.task_id);
   getAgent(id)?.stop();
   return true;
-});
+}
+handle('agent:stop', stopAgent);
 handle('task:list', (filter) => tasks().listTasks(filter));
 handle('task:cancel', (taskId) => tasks().cancelTask(taskId));
 handle('task:clear', (sessionId) => tasks().clearFinishedTasks(sessionId || null));
@@ -2084,7 +2141,7 @@ app.whenReady().then(async () => {
 });
 app.on('window-all-closed', () => { app.quit(); });
 app.whenReady().then(() => syncMcp().catch(require('./logger').quiet('mcp', 'sync MCP servers at start')));
-app.whenReady().then(() => setTimeout(() => { scheduler.start(); stayAwake.start(); }, 5000));
+app.whenReady().then(() => setTimeout(() => { scheduler.start(); stayAwake.start(); if (store.getSettings().phonePage === true) phonePage.start().catch((e) => require('./logger').warn('phone', e.message)); }, 5000));
 // Checkpoint contents no session refers to any more (deleted sessions, rewound turns).
 app.whenReady().then(() => setTimeout(() => { try { store.gcBlobs(); } catch (e) { console.error('Checkpoint cleanup failed:', e); } }, 60_000).unref?.());
 // Night-Shift Dream Mode: when a project is open and no agent is busy, consolidate lessons/contracts every 6h.

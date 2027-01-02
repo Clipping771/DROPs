@@ -14,6 +14,7 @@ function registerFeatureIpc({ handle, store, getCurrentProject, pickFolder }) {
   handle('plugins:install', (sourceDir, opts = {}) => require('./plugins').installPlugin(sourceDir, { dataDir: store.getDataDir(), store, approve: opts?.approve === true, expectedDigest: opts?.expectedDigest }));
   handle('plugins:update', (name, opts = {}) => require('./plugins').updatePlugin(name, { dataDir: store.getDataDir(), store, approve: opts?.approve === true, expectedDigest: opts?.expectedDigest }));
   handle('plugins:remove', (name) => require('./plugins').removePlugin(name, { dataDir: store.getDataDir(), store }));
+  handle('voice:speak', (text) => require('./speak').speakAloud(String(text || '').slice(0, 40_000)));
   handle('voice:transcribe', async (payload = {}) => {
     const media = require('./media');
     const buf = Buffer.from(String(payload.base64 || ''), 'base64');

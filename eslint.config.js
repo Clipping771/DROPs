@@ -25,7 +25,7 @@ const rendererGlobals = (() => {
 module.exports = [
   { ignores: ['node_modules/**', '.claude/worktrees/**', 'dist/**', 'bench/tasks/**', 'bench/results/**', 'evals/tasks/**', 'evals/results/**', 'tests/fixtures/**', 'src/renderer/*.bundle.js', 'src/web3d/scene3d.js'] },
   js.configs.recommended,
-  { files: ['src/web3d/*.mjs'], languageOptions: { globals: globals.browser } },
+  { files: ['src/web3d/*.mjs', 'src/phone/phone.js'], languageOptions: { globals: globals.browser } },
   {
     files: ['**/*.js'],
     languageOptions: { ecmaVersion: 2024, sourceType: 'commonjs', globals: { ...globals.node } },

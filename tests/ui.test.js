@@ -5268,6 +5268,27 @@ test('read aloud: speaker button speaks Bangla or English answers and toggles st
   assert.ok(res.cancelled >= 2);
 });
 
+test('a Bangla answer without a Bangla voice comes from the free voice, and a spoken order is answered aloud', async () => {
+  await app.evaluate(({ ipcMain }) => { globalThis.askedToSay = []; ipcMain.removeHandler('voice:speak'); ipcMain.handle('voice:speak', (_e, text) => { globalThis.askedToSay.push(text); return { ok: true, base64: 'UklGRg==', mimeType: 'audio/wav' }; }); });
+  await playedChat('ui-aloud');
+  const res = await win.evaluate(async () => {
+    const synth = Object.getOwnPropertyDescriptor(window, 'speechSynthesis'), RealAudio = window.Audio, spoken = [], played = [];
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { getVoices: () => [], speak: (u) => spoken.push(u.text), cancel() {} } });
+    window.Audio = function FakeAudio(src) { const a = { src, play: () => { played.push(src.slice(0, 5)); return Promise.resolve(); }, pause() { a.paused = true; } }; played.last = a; return a; };
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), v = currentView();
+    try {
+      const b = responseFooter(v, -1, ['কাজ শেষ হয়েছে।']).querySelector('.speak-btn'); b.click(); await wait(300);
+      const during = b.classList.contains('speaking'); b.click(); const stopped = played.last.paused === true && !b.classList.contains('speaking');
+      const c = responseFooter(v, -1, ['আবার শেষ।']).querySelector('.speak-btn'); c.click(); await wait(300); played.last.onended(); const ended = !c.classList.contains('speaking');
+      const turn = async (asked) => { v.spokenOrder = asked; v.turnAnswerElements = []; v.turnStartCost = 0; const el = document.createElement('div'); el.className = 'md chat-answer'; el.textContent = 'Done and checked.'; v.turnAnswerElements.push(el); onEvent({ type: 'done', sessionId: v.id }); await wait(100); return spoken.length; };
+      return { during, stopped, ended, played: played.length, typed: await turn(false), said: await turn(true), after: await turn(v.spokenOrder) };
+    } finally { if (synth) Object.defineProperty(window, 'speechSynthesis', synth); else delete window.speechSynthesis; window.Audio = RealAudio; }
+  });
+  await endPlayed();
+  assert.deepEqual(res, { during: true, stopped: true, ended: true, played: 2, typed: 0, said: 1, after: 1 });
+  assert.deepEqual(await app.evaluate(() => globalThis.askedToSay), ['কাজ শেষ হয়েছে।', 'আবার শেষ।']);
+});
+
 test('titlebar is draggable and narrow 640px chat+stage layout stays responsive without horizontal overflow', async () => {
   await resizeWindow(640, 700);
   const metrics = await win.evaluate(() => {
@@ -5632,6 +5653,18 @@ test('Settings: a wrong entry in a folded part is shown, and what belongs to a s
   assert.equal(await win.textContent('#setDirty'), '');
   await win.keyboard.press('Escape');
   await win.waitForSelector('.settings-page', { state: 'detached' });
+});
+
+test('Settings: DROPs from the phone is off until it is switched on, shows its code, lists and removes a phone', async () => {
+  await win.evaluate(() => Panels.openSettings()); const sw = win.locator('#phoneSwitch'), add = win.locator('#phoneAdd'); await sw.waitFor(); await sw.scrollIntoViewIfNeeded();
+  assert.equal((await win.evaluate(() => window.drops.phonePage())).on, false, 'nobody listens before the user wants it'); assert.equal(await add.isVisible(), false);
+  await sw.click(); await win.waitForFunction(async () => (await window.drops.phonePage()).on || document.querySelector('#phonePageSay').textContent.length > 5, null, { timeout: 10_000 });
+  const state = await win.evaluate(() => window.drops.phonePage());
+  if (state.on && state.addresses.length) { // a CI computer may have no network of its own
+    await add.click(); await win.locator('#phoneJoin img').waitFor(); const url = (await win.evaluate(() => window.drops.phoneJoin())).url; assert.match(url, /^http:\/\/[\d.]+:\d+\/#p=/); assert.equal((await fetch(url.split('#')[0])).status, 200);
+  }
+  await sw.click(); await win.waitForFunction(async () => !(await window.drops.phonePage()).on, null, { timeout: 5000 }); assert.equal(await win.evaluate(() => S.settings.phonePage === true), false); assert.equal(await win.locator('#phoneJoin').isVisible(), false);
+  await win.locator('#closeSettingsTop').click();
 });
 
 test('Settings: the phone address is saved, a wrong one is refused in words, and Test says what happened', async () => {

@@ -269,3 +269,11 @@ The state of each ability with its evidence is in `docs/abilities.md`. Found and
 - The older game after one Agnes run with the town kit, played from outside: walked 18.5 m in 3 s, drove 104 m in 4 s, 47 of 52 cars moving, 53 frames a second. Still weak: the player shows through the roof of the car, player and cars are still plain boxes, the map covers money and time. A second run for these ended at the daily limit of the free model.
 - Tests: 1,421 passed, 2 failed, 5 skipped with two halves, a game run and speech models at the same time; both failures were time limits and passed alone. Computer tool 9 of 9 with the real mouse.
 - Weak: the recipes were tried by hand, only video, the town kit and the 3D game were used by a model in DROPs. No comparison with a simple loop.
+
+### From the phone, faster on the screen, Linux (branch `feat/phone-control`, 2027-01-02)
+
+- **DROPs from the phone:** a page in the same Wi-Fi or Tailscale, off until switched on. A phone joins by a code that works once and for five minutes; every message is sealed and counted; only private addresses are answered. Tried against a real window with a phone-sized browser and a made-up model. Open: no real phone yet, and in the first of eight runs an answer did not come (cause not known).
+- **A click on the screen took 0.65 s, mostly waiting, and told nothing about its result**, so a model had to ask again. Windows was asked for the name of the program a dozen times at 25 ms each. Now 0.38 s, and the answer names the controls that changed.
+- **The Linux part of the computer tool was a draft nobody could reach** (the mouse was always at 0,0). It is a whole helper now with the same rules, tried on X11 only.
+- **A running person of rig.py bent the elbows by 47 degrees instead of 75 and floated 20 cm.** All movements go through one language of poses now, which a model can write from words.
+- New recipes: face-expressions, admin-panel, api-test. Nothing of this was used by a small model yet: UNVERIFIED that it makes one better.

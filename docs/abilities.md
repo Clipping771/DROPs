@@ -7,10 +7,16 @@ An ability is a recipe in `src/abilities/<name>.md`: what to take, the steps, th
 | Ability | Recipe | Tried (2027-01-02) | By DROPs |
 |---|---|---|---|
 | watch a video, hear sound (YouTube, page, file) | watch-video | a 20 minute film: all words and 24 pictures in 12 s; an mp4 with three spoken sentences: all right | yes, Agnes: ten points with the right times |
-| work on the screen of the computer | tool `computer` | a real Windows program opened, read, clicked and filled, also with the real mouse: 9 of 9 tests | not yet |
-| speak to DROPs, also in Bangla | microphone button | a recorded order through the microphone of a real window: right, 30 to 35 s, no key | |
+| work on the screen of the computer | tool `computer` | a real Windows program opened, read, clicked and filled, also with the real mouse; a click 0.38 s instead of 0.65, and it tells what it changed | not yet |
+| the same on Linux (X11) | tool `computer` | a GTK program on Debian 12 with Openbox, 3 of 3: controls by name, mouse, Bangla typed, password and Delete refused, Esc and a moved mouse stop it, 0.16 s a click | not yet; no real desktop such as GNOME, no Wayland (it says so), Mac not at all |
+| talk with DROPs, also in Bangla | microphone button, read-aloud button | a recorded order through the microphone of a real window: right, 30 to 35 s, no key. Answers aloud in Bangla with a free voice on this computer, 4 to 8 s; its words, heard by DROPs again, were all right. A spoken order is answered aloud (window test); not tried by a person in a whole conversation | |
+| movement from words | recipe rig-and-animate, moves.json for rig.py | wave, jump, sit and the three ready ones measured and seen: joints in their limits, lowest point on the ground within 1 mm; running bent the elbow 47 instead of 83 degrees and floated 20 cm before | one test figure only; not by a small model yet |
+| face: feelings, blink, speaking mouth | recipe face-expressions, face.py | 13 expressions on the test figure, seen in a three.js page together with waving | a drawn face for plain heads only |
+| admin panel | recipe admin-panel, tested panel without packages | 401, 403, 400, 404, form token, log, search, script as a name | |
+| test an API against its description | recipe api-test (Schemathesis) | two planted faults found, 123 cases of the right server pass | |
+| use DROPs from the phone | Settings, General | a phone-sized browser against a real window with a made-up model: join by code, new chat, question, refused permission, stop, removal; 7 of 8 whole runs right, in the first one no answer came in 20 s (cause not known); no real phone yet. Off until switched on | |
 | message during work is read at the next step | - | window test, failed before | |
-| 3D game in the browser: walk, drive, traffic, enemies, missions, saving, sound, gamepad | game-3d-browser | numbers of the kit, a small game at 60 frames a second | partly: walking, driving and traffic work, 53 frames a second |
+| 3D game in the browser: walk, drive, traffic, enemies, missions, saving, sound, gamepad | game-3d-browser | numbers of the kit, a simulated gamepad (sticks, triggers, buttons, shaking), a small game at 60 frames a second | partly: walking, driving and traffic work, 53 frames a second |
 | town with houses, cars, people, night | town kit | pictures at day, evening and night | yes, Agnes built it into an older game |
 | 2D game | game-2d | map, jump and coins, played by a script | |
 | game for several players | multiplayer-game | two players; one that cheats is held | |
@@ -32,17 +38,17 @@ An ability is a recipe in `src/abilities/<name>.md`: what to take, the steps, th
 | large tables and charts | big-data-and-charts | 20 million rows in seconds | |
 | train a model | train-a-model | handwritten digits 97.6 % | |
 | chatbot over own documents | ask-own-documents | a Bangla question finds the English sentence | |
-| Arduino and ESP32 | arduino | compiled for Uno; no board here | |
-| WordPress plugin | wordpress | a plugin of our own shows its text in a real WordPress; the Shopify part was not tried | |
-| VR room | vr-and-ar | simulated Quest 3: entered, took a box, moved it, let it go; no real headset, AR not tried | |
+| Arduino and ESP32 | arduino | compiled for Uno and run in a simulator: LED, analog input, serial text and a button press; without the press nothing happens; no real board, ESP32 only as a recipe | |
+| WordPress plugin, Shopify theme | wordpress | a plugin of our own shows its text in a real WordPress; the theme check of Shopify found all three planted faults without an account; no real shop | |
+| VR and AR | vr-and-ar | simulated Quest 3: entered, took a box, moved it, let it go; AR: a thing put on the floor where the hand points; no real headset or phone | |
 | mail from a program | send-email | one mail with a Bangla subject arrives in the test mailbox | |
 | Lottie animation | lottie-animation | a tick that draws itself, three moments looked at | |
-| database work | database-work | SQLite: change, count, take back, index instead of scan; PostgreSQL, MySQL, MongoDB not tried | |
+| database work | database-work | SQLite, and PostgreSQL 17, MySQL 8.4, MongoDB 8 with 200,000 rows: safe change, a wrong one taken back (not MongoDB), slow query 27 to 0.05 ms, 73 to 0.1 ms, 173 to 2 ms, backup read back | |
 | music and sounds | music-and-sounds | 20 s loop, peak 0.89, no step at the seam; nobody has listened to it yet | |
 | put online | put-it-online | container healthy, not root, ends cleanly on this computer; no host was used (needs an account) | |
 | errors of a live site | errors-of-a-live-site | a minified error led to the right file and line; Sentry not tried (needs a token) | |
 | Roblox | roblox-game | place file built, rules tested with Lune; not played in Roblox | |
 | Figma | figma-design | not tried (needs a token), written from its documents | |
 
-Not there yet: Unreal, face expressions, movement from words, songs with voices, work while the computer is off. The phone only gets a message when a task ends; DROPs cannot be steered from it.
+Not there yet: Unreal, songs with voices, work while the computer is off.
 Needs something that only the owner has: a Mac (iPhone apps), store accounts, a merchant account, a certificate, a board for electronics.

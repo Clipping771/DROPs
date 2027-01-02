@@ -462,6 +462,10 @@ function onEvent(ev) {
       if (cur) Panels.renderStatus();
       break;
     }
+    case 'user-elsewhere': // written on the phone: the window shows it like a message of its own
+      appendUser(v, ev.text, null);
+      if (cur) autoScroll(v);
+      break;
     case 'session-title':
       v.data.title = ev.title;
       if (cur) $('#sessionTitle').textContent = chatName(ev.title);
@@ -1184,6 +1188,9 @@ function onEvent(ev) {
           f.appendChild(review);
         }
         place(v, responseFooter(v, lastTurn, responseParts, f, v.turnSources, v.activity));
+        // An order that was spoken gets a spoken answer; the same button ends it.
+        if (v.spokenOrder && cur && !ev.aborted) f.querySelector('.speak-btn')?.click();
+        v.spokenOrder = false;
         if (cur) announceChat(ev.aborted ? 'Task stopped.' : v.lastError ? 'The response ended with an error.' : 'DROPs responded.');
         // The next-step box goes last, after the answer and its footer (skip when stopped by user).
         if (ev.aborted && v.taskCard) { v.taskCard.remove(); v.taskCard = null; }
@@ -1244,6 +1251,52 @@ function writtenText(md) {
   return paint?.buffer ?? paint?.text ?? renderedMarkdown.get(md) ?? (body && renderedMarkdown.get(body)) ?? md.textContent ?? '';
 }
 
+let quietNow = null; // ends what is being read aloud
+
+/** Reads an answer aloud, or ends it when this button is already reading. */
+function readAloud(button, written) {
+  const same = button.classList.contains('speaking');
+  quietNow?.();
+  if (same) return;
+  const look = (on) => {
+    button.classList.toggle('speaking', on);
+    button.innerHTML = icon(on ? 'square' : 'volume', 'xs');
+    button.setAttribute('aria-label', on ? 'Stop reading aloud' : 'Read response aloud');
+  };
+  const synth = window.speechSynthesis;
+  let sound = null, url = '', over = false;
+  const end = () => {
+    if (over) return;
+    over = true; quietNow = null;
+    synth?.cancel(); sound?.pause();
+    if (url) URL.revokeObjectURL(url);
+    look(false);
+  };
+  const text = written.replace(/```[\s\S]*?```/g, ' code block ').replace(/`([^`]+)`/g, '$1').trim();
+  const isBangla = (text.match(/[\u0980-\u09FF]/g) || []).length * 2 > (text.match(/[a-z]/gi) || []).length;
+  const lang = isBangla ? 'bn' : 'en';
+  const voice = (synth?.getVoices?.() || []).find((vo) => vo.lang?.toLowerCase().startsWith(lang));
+  quietNow = end; look(true);
+  // Without a Bangla voice the system says nothing and reports that it has finished.
+  if (isBangla && !voice) {
+    api.speakAloud(written).then((got) => {
+      if (over) return;
+      if (!got?.ok) { end(); toast(got?.error || 'This answer could not be read aloud.'); return; }
+      url = URL.createObjectURL(new Blob([Uint8Array.from(atob(got.base64), (c) => c.charCodeAt(0))], { type: got.mimeType }));
+      sound = new Audio(url); sound.onended = end; sound.onerror = end;
+      return sound.play();
+    }).catch((error) => { if (!over) { end(); toast(error?.message || 'This answer could not be read aloud.'); } });
+    return;
+  }
+  if (!synth || typeof SpeechSynthesisUtterance === 'undefined') { end(); toast('Read aloud is not supported on this system.'); return; }
+  synth.cancel();
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = isBangla ? 'bn-BD' : 'en-US';
+  if (voice) utter.voice = voice;
+  utter.onend = end; utter.onerror = end;
+  synth.speak(utter);
+}
+
 function responseFooter(v, turnIndex, parts, footer = h('div', 'turn-footer'), sources = [], steps = []) {
   const links = h('ul', 'chat-source-links');
   const seen = new Set();
@@ -1274,44 +1327,7 @@ function responseFooter(v, turnIndex, parts, footer = h('div', 'turn-footer'), s
     speak.type = 'button'; speak.title = 'Read response aloud';
     speak.setAttribute('aria-label', 'Read response aloud');
     speak.innerHTML = icon('volume', 'xs');
-    speak.onclick = () => {
-      const synth = window.speechSynthesis;
-      if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
-        toast('Read aloud is not supported on this system.');
-        return;
-      }
-      if (speak.classList.contains('speaking')) {
-        synth.cancel();
-        speak.classList.remove('speaking');
-        speak.innerHTML = icon('volume', 'xs');
-        speak.setAttribute('aria-label', 'Read response aloud');
-        return;
-      }
-      synth.cancel();
-      document.querySelectorAll('.speak-btn.speaking').forEach((b) => {
-        b.classList.remove('speaking');
-        b.innerHTML = icon('volume', 'xs');
-        b.setAttribute('aria-label', 'Read response aloud');
-      });
-      const text = parts.join('\n\n').replace(/```[\s\S]*?```/g, ' code block ').replace(/`([^`]+)`/g, '$1').trim();
-      const utter = new SpeechSynthesisUtterance(text);
-      const isBangla = /[\u0980-\u09FF]/.test(text);
-      utter.lang = isBangla ? 'bn-BD' : (S.settings?.uiLanguage === 'bn' ? 'bn-BD' : 'en-US');
-      const voices = synth.getVoices?.() || [];
-      const match = voices.find((vo) => vo.lang?.toLowerCase().startsWith(isBangla ? 'bn' : 'en'));
-      if (match) utter.voice = match;
-      speak.classList.add('speaking');
-      speak.innerHTML = icon('square', 'xs');
-      speak.setAttribute('aria-label', 'Stop reading aloud');
-      const done = () => {
-        speak.classList.remove('speaking');
-        speak.innerHTML = icon('volume', 'xs');
-        speak.setAttribute('aria-label', 'Read response aloud');
-      };
-      utter.onend = done;
-      utter.onerror = done;
-      synth.speak(utter);
-    };
+    speak.onclick = () => readAloud(speak, parts.join('\n\n'));
     footer.appendChild(speak);
   }
   if (turnIndex >= 0) {

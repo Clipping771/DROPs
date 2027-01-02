@@ -367,7 +367,7 @@ async function init() {
   api.mcpStatus().then((st) => { S.mcp = st; }).catch(() => {});
 
   const t = $('#input');
-  t.addEventListener('input', () => { autosize(); updateComposer(); checkPop(); });
+  t.addEventListener('input', () => { if (!t.value) delete t.dataset.spoken; autosize(); updateComposer(); checkPop(); });
   $('#queueMessageBtn').onclick = () => send('queue');
   $('#steerMessageBtn').onclick = () => send('steer');
   t.addEventListener('keydown', (e) => {
@@ -445,6 +445,7 @@ async function init() {
       const inp = $('#input');
       inp.value = (inp.value ? inp.value + ' ' : '') + txt;
       inp.dispatchEvent(new Event('input'));
+      inp.dataset.spoken = '1';
       updateComposer();
     };
     const startLocalRecorder = async () => {

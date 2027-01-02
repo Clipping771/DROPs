@@ -138,6 +138,21 @@ test('computer use: several steps in one call pass the same checks, stop at the 
   } finally { if (pid) kill(pid); d.close(); }
 });
 
+// Every click was followed by a fixed wait and then by a second call of the model, only to see what the click had done.
+test('computer use: a click answers quickly and says what it changed, and the numbers of the last read stay right', { skip: !WIN, timeout: 240_000 }, async (t) => {
+  const exe = buildApp(), { d } = desk({ action: true }); let pid;
+  try {
+    await d.act({ action: 'open', app: exe }); pid = d.target.pid;
+    const blind = await d.act({ action: 'click', target: 'Add' }).catch((e) => { if (!process.env.CI && /no window in front/i.test(e.message)) return null; throw e; }); if (!blind) return t.skip('Windows session has no active foreground desktop');
+    assert.doesNotMatch(blind.text, /Count: 1/, 'nothing was read yet: nothing to compare with');
+    const read = (await d.act({ action: 'read' })).text, add = Number(/\[(\d+)\] Button "Add"/.exec(read)[1]), times = [];
+    for (let i = 2; i < 7; i++) { const at = performance.now(), r = await d.act({ action: 'click', element: add }); times.push(performance.now() - at); assert.match(r.text, new RegExp(`Now: \\[\\d+\\] Text "Count: ${i}"`)); assert.doesNotMatch(r.text, /Delete all/, 'only what is new'); }
+    times.sort((a, b) => a - b); assert.ok(times[2] < (process.env.CI ? 1500 : 600), `a click took ${Math.round(times[2])} ms`);
+    const many = await d.act({ action: 'steps', steps: [{ action: 'click', element: add }, { action: 'type', target: 'Note', text: 'hi' }, { action: 'click', element: add }] }); assert.equal(many.text.split('Now:').length, 2, 'once, after the last step'); assert.match(many.text, /Count: 8 · hi/);
+    assert.match((await d.act({ action: 'click', target: 'Delete all' })).text, /Now: \[\d+\] Text "Deleted"/);
+  } finally { if (pid) kill(pid); d.close(); }
+});
+
 test('computer use: the user can say no to an app', { skip: !WIN, timeout: 120_000 }, async () => {
   const exe = buildApp();
   const { d } = desk({ app: false });

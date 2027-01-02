@@ -146,7 +146,13 @@ public static class DropsDesk {
         r["hash"] = Hash(bmp); bmp.Dispose();
         break;
       }
-      case "tree": r["text"] = Tree(H(q), I(q, "max", 400)); r["count"] = nodes.Count; break;
+      case "tree": {
+        // "peek" looks without giving new numbers: the ones the model holds must go on meaning the same controls.
+        var held = nodes; var heldWindow = nodesWindow;
+        r["text"] = Tree(H(q), I(q, "max", 400)); r["count"] = nodes.Count;
+        if (I(q, "peek", 0) == 1) { nodes = held; nodesWindow = heldWindow; }
+        break;
+      }
       case "find": r["matches"] = Find(H(q), S(q, "name")); break;
       case "element": r["element"] = Describe(Node(I(q, "n", -1))); break;
       case "at": {
@@ -241,11 +247,31 @@ public static class DropsDesk {
   // ---------- windows ----------
   static string Title(IntPtr h) { var sb = new StringBuilder(512); GetWindowText(h, sb, 512); return sb.ToString(); }
   static uint Pid(IntPtr h) { uint pid; GetWindowThreadProcessId(h, out pid); return pid; }
-  static string PName(uint pid) { try { return Process.GetProcessById((int)pid).ProcessName; } catch { return ""; } }
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr p, out long born, out long ended, out long kernel, out long user);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  class Who { public long Born; public string Name, Original; }
+  static readonly Dictionary<uint, Who> known = new Dictionary<uint, Who>();
+  /** When the program was started, 0 when Windows does not tell. A number that is used again belongs to another start. */
+  static long Born(uint pid) {
+    IntPtr p = OpenProcess(0x1000, false, pid); if (p == IntPtr.Zero) return 0;
+    try { long born, x; return GetProcessTimes(p, out born, out x, out x, out x) ? born : 0; } finally { CloseHandle(p); }
+  }
+  /** Name and original file name of a program. Asking Windows takes 25 ms, and one click asks a dozen times. */
+  static Who Ask(uint pid) {
+    long born = Born(pid); Who w;
+    if (born != 0 && known.TryGetValue(pid, out w) && w.Born == born) return w;
+    w = new Who { Born = born, Name = ReadName(pid), Original = ReadOriginal(pid) };
+    if (born != 0 && w.Name.Length > 0 && w.Original.Length > 0) { if (known.Count > 200) known.Clear(); known[pid] = w; } else known.Remove(pid);
+    return w;
+  }
+  static string PName(uint pid) { return Ask(pid).Name; }
+  static string OriginalProcessName(uint pid) { return Ask(pid).Original; }
+  static string ReadName(uint pid) { try { return Process.GetProcessById((int)pid).ProcessName; } catch { return ""; } }
   static string OriginalImageName(string file) {
     try { return Path.GetFileName(FileVersionInfo.GetVersionInfo(file).OriginalFilename) ?? ""; } catch { return ""; }
   }
-  static string OriginalProcessName(uint pid) {
+  static string ReadOriginal(uint pid) {
     try {
       using (var process = Process.GetProcessById((int)pid)) {
         return OriginalImageName(process.MainModule.FileName);

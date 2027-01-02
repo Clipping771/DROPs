@@ -1,0 +1,25 @@
+'use strict';
+// Computer use on Linux: a real GTK program in a real X11 desktop. Where there is none (CI without these packages, Windows), the test says so and is skipped.
+// By hand, on any Linux with X11: node --test tests/desktop-linux.test.js
+const { test } = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { execFileSync } = require('node:child_process');
+const { Desktop } = require('../src/main/desktop');
+const ready = () => { if (process.platform !== 'linux' || !process.env.DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland') return false; try { execFileSync('/usr/bin/python3', ['-c', "import gi; gi.require_version('Atspi','2.0'); gi.require_version('GdkX11','3.0'); from gi.repository import Atspi, GdkX11"], { stdio: 'ignore' }); execFileSync('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK'], { stdio: 'ignore' }); return true; } catch { return false; } };
+
+test('computer use on Linux: open, read, click, type in any language, mouse, pictures, and the same rules', { skip: !ready() && 'needs Linux with X11, a window manager, python3-gi and AT-SPI', timeout: 120_000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-desk-')), app = path.join(dir, 'dropsdesktest'), asked = [], resumes = [], frames = []; fs.copyFileSync(path.join(__dirname, 'fixtures', 'desk-app.py'), app); fs.chmodSync(app, 0o755);
+  const d = new Desktop({ gate: { approveApp: async (p) => { asked.push(p); return true; }, approveAction: async (w) => { asked.push(w); return false; }, resume: async (r) => { resumes.push(r); return false; } }, onFrame: (f) => frames.push(f) });
+  t.after(() => { try { process.kill(d.target.pid); } catch { /* closed */ } d.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  assert.match((await d.act({ action: 'open', app })).text, /Opened dropsdesktest: "DROPs Desk Test"/); assert.deepEqual(asked, [app]);
+  const read = (await d.act({ action: 'read' })).text; for (const want of [/Edit "Note"/, /Edit "Password" \(password field: DROPs never types here\)/, /Text "Count: 0"/, /Button "Add"/]) assert.match(read, want);
+  assert.match((await d.act({ action: 'click', target: 'Add' })).text, /Clicked Button "Add" \(invoke, without moving the mouse\)\. The window changed\..* Now: \[\d+\] Text "Count: 1"/);
+  await d.act({ action: 'type', target: 'Note', text: 'hello' }); assert.match((await d.act({ action: 'click', target: 'Add' })).text, /Count: 2 · hello/);
+  // Real mouse and keys: the place out of the screenshot, letters of this keyboard and of others.
+  const shot = await d.act({ action: 'screenshot' }), px = (await d.h.call('find', { hwnd: d.target.hwnd, name: 'Note' })).matches[0].rect, s = d.lastShot, at = (r) => ({ x: Math.round(((r[0] + r[2]) / 2 - s.rect[0]) * s.scale), y: Math.round(((r[1] + r[3]) / 2 - s.rect[1]) * s.scale) }); assert.ok(shot.images[0].source.data.length > 1000);
+  await d.act({ action: 'click', ...at(px) }); await d.act({ action: 'key', keys: 'ctrl+a' }); await d.act({ action: 'type', text: 'Ab9 {x}@é আমি ভালো ✓' }); assert.match((await d.act({ action: 'key', keys: 'enter' })).text + (await d.act({ action: 'read' })).text, /Text "Sent Ab9 \{x\}@é আমি ভালো ✓"/);
+  await assert.rejects(d.act({ action: 'type', target: 'Password', text: 'secret' }), /password field/); const pass = (await d.h.call('find', { hwnd: d.target.hwnd, name: 'Password' })).matches[0].rect; await d.act({ action: 'click', ...at(pass) }); await assert.rejects(d.act({ action: 'type', text: 'secret' }), /password field/);
+  await assert.rejects(d.act({ action: 'click', target: 'Delete all' }), /did not allow clicking "Delete all"/); const gone = (await d.h.call('find', { hwnd: d.target.hwnd, name: 'Delete all' })).matches[0].rect; await assert.rejects(d.act({ action: 'click', ...at(gone) }), /did not allow clicking/); assert.doesNotMatch((await d.act({ action: 'read' })).text, /Deleted/);
+  fs.symlinkSync('/usr/bin/xterm', path.join(dir, 'notes')); for (const bad of ['xterm', 'gnome-terminal', 'nautilus', path.join(dir, 'notes')]) await assert.rejects(d.act({ action: 'open', app: bad }), /system or security program/, bad);
+  // The user takes the mouse, or presses Esc: DROPs stops.
+  await d.act({ action: 'click', ...at(px) }); const own = new Desktop({ gate: {}, onFrame() {} }); t.after(() => own.close()); await own.h.call('click', { x: 5, y: 5 }); await d.h.call('focus', { hwnd: d.target.hwnd }); await assert.rejects(d.act({ action: 'type', text: 'x' }), /user moved the mouse/); await own.h.call('keys', { keys: 'esc' }); await new Promise((r) => setTimeout(r, 100)); await assert.rejects(d.act({ action: 'type', text: 'x' }), /pressed Esc/); assert.deepEqual(resumes, ['You moved the mouse.', 'You pressed Esc.']);
+  const times = []; for (let i = 0; i < 5; i++) { const from = performance.now(); await d.act({ action: 'click', target: 'Add' }); times.push(Math.round(performance.now() - from)); } console.log(`# a click takes ${times.join(', ')} ms`); assert.ok(frames.length > 3);
+});

@@ -23,9 +23,13 @@ const BLOCKED = new Set([
   'explorer', 'taskmgr', 'regedit', 'mmc', 'cmd', 'powershell', 'powershell_ise', 'pwsh', 'windowsterminal', 'wt', 'conhost', 'openconsole',
   'systemsettings', 'control', 'consent', 'credentialuibroker', 'logonui', 'lockapp', 'securityhealthui', 'securityhealthsystray', 'msiexec',
   'secpol', 'gpedit', 'compmgmt', 'diskmgmt', 'services', 'useraccountcontrolsettings', 'shellexperiencehost', 'startmenuexperiencehost', 'searchhost',
+  // Linux: the same kinds of programs.
+  'gnome-terminal', 'gnome-terminal-server', 'x-terminal-emulator', 'kgx', 'ptyxis', 'konsole', 'xterm', 'uxterm', 'urxvt', 'rxvt', 'xfce4-terminal', 'mate-terminal', 'lxterminal', 'qterminal', 'kitty', 'alacritty', 'foot', 'wezterm', 'wezterm-gui', 'ghostty', 'tilix', 'terminator', 'guake', 'yakuake',
+  'nautilus', 'dolphin', 'thunar', 'nemo', 'caja', 'pcmanfm', 'pcmanfm-qt', 'gnome-shell', 'plasmashell', 'cinnamon', 'xfdesktop', 'xfce4-panel', 'gnome-control-center', 'cinnamon-settings', 'xfce4-settings-manager', 'gnome-system-monitor', 'plasma-systemmonitor', 'ksysguard', 'gnome-disks', 'gparted', 'dconf-editor',
+  'polkit-gnome-authentication-agent-1', 'polkit-kde-authentication-agent-1', 'pkexec', 'gksu', 'gcr-prompter', 'seahorse', 'kwalletd5', 'kwalletd6', 'kwalletmanager', 'synaptic', 'synaptic-pkexec', 'software-properties-gtk',
   '1password', 'bitwarden', 'keepass', 'keepassxc', 'lastpass', 'dashlane', 'nordpass', 'roboform', 'enpass', 'proton pass', 'authy',
 ]);
-const BROWSERS = new Set(['chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'arc', 'iexplore']);
+const BROWSERS = new Set(['google-chrome', 'chromium', 'chromium-browser', 'firefox-bin', 'firefox-esr', 'epiphany', 'chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'arc', 'iexplore']);
 // Clicking these asks the user first, even in full auto.
 const DANGER_RE = /\b(delete|remove|erase|wipe|trash|discard|send|submit|pay|purchase|buy|order|checkout|check out|confirm|transfer|withdraw|uninstall|format|reset|sign out|log ?out|publish|post|share|overwrite|replace all|empty)\b/i;
 const MAX_INPUTS = 120;
@@ -120,21 +124,19 @@ class Helper {
   }
   start() {
     if (this.ready) return this.ready;
-    if (process.platform !== 'win32') {
-      if (process.platform !== 'darwin' && process.platform !== 'linux') {
+    if (process.platform !== 'win32' && process.platform !== 'linux') {
+      if (process.platform !== 'darwin') {
         return Promise.reject(new Error(`Computer use is not supported on platform: ${process.platform}`));
       }
       this.ready = Promise.resolve();
       return this.ready;
     }
-    const artifacts = Helper.prepareArtifacts();
-    const { dll, shaFile, cs } = artifacts;
-    const script = Helper.buildPowerShellScript(artifacts);
-    const enc = Buffer.from(script, 'utf16le').toString('base64');
+    const linux = process.platform === 'linux', artifacts = linux ? null : Helper.prepareArtifacts(), { dll = '', shaFile = '', cs = '' } = artifacts || {};
     const shell = require('./shell');
-    this.proc = shell.withCapturedStdio((stdio) => spawn('powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
-      { windowsHide: true, env: shell.scrubEnv(), stdio }));
+    // Python cannot look into the packed app, so it gets the program itself and not its path.
+    const [cmd, argv] = linux ? ['/usr/bin/python3', ['-I', '-c', fs.readFileSync(path.join(__dirname, 'desktop-linux.py'), 'utf8')]]
+      : ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(Helper.buildPowerShellScript(artifacts), 'utf16le').toString('base64')]];
+    this.proc = shell.withCapturedStdio((stdio) => spawn(cmd, argv, { windowsHide: true, env: shell.scrubEnv(), stdio }));
     let err = '';
     this.proc.stderr.on('data', (d) => { if (err.length < 8192) err += String(d).slice(0, 8192 - err.length); });
     this.ready = /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
@@ -150,6 +152,7 @@ class Helper {
         } catch { /* ignore */ }
         resolve();
       };
+      this.proc.on('error', (e) => { clearTimeout(t); this.proc = null; this.ready = null; reject(new Error(`The desktop helper did not start: ${e.message}`)); });
       this.proc.on('exit', (code) => {
         clearTimeout(t);
         const e = new Error(`The desktop helper stopped (${code}). ${err.trim().split('\n').slice(0, 3).join(' ')}`.trim());
@@ -173,7 +176,7 @@ class Helper {
   }
   async call(op, args = {}, timeout = 30_000) {
     await this.start();
-    if (process.platform !== 'win32') return this.unixCall(op, args, timeout);
+    if (process.platform === 'darwin') return this.unixCall(op, args, timeout);
     if (!this.proc || this.proc.exitCode !== null || this.proc.killed) {
       throw new Error('The desktop helper is not running.');
     }
@@ -185,7 +188,7 @@ class Helper {
     });
   }
 
-  /** Cross-platform macOS (osascript/screencapture) & Linux (xdotool/scrot) backend for Desktop helper ops. */
+  /** macOS: a draft that was never tried on a Mac. Nobody can reach it, the agent says no there. */
   async unixCall(op, args = {}, timeout = 30_000) {
     const plat = process.platform;
     const runCmd = (cmd, argv) => execFileAsync(cmd, argv, { timeout }).then((r) => String(r.stdout || '').trim());
@@ -225,44 +228,7 @@ class Helper {
       }
       throw new Error(`Desktop op "${op}" requires accessibility permissions or is not supported on macOS.`);
     }
-    // Linux (X11 via xdotool / scrot)
-    if (op === 'windows') {
-      const ids = (await runCmd('xdotool', ['search', '--onlyvisible', '--name', '.*']).catch(() => '')).split(/\s+/).filter(Boolean).slice(0, 30);
-      const windows = [];
-      for (const id of ids) {
-        const title = await runCmd('xdotool', ['getwindowname', id]).catch(() => '');
-        const pid = Number(await runCmd('xdotool', ['getwindowpid', id]).catch(() => 0)) || 0;
-        let proc = '';
-        if (pid) { try { proc = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch { /* ignore */ } }
-        if (title) windows.push({ hwnd: Number(id), pid, process: proc || title.split(' ')[0], title, rect: [0, 0, 1280, 800] });
-      }
-      return { ok: true, windows };
-    }
-    if (op === 'state') {
-      const id = await runCmd('xdotool', ['getactivewindow']).catch(() => '');
-      const title = id ? await runCmd('xdotool', ['getwindowname', id]).catch(() => '') : '';
-      const pid = id ? Number(await runCmd('xdotool', ['getwindowpid', id]).catch(() => 0)) || 0 : 0;
-      return { ok: true, esc: false, cursor: [0, 0], foreground: id ? { hwnd: Number(id), pid, process: title.split(' ')[0] || 'x11', title } : null };
-    }
-    if (op === 'focus') {
-      if (args.hwnd) await runCmd('xdotool', ['windowactivate', '--sync', String(args.hwnd)]).catch(() => {});
-      return { ok: true, window: { hwnd: args.hwnd || 0, pid: args.pid || 0, process: args.process || 'x11', title: args.title || '', rect: [0, 0, 1280, 800] } };
-    }
-    if (op === 'click') {
-      await runCmd('xdotool', ['mousemove', String(args.x || 0), String(args.y || 0), 'click', args.button === 'right' ? '3' : '1']);
-      return { ok: true };
-    }
-    if (op === 'type') {
-      await runCmd('xdotool', ['type', '--clearmodifiers', String(args.text || '')]);
-      return { ok: true };
-    }
-    if (op === 'shot') {
-      const tmp = path.join(os.tmpdir(), `drops-linux-${Date.now()}.png`);
-      await runCmd('scrot', [tmp]);
-      const buf = fs.readFileSync(tmp); fs.unlinkSync(tmp);
-      return { ok: true, data: buf.toString('base64'), hash: crypto.createHash('sha1').update(buf).digest('hex'), width: 1280, height: 800 };
-    }
-    throw new Error(`Desktop op "${op}" requires xdotool/scrot on Linux.`);
+    throw new Error(`Desktop op "${op}" is not there on ${plat}.`);
   }
   stop() { try { this.proc?.stdin.end(); this.proc?.kill(); } catch { /* gone */ } this.proc = null; this.ready = null; }
 }
@@ -443,7 +409,8 @@ class Desktop {
     const w = await this.needTarget();
     await this.approve(w);
     if (a === 'read') {
-      const r = await this.h.call('tree', { hwnd: w.hwnd, max: 400 }, 45_000);
+      const at = Date.now(), r = await this.h.call('tree', { hwnd: w.hwnd, max: 400 }, 45_000);
+      this.lastRead = { hwnd: w.hwnd, text: r.text || '', ms: Date.now() - at };
       return { text: `${w.process}: "${w.title}"\n${r.text || '(no readable controls: use screenshot)'}\nUse a number: click {element: n}, type {element: n, text}.` };
     }
     if (a === 'screenshot') {
@@ -481,11 +448,13 @@ class Desktop {
     for (const [i, step] of list.entries()) {
       try {
         if (signal?.aborted) throw new Stop('Stopped.');
+        this.more = i < list.length - 1; // what changed is told once, after the last step
         const r = await this.act(step, signal);
         done.push(`${i + 1}. ${r.text}`);
         if (r.images) images.push(...r.images);
       } catch (e) {
         const rest = list.length - i - 1;
+        this.more = false;
         throw new Stop(`Step ${i + 1} (${step.action}) failed: ${String(e.message || e).split('\n')[0]}${rest ? ` The ${rest} after it ${rest === 1 ? 'was' : 'were'} not done.` : ''}${done.length ? `\nDone before it, do not repeat:\n${done.join('\n')}` : ' Nothing was done before it.'}`);
       }
     }
@@ -517,7 +486,7 @@ class Desktop {
     }
     const approveLabel = appArgs ? `${app}\nArguments: ${appArgs}` : app;
     if (!(await this.gate.approveApp(approveLabel, isBrowser(base) ? 'This browser uses your existing sign-ins.' : ''))) throw new Stop(`The user did not allow DROPs to open ${base}.`);
-    if (path.win32.isAbsolute(app)) {
+    if (path.win32.isAbsolute(app) || process.platform === 'linux') { // on Linux a plain name can be a link to another program
       const image = await this.h.call('executableIdentity', { app });
       if (blockedImageName(image?.originalName)) throw new Stop(`${base} is a system or security program: DROPs never controls it.`);
     }
@@ -651,20 +620,35 @@ class Desktop {
   }
 
   async after(did, before) {
-    await new Promise((r) => setTimeout(r, 350));
-    let w = null; try { w = await this.needTarget(); } catch { /* closed */ }
-    let now = await this.hash();
-    if (before && now && before === now) {
-      await new Promise((r) => setTimeout(r, 350));
-      now = await this.hash();
+    // Most programs answer within a few hundredths of a second: go on as soon as the window has changed and stands still.
+    const until = Date.now() + 800; let now = null, last;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 40));
+      last = now; now = await this.hash();
+      if (!before || !now || Date.now() > until || (now !== before && now === last)) break;
     }
+    let w = null; try { w = await this.needTarget(); } catch { /* closed */ }
     await this.frame(did);
     const st = await this.h.call('state', { consumeEsc: false }).catch(() => null);
     const fg = st?.foreground;
     const changed = before && now ? (before === now ? 'Nothing in the window changed.' : 'The window changed.') : '';
     let away = '';
     if (fg && w && fg.pid !== w.pid) away = this.refuseReason(fg) ? ` Another program is now in front (${fg.process}).` : ` ${fg.process} is now in front.`;
-    return { text: `${did}. ${changed}${w ? ` Window: "${w.title}".` : ' The window closed.'}${away}` };
+    return { text: `${did}. ${changed}${w ? ` Window: "${w.title}".` : ' The window closed.'}${away}${w && changed === 'The window changed.' ? await this.news(w) : ''}` };
+  }
+
+  /** The controls that are different since the last read, so that the model need not ask for the whole list again. */
+  async news(w) {
+    const was = this.lastRead;
+    if (this.more || !was || was.hwnd !== w.hwnd || was.ms > 700) return '';
+    try {
+      const text = (await this.h.call('tree', { hwnd: w.hwnd, max: 400, peek: 1 }, 5000)).text || '', a = was.text.split('\n'), b = text.split('\n');
+      const kind = (line) => /^\s*\[\d+\] \w+/.exec(line)?.[0] || '';
+      if (a.length !== b.length || a.some((line, i) => kind(line) !== kind(b[i]))) return ' Other controls are in the window now: read it before you use a number.';
+      const calm = (line) => line.replace(/ \(focused\)$/, ''), fresh = b.filter((line, i) => calm(line) !== calm(a[i])).map((line) => line.trim());
+      was.text = text;
+      return fresh.length && fresh.length <= 12 ? ` Now: ${fresh.join(' ; ')}` : fresh.length ? ' Many controls changed: read the window.' : '';
+    } catch { return ''; }
   }
 }
 
