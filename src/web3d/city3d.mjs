@@ -357,6 +357,7 @@ export function createCity(THREE, { scene, renderer = null, seed = 7, shadows = 
     const mesh = new THREE.SkinnedMesh(geo, (shared.cloth ||= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 }))), o = new THREE.Group(); mesh.add(bones.hips); mesh.bind(new THREE.Skeleton(NAMES.map((n) => bones[n]))); mesh.castShadow = shadows; mesh.receiveShadow = shadows; mesh.frustumCulled = true; geo.computeBoundingSphere(); geo.boundingSphere.radius *= 1.3; o.add(mesh); o.scale.setScalar(size); seen.people++;
     let phase = rnd() * 6, pace = 0;
     return { object: o, bones, mesh, update(dt = 1 / 60, speed = 0) {
+      dt = Math.min(0.1, Math.max(0, dt || 0));
       pace += (speed - pace) * Math.min(1, dt * 8); const run = Math.min(1, Math.max(0, (pace - 2.2) / 2.5)), a = Math.min(1, pace / 1.3); phase += dt * (pace > 0.05 ? 4.2 + pace * 1.9 : 1.2); const s = Math.sin(phase), c = Math.cos(phase), leg = a * (0.5 + run * 0.42);
       bones.legL.rotation.x = -s * leg; bones.legR.rotation.x = s * leg; bones.shinL.rotation.x = a * (0.12 + run * 0.35 + Math.max(0, c) * (0.75 + run * 0.8)); bones.shinR.rotation.x = a * (0.12 + run * 0.35 + Math.max(0, -c) * (0.75 + run * 0.8));
       bones.armL.rotation.x = s * a * (0.45 + run * 0.5); bones.armR.rotation.x = -s * a * (0.45 + run * 0.5); bones.armL.rotation.z = 0.08; bones.armR.rotation.z = -0.08; bones.foreL.rotation.x = bones.foreR.rotation.x = -0.15 - a * 0.2 - run * 1.1;
@@ -398,7 +399,7 @@ export function createCity(THREE, { scene, renderer = null, seed = 7, shadows = 
   /** update(dt, place): each frame, with the player or the camera: the shadows and the lamps that shine stay around it. */
   const near = new THREE.Vector3(); let wait = 0;
   function update(dt = 1 / 60, place = null) {
-    if (!sun) return; const p = place?.position || place || near; near.set(p.x || 0, p.y || 0, p.z || 0); const grid = sun.shadow.camera.right * 2 / 2048 * 8, x = Math.round(near.x / grid) * grid, z = Math.round(near.z / grid) * grid; sun.target.position.set(x, 0, z); sun.position.set(x, 0, z).addScaledVector(sun.userData.dir, 190); sky.material.uniforms.drift.value += dt * 0.004;
+    dt = Math.min(0.1, Math.max(0, dt || 0)); if (!sun) return; const p = place?.position || place || near; near.set(p.x || 0, p.y || 0, p.z || 0); const grid = sun.shadow.camera.right * 2 / 2048 * 8, x = Math.round(near.x / grid) * grid, z = Math.round(near.z / grid) * grid; sun.target.position.set(x, 0, z); sun.position.set(x, 0, z).addScaledVector(sun.userData.dir, 190); sky.material.uniforms.drift.value += dt * 0.004;
     if ((wait -= dt) > 0) return; wait = 0.25; const on = night > 0.25 ? [...lamps].sort((a, b) => a.distanceToSquared(near) - b.distanceToSquared(near)).slice(0, pools.length) : []; pools.forEach((s, i) => { s.intensity = on[i] ? night * 95 : 0; s.visible = true; if (on[i]) { s.position.copy(on[i]); s.target.position.set(on[i].x, 0, on[i].z); } });
   }
 

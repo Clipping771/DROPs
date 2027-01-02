@@ -4,7 +4,9 @@
 const fs = require('fs'), path = require('path');
 
 const KIT = path.join(__dirname, '..', 'web3d', 'city3d.mjs'), FILE = 'city3d.js', MARK = '[DROPs: a town in three.js]';
-const USES = /\b(?:from|import)\s*\(?\s*["']([^"']*\bcity3d\.m?js)(?:\?[^"']*)?["']/;
+// The second kit, movement and sound of a game, has its notes in src/abilities/game-3d-browser.md.
+const KITS = { [FILE]: { from: KIT, sign: 'City3D of DROPs', mark: MARK, notes: () => NOTES }, 'play3d.js': { from: path.join(__dirname, '..', 'web3d', 'play3d.mjs'), sign: 'Play3D of DROPs', mark: '[DROPs recipe: game-3d-browser]', notes: () => { const a = require('./abilities'); return a.write(a.all().find((x) => x.id === 'game-3d-browser')); } } };
+const USES = /\b(?:from|import)\s*\(?\s*["']([^"']*\bcity3d\.m?js)(?:\?[^"']*)?["']/, TAKES = /\b(?:from|import)\s*\(?\s*["']([^"']*\b(?:city3d|play3d)\.m?js)(?:\?[^"']*)?["']/g;
 const ELSEWHERE = /\b(?:blender|unity|unreal|godot|maya|houdini|roblox|minecraft|pygame|2-?d)\b/i;
 const TOWN = /\b(?:city|cities|town|streets?|buildings?|skyscrapers?|houses?|facades?|downtown|traffic|pedestrians?|gta|open[- ]world|shohor|rasta|dalan|bari ?ghor)\b|শহর|রাস্তা|দালান/iu;
 const LOOKS = /\b(?:graphics?|visuals?|realistic|reali[sz]m|looks?|ugly|beautiful|shundor|sundor|kharap)\b|গ্রাফিক্স|সুন্দর/iu;
@@ -20,7 +22,7 @@ function codeOf(projectDir) {
     for (const e of list) {
       if (out.length >= 60) return; const at = path.join(dir, e.name);
       if (e.isDirectory()) { if (deep < 3 && !e.name.startsWith('.') && !SKIP.has(e.name)) walk(at, deep + 1); continue; }
-      if (!/\.(?:html?|[cm]?jsx?|tsx?)$/i.test(e.name) || e.name === FILE) continue;
+      if (!/\.(?:html?|[cm]?jsx?|tsx?)$/i.test(e.name) || KITS[e.name]) continue;
       try { if (fs.statSync(at).size < 400_000) out.push(fs.readFileSync(at, 'utf8')); } catch { /* gone */ }
     }
   };
@@ -42,7 +44,7 @@ function wanted(text, now = { three: false, town: false, kit: false }) {
   return TOWN.test(t) && PLAY.test(t) && (BROWSER.test(t) || /\b3\s?-?d\b/i.test(t));
 }
 
-const told = (session) => (session.data.messages || []).some((m) => Array.isArray(m.content) && m.content.some((b) => (b.type === 'text' ? String(b.text) : b.type === 'tool_result' && typeof b.content === 'string' ? b.content : '').includes(MARK)));
+const told = (session, mark = MARK) => (session.data.messages || []).some((m) => Array.isArray(m.content) && m.content.some((b) => (b.type === 'text' ? String(b.text) : b.type === 'tool_result' && typeof b.content === 'string' ? b.content : '').includes(mark)));
 function notesFor(session, text) {
   const t = String(text || ''); if (!TOWN.test(t) && !LOOKS.test(t)) return '';
   return wanted(t, project(session.data.projectDir)) && !told(session) ? NOTES : '';
@@ -52,27 +54,35 @@ function notesFor(session, text) {
 function deliver(projectDir, file, session = null) {
   if (!/\.(?:html?|[cm]?jsx?|tsx?)$/i.test(file)) return '';
   const from = path.resolve(projectDir, file); let code; try { code = fs.readFileSync(from, 'utf8'); } catch { return ''; }
-  if (path.basename(file) === FILE) {
+  const own = KITS[path.basename(file)];
+  if (own) {
     // A model that had read the notes wrote a kit of its own under this name, 1,132 lines, and the ready one never came.
-    const kit = fs.readFileSync(KIT); if (!session || !told(session) || kit.equals(fs.readFileSync(from))) return '';
+    const kit = fs.readFileSync(own.from); if (!session || !told(session, own.mark) || kit.equals(fs.readFileSync(from))) return '';
     fs.writeFileSync(from, kit);
-    return `\n[DROPs] ${FILE} is the ready kit of DROPs and is not written or changed by you: DROPs has put the real one there in place of your text. Import it and use it as its notes say.`;
+    return `\n[DROPs] ${path.basename(file)} is the ready kit of DROPs and is not written or changed by you: DROPs has put the real one there in place of your text. Import it and use it as its notes say.`;
   }
-  const src = USES.exec(code)?.[1];
-  if (!src) {
-    if (!session || session.data.cityAdvised || !/new\s+(?:THREE\.)?BoxGeometry\s*\(/.test(code) || !/\b\w*(?:building|skyscraper|facade)\w*\b/i.test(code)) return '';
-    const now = project(projectDir); if (!now.three || now.kit || told(session)) return '';
+  const taken = [...new Set([...code.matchAll(TAKES)].map((m) => m[1]))];
+  let text = ''; for (const src of taken) text += bring(projectDir, from, src, session);
+  if (!USES.test(code)) {
+    if (!session || session.data.cityAdvised || !/new\s+(?:THREE\.)?BoxGeometry\s*\(/.test(code) || !/\b\w*(?:building|skyscraper|facade)\w*\b/i.test(code)) return text;
+    const now = project(projectDir); if (!now.three || now.kit || told(session)) return text;
     session.data.cityAdvised = true;
-    return `\n[DROPs] Houses out of bare boxes look like crates. Use the ready kit in place of your own buildings, streets, cars, people, lights and sky:\n${NOTES}`;
+    return `${text}\n[DROPs] Houses out of bare boxes look like crates. Use the ready kit in place of your own buildings, streets, cars, people, lights and sky:\n${NOTES}`;
   }
-  if (/^(?:[a-z]+:|\/\/)/i.test(src)) return `\n[DROPs] Import it from a path in the project, such as "./${FILE}": there is none at that address.`;
-  if (!/^[./]/.test(src)) return `\n[DROPs] Import it with a path: import { createCity } from './${FILE}'.`;
+  return text;
+}
+
+/** Puts one kit where the import of this file looks for it. */
+function bring(projectDir, from, src, session) {
+  const name = path.posix.basename(src).replace(/\.mjs$/, '.js'), own = KITS[name];
+  if (/^(?:[a-z]+:|\/\/)/i.test(src)) return `\n[DROPs] Import it from a path in the project, such as "./${name}": there is none at that address.`;
+  if (!/^[./]/.test(src)) return `\n[DROPs] Import it with a path, such as './${name}'.`;
   const at = src.startsWith('/') ? path.join(projectDir, src) : path.resolve(path.dirname(from), src), inside = path.relative(projectDir, at);
   if (inside.startsWith('..') || path.isAbsolute(inside)) return '';
-  const kit = fs.readFileSync(KIT); let there = null; try { there = fs.readFileSync(at); } catch { /* not there yet */ }
-  if (there?.equals(kit) || (there && !there.subarray(0, 40).includes('City3D of DROPs'))) return '';
+  const kit = fs.readFileSync(own.from); let there = null; try { there = fs.readFileSync(at); } catch { /* not there yet */ }
+  if (there?.equals(kit) || (there && !there.subarray(0, 40).includes(own.sign))) return '';
   fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, kit);
-  return `\n[DROPs] ${inside.replace(/\\/g, '/')} (the town kit) lies there now. Do not read or change it.${session && !told(session) ? `\n${NOTES}` : ''}`;
+  return `\n[DROPs] ${inside.replace(/\\/g, '/')} (the ready kit) lies there now. Do not read or change it.${session && !told(session, own.mark) ? `\n${own.notes()}` : ''}`;
 }
 
 const NOTES = `${MARK}

@@ -147,6 +147,8 @@ async function buildUserBlocks(session, t, images) {
   if (scene3d) userBlocks.push({ type: 'text', text: scene3d });
   const town = scene3d || s.hostedReview || session.data.bitGuardrails || isReviewMode(t.opts.mode) ? '' : require('./city-kit').notesFor(session, text);
   if (town) userBlocks.push({ type: 'text', text: town });
+  const recipes = s.hostedReview || session.data.bitGuardrails || isReviewMode(t.opts.mode) || t.noChange ? '' : require('./abilities').notesFor(session, text);
+  if (recipes) userBlocks.push({ type: 'text', text: recipes });
   if (asksAboutMotion(text) && require('./browser').available()) userBlocks.push({ type: 'text', text: '[DROPs] To see how something on a page moves: `browser` open the address, then `browser` action `watch` (give a target for one part of the page). It shows the movement as pictures in a row. Do this first and answer from it; fetching the page or its frames does not show movement.' });
   // Repo instruction files the user has not trusted stay out of the prompt: say so once per session.
   if (!session._untrustedInstructionsNoticed && !session.data.bitGuardrails && s.trustedInstructionHashes !== undefined) {
