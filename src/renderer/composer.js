@@ -370,8 +370,8 @@ async function send(action = 'inline') {
   const cmd = word.startsWith('/') ? allSlash().find((c) => c.k === word) : null;
   if (cmd) { if (S.attachments.length) { S.attachments.splice(0); renderAttachments(); } t.value = ''; autosize(); updateComposer(); cmd.run(text.slice(word.length).trim()); return; }
   let v = currentView();
-  const images = S.attachments.splice(0);
-  t.value = '';
+  const images = S.attachments.splice(0), spoken = !!t.dataset.spoken;
+  t.value = ''; delete t.dataset.spoken;
   if (!v) {
     try { await newSession(); v = currentView(); }
     catch (error) { toast(error.message || 'Could not start a new conversation.'); }
@@ -379,6 +379,7 @@ async function send(action = 'inline') {
   }
   renderAttachments();
   t.value = ''; autosize();
+  v.spokenOrder = spoken;
   doSend(v, text || 'See the attached image.', images, action);
 }
 

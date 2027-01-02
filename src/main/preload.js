@@ -97,6 +97,7 @@ contextBridge.exposeInMainWorld('drops', {
   ollamaTest: invoke('ollama:test'),
   ollamaStart: invoke('ollama:start'),
   transcribeAudio: invoke('voice:transcribe'),
+  speakAloud: invoke('voice:speak'),
   ollamaPull: invoke('ollama:pull'),
   ollamaRecommended: invoke('ollama:recommended'),
   onOllamaProgress: on('ollama:progress'),

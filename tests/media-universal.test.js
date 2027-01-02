@@ -221,3 +221,16 @@ test('Bangla that was heard is written in Bangla letters, never in Hindi ones', 
   const [said] = r.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l.replace(/^'|'$/g, '"')));
   assert.equal(said, 'আমী দ্রোপ OK ব');
 });
+
+// Windows has no Bangla voice: the button read nothing and still said that it had finished.
+test('a Bangla answer is read aloud by the free voice on this computer', async () => {
+  const { speakAloud, plainSpeech } = require('../src/main/speak'); let args = [], text = '';
+  const execCmd = async (cmd, a) => { args = [cmd, ...a]; const at = a.findIndex((x) => x.endsWith('speak.py')); text = fs.readFileSync(a[at + 1], 'utf8'); fs.writeFileSync(a[at + 2], 'RIFFsound'); return { ok: true, stdout: 'DROPS:ok\n' }; };
+  const r = await speakAloud('## কাজ শেষ\n\n- **গাড়ি** ঠিক আছে, দেখুন [এখানে](https://a.b/c) `src/car.js`\n\n```js\nlet a = 1;\n```', { execCmd });
+  assert.equal(r.ok, true); assert.equal(Buffer.from(r.base64, 'base64').toString(), 'RIFFsound'); assert.equal(args[0], 'uv'); assert.ok(args.includes('piper-tts'));
+  assert.match(text, /কাজ শেষ[\s\S]*গাড়ি ঠিক আছে, দেখুন এখানে src\/car\.js/); assert.doesNotMatch(text, /[*#`]|https|let a/);
+  assert.ok(!args.some((a) => a.includes('গাড়ি')), 'the words travel in a file, not in the command');
+  assert.ok(plainSpeech('ক'.repeat(9000)).length <= 4000);
+  const none = await speakAloud('কাজ শেষ', { execCmd: async () => ({ ok: false, stdout: '' }) }); assert.equal(none.ok, false); assert.match(none.error, /uv/);
+  assert.equal((await speakAloud('```js\nx\n```', { execCmd })).ok, false, 'nothing to say');
+});
