@@ -50,3 +50,21 @@ test('the step limit grows with a long order, a chosen limit stays, and the reas
   stopWithError(s, turn, { message: 'Stopped after 250 steps (limit in Settings).' });
   assert.match(sealed[0], /Stopped after 250 steps/); assert.equal(s.data.lastError.message, 'Stopped after 250 steps (limit in Settings).');
 });
+
+// Every test of cars.js passed and the meter showed 29 mph, but the loop of the game updated all its parts except the cars: 26 of them stood still.
+test('a part of the program that is made and never stepped is named, and the ways to step it are known', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { neverWired } = require('../src/main/never-wired'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-step-'));
+  const put = (f, text) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), text); };
+  const cars = '/* The cars\n   of the town */\nexport default class Cars {\n  update(dt) { this.x = dt; }\n  enter() { return 1; }\n}\n', ai = 'export default class Ai {\n  constructor(o) { this.o = o; }\n  update(dt) { this.t = dt; }\n}\n';
+  const main = (loop, make = 'const ai = new Ai({ cars });') => `import Cars from './cars.js';\nimport Ai from './ai.js';\nconst cars = new Cars();\n${make}\nfunction loop(dt) { ai.update(dt); cars.enter(); ${loop} }\nsetInterval(loop, 16);\n`;
+  const said = (loop, make, files = {}) => { put('js/cars.js', cars); put('js/ai.js', ai); put('js/main.js', main(loop, make)); put('tests/cars.test.js', 'const cars = 1; cars.update(1);\n'); for (const [f, x] of Object.entries(files)) put(f, x); return neverWired(root, ['js/ai.js', 'js/cars.js', 'js/main.js'].map((f) => path.join(root, f))).map((x) => `${x.file}:${x.line} ${x.what}`).join('\n'); };
+  try {
+    assert.match(said(''), /^js\/cars\.js:4 .*Cars.*update\(\).*"cars".*$/);
+    assert.match(said('', undefined, { 'js/ai.js': `export function aaa() {\n  return 1;\n}\n${ai}` }), /^js\/cars\.js:4 /, 'before the small things');
+    for (const loop of ['cars.update(dt);', 'cars?.update(dt);', '[ai, cars].forEach((p) => p.update(dt));', 'parts.push(cars);', 'requestAnimationFrame(cars.update);']) assert.equal(said(loop), '', loop);
+    assert.match(said('', 'const ai = new Ai(cars);'), /cars\.js/, 'handed on, and never stepped there'); assert.equal(said('', 'const ai = new Ai(cars);', { 'js/ai.js': ai.replace('this.t = dt;', 'this.o.update(dt);') }), '', 'stepped under its other name');
+    assert.equal(said('', 'const ai = new Ai({}); engine.register(cars);'), '', 'given to something that is not ours');
+    assert.equal(said('', 'const parts = { cars }; const ai = new Ai({}); Object.values(parts);'), '', 'part of a list');
+    assert.equal(said('', undefined, { 'js/ai.js': ai.replace('this.t = dt;', 'this.o.cars.update(dt);') }), '', 'the one it was handed to steps it');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

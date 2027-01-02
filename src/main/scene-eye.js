@@ -6,7 +6,7 @@
 /** Runs in the page before its own scripts. */
 function listen() {
   if (typeof globalThis.__THREE_DEVTOOLS__ !== 'undefined') return;
-  const eye = { renderer: null, scene: null, camera: null, frames: 0, last: 0, steps: [] };
+  const eye = { renderer: null, scene: null, camera: null, frames: 0, last: 0, steps: [], still: 0, black: null, wantBlack: false };
   const hub = new EventTarget();
   Object.defineProperty(globalThis, '__THREE_DEVTOOLS__', { value: hub, configurable: true });
   Object.defineProperty(globalThis, '__dropsEye', { value: eye, configurable: true });
@@ -36,6 +36,17 @@ function listen() {
     eye.steps.push({ size, along }); if (eye.steps.length > 10) eye.steps.shift();
   };
   eye.solid = solid; eye.at = at;
+  // The longest pause between two pictures. A page in the background draws none, that is no fault.
+  let shown = 0;
+  const beat = (now) => { if (shown && eye.frames) eye.still = Math.max(eye.still, now - shown); shown = now; globalThis.requestAnimationFrame(beat); };
+  globalThis.requestAnimationFrame?.(beat); globalThis.document?.addEventListener?.('visibilitychange', () => { shown = 0; });
+  // Only right after drawing can the picture be read from the graphics card: 12 rows of it, when somebody asks.
+  const dark = (r) => {
+    eye.wantBlack = false; const gl = r.getContext?.(); if (!gl?.readPixels) return;
+    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, row = new Uint8Array(w * 4); let black = 0, all = 0;
+    for (let i = 0; i < 12; i++) { gl.readPixels(0, Math.floor((i + 0.5) * h / 12), w, 1, gl.RGBA, gl.UNSIGNED_BYTE, row); for (let x = 0; x < row.length; x += 16) { all++; if (Math.max(row[x], row[x + 1], row[x + 2]) < 12) black++; } }
+    eye.black = all ? black / all : null;
+  };
   hub.addEventListener('observe', (e) => {
     const r = /** @type {any} */ (e).detail; if (!r || r.isScene || !('domElement' in r)) return;
     const hook = () => {
@@ -45,7 +56,7 @@ function listen() {
         const out = draw.call(this, scene, camera, ...rest);
         try {
           if (camera?.isPerspectiveCamera && scene?.isScene && !r.getRenderTarget?.()) {
-            Object.assign(eye, { renderer: r, scene, camera }); eye.frames++;
+            Object.assign(eye, { renderer: r, scene, camera }); eye.frames++; if (eye.wantBlack) dark(r);
             const now = performance.now(); if (now - eye.last > 120) note(now);
           }
         } catch { /* looking never disturbs the page */ }
@@ -70,6 +81,18 @@ function measured() {
   }
   return { calls: info.calls || 0, triangles: info.triangles || 0,
     follows: best ? { name: String(best.o.name || '').slice(0, 40), meters: +best.d.toFixed(1), degrees: eye.degrees(best.o), away: (away.get(best.o) || 0) / best.along } : null };
+}
+
+/** Runs in the page: how long it stood still since the last look, and how much of its next picture is black. */
+async function shown() {
+  const eye = globalThis.__dropsEye; if (!eye?.camera) return null;
+  const still = eye.still; eye.still = 0; eye.black = null; eye.wantBlack = true;
+  for (let i = 0; i < 10 && eye.black === null; i++) await new Promise((done) => { setTimeout(done, 30); });
+  return { still, black: eye.black };
+}
+function shownInWords(s) {
+  return (s?.still >= 3000 ? ` The page stood still for ${Math.round(s.still / 1000)} seconds since the last look: nobody can play then. Usual reasons: many pictures, models or materials reach the graphics card in the middle of the game, or one loop does too much. Load everything and call renderer.compile(scene, camera) behind the loading screen, share materials, take smaller pictures.` : '')
+    + (s?.black >= 0.35 ? ` ${Math.round(s.black * 100)}% of the picture is almost black. Unless that is wanted, what the sun does not reach gets no light: raise the HemisphereLight or AmbientLight, set scene.environment, and check that the materials are not metallic or given a wrong map.` : '');
 }
 
 /** Runs in the page: how much of the picture ends at a wall close by, 0 to 1, or null. Rays against the triangles, as three's own raycaster does it. */
@@ -159,8 +182,10 @@ async function look(page) {
   try {
     const at = await holder(page), said = inWords(await at.evaluate(measured)), wall = said.line ? await at.evaluate(walled).catch(() => null) : null;
     if (wall != null && wall >= 0.85) said.line += ` ${Math.round(wall * 100)}% of the upper half of the picture is a wall less than 15 units away. If this is meant to be outside, the viewer stands in front of or between buildings: check the place and the direction it starts with.`;
-    if (said.line) said.line += loadedInWords(loaded(page));
-    return said;
+    if (!said.line) return said;
+    const s = await at.evaluate(shown).catch(() => null);
+    said.line += shownInWords(s) + loadedInWords(loaded(page));
+    return { ...said, faults: { away: said.issue || null, still: s?.still >= 5000 ? `the 3D page stood still for ${Math.round(s.still / 1000)} seconds` : null, dark: s?.black >= 0.4 ? `${Math.round(s.black * 100)}% of the picture of the 3D scene is almost black` : null } };
   } catch { return { line: '', issue: '' }; }
 }
 
@@ -168,4 +193,15 @@ async function look(page) {
 const where = async (page) => (await holder(page)).evaluate(() => { const e = globalThis.__dropsEye; return e?.camera ? e.at(e.camera) : null; }).catch(() => null);
 const apart = (a, b) => (a && b ? Number(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]).toFixed(1)) : null);
 
-module.exports = { watch, loaded, loadedInWords, walled, where, apart, listen, measured, inWords, look };
+/**
+ * What was wrong with the 3D scene at the last look at it, kept in the run: said once in a line, such a fault was read over six
+ * times. A new look replaces it; a pause is over only when the page was loaded anew and did not stand still again.
+ */
+function noteScene(run, { input }, res) {
+  const now = res?.scene; if (!run || !now) return;
+  const still = now.still || (['open', 'reload'].includes(input?.action) ? null : run.sceneStill) || null;
+  run.sceneStill = still;
+  run.sceneFault = [now.away, still, now.dark].filter(Boolean).join('; ') || null;
+}
+
+module.exports = { noteScene, shown, shownInWords, watch, loaded, loadedInWords, walled, where, apart, listen, measured, inWords, look };

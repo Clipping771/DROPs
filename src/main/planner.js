@@ -243,6 +243,7 @@ async function implementPlanTask(session, task, { ctx, opts, run, planContext, a
       mode: 'edit',
       description: `${task.id}: ${String(task.content || '').slice(0, 60)}`,
       prompt: buildTaskPrompt(session.data.plan, task, lastError),
+      files: task.files || [],
       ...(allowedFiles?.length ? { allowedFiles } : {}),
     },
   };
@@ -266,7 +267,7 @@ async function implementTogether(session, steps, { ctx, opts, run, planContext, 
       ...(task.acceptance ? [`   Acceptance check that will run after you finish: ${task.acceptance}`] : []),
       ...(results.get(task)?.error ? [`   Previous attempt failed — fix this error: ${results.get(task).error}`] : [])].join('\n')),
   ].join('\n\n');
-  const input = { mode: 'edit', description: `${steps.length} steps: ${String(steps[0].content || '').slice(0, 50)}`, prompt };
+  const input = { mode: 'edit', description: `${steps.length} steps: ${String(steps[0].content || '').slice(0, 50)}`, prompt, files: [...new Set(steps.flatMap((task) => task.files || []))] };
   const call = { id: `plan-${steps[0].id}-${attempt}-${Date.now()}`, name: 'task', input };
   const result = await session.runWorker(call, { name: 'task', input, status: 'running', output: '' }, opts, ctx, run, planContext);
   return workerError(result);
@@ -330,6 +331,14 @@ function reopenStale(tasks, proof) {
     opened = true;
   }
   return opened;
+}
+
+/** A test the model wrote itself held up the steps that play the game. Such a step comes last, unless the user asked for that test. */
+function testLast(tasks, blocked) {
+  const isTest = (file) => require('./agent-evidence').TEST_FILE.test(String(file).replace(/\\/g, '/'));
+  if (!blocked.files?.length || !blocked.files.every(isTest)) return '';
+  const waiting = tasks.filter((t) => t !== blocked && t.status !== 'completed' && t.id !== 'verify-plan' && !(t.files?.length && t.files.every(isTest)));
+  return waiting.length ? `\nThis step only repairs a test. Unless the user asked for that test, put it last and let no step depend on it: do ${waiting.slice(0, 5).map((t) => t.id).join(', ')} first. If the test shows a real fault of the program, repair the program.` : '';
 }
 
 /**
@@ -412,7 +421,7 @@ async function drivePlanExecution(session, { ctx, opts, run }) {
         blockedTask: failedEntry.task,
         message: `[DROPs planner] Task "${failedEntry.task.id}" failed after retry and is marked blocked: ${failedEntry.task.blocker}\n`
           + `Completed tasks: ${completed.join(', ') || 'none'}.\n`
-          + `Re-plan the remaining work (re-plan ${run.replanCount}/${MAX_REPLANS}): call \`save_plan\` to split the blocked task, work around it, or drop it with justification.`,
+          + `Re-plan the remaining work (re-plan ${run.replanCount}/${MAX_REPLANS}): call \`save_plan\` to split the blocked task, work around it, or drop it with justification.${testLast(tasks, failedEntry.task)}`,
       };
     }
   }

@@ -103,3 +103,47 @@ test('a 3D page that loads the same large file again and again is told so, with 
   assert.match(await see('/slow'), /asked for at least \d+ MB.*wall_2k\.jpg 9 times/, 'files still on their way count, too');
   srv.closeAllConnections();
 });
+
+// A town game stood still for 17 s after its start and half of its picture was black walls. The model, which sees no pictures, was told neither.
+test('a 3D page that stands still, or whose picture is mostly black, is told so; a quick and bright one is not', async (t) => {
+  if (!browser.available()) return t.skip('no browser on this machine');
+  // `light` is the colour of the left 60% of the picture.
+  const game = (light, still = 0) => page(1).replace('const r = new Renderer();', `
+    const r = new Renderer(); r.getContext = () => ({ RGBA: 1, UNSIGNED_BYTE: 2, drawingBufferWidth: 100, drawingBufferHeight: 50, readPixels: (x, y, w, h, a, b, out) => { for (let i = 0; i < w * h; i++) out.fill(i % w < 60 ? ${light} : 200, i * 4, i * 4 + 4); } });
+    ${still ? `setTimeout(() => { const end = performance.now() + ${still}; while (performance.now() < end); }, 300);` : ''}`);
+  const pages = { '/still': game(120, 3600), '/black': game(2), '/good': game(120) };
+  const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(pages[q.url || ''] || ''); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
+  const see = async (path, seconds) => { const open = await browser.act('eye', { action: 'open', url: `http://localhost:${/** @type {any} */ (srv.address()).port}${path}` }); return open.text + (await browser.act('eye', { action: 'wait', seconds })).text; };
+  const still = await see('/still', 5); assert.match(still, /stood still for [3-6] seconds/); assert.equal(still.match(/stood still/g)?.length, 1, 'told once'); assert.doesNotMatch(still, /almost black/);
+  assert.match(await see('/black', 1), /60% of the picture is almost black/);
+  assert.doesNotMatch(await see('/good', 1), /stood still|almost black/);
+});
+
+// "47% of the picture is almost black" was said six times in a real run, and the helper reported its step as done.
+test('a fault of a 3D scene seen while it was played holds back the end, until a look without it', async () => {
+  const { noteScene } = require('../src/main/scene-eye'), run = /** @type {any} */ ({ edited: true });
+  const see = (action, scene) => noteScene(run, { input: { action } }, { scene });
+  see('press', { dark: 'half of it is black' }); assert.equal(run.sceneFault, 'half of it is black');
+  see('press', { dark: null }); assert.equal(run.sceneFault, null, 'another place, not black');
+  see('press', { still: 'stood still for 14 s' }); see('press', { dark: null }); assert.match(run.sceneFault, /14 s/, 'a pause is over when the page was loaded anew without it');
+  noteScene(run, { input: { action: 'press' } }, {}); assert.match(run.sceneFault, /14 s/, 'a page without a scene says nothing');
+  see('open', { dark: null }); assert.equal(run.sceneFault, null);
+  const { uiAndPlanFindings } = require('../src/main/agent-completion'), said = [];
+  const session = /** @type {any} */ ({ data: { todos: [] }, uiCheckOn: () => true, emit() {}, autoLesson() {} }), t = { s: {}, run: { edited: true, sceneFault: 'half of it is black' } };
+  for (let i = 0; i < 4; i++) uiAndPlanFindings(session, t, 'Done.', said);
+  assert.equal(said.filter((x) => /half of it is black/.test(x)).length, 2, 'twice, then it may end');
+});
+
+// Measured: while a game with mouse look ran in the hidden browser, the owner's real mouse could not leave a 1280x720 field of the screen.
+test('a page that locks the pointer gets its lock, and the real mouse of the user stays free', { timeout: 60_000 }, async (t) => {
+  const browser = require('../src/main/browser'); if (!browser.available()) return t.skip('playwright-core not installed');
+  const page = await (await require('playwright-core').chromium.launch({ headless: true }).catch(() => null))?.newPage(); if (!page) return t.skip('no browser here');
+  t.after(() => page.context().browser().close());
+  await page.addInitScript({ content: `window.real = 0; Element.prototype.requestPointerLock = async () => { window.real++; }; (${browser.ownPointerLock})();` });
+  await page.goto(`data:text/html,${encodeURIComponent('<canvas id="c" width="600" height="400"></canvas><script>n = 0; m = 0; c.onclick = () => c.requestPointerLock(); document.addEventListener("pointerlockchange", () => n++); document.addEventListener("mousemove", (e) => { if (document.pointerLockElement === c) m += e.movementX; });</script>')}`);
+  await page.mouse.click(100, 100); await page.waitForTimeout(50); await page.mouse.move(160, 100);
+  const now = () => page.evaluate('({ real, n, m, id: document.pointerLockElement?.id || null })');
+  assert.deepEqual(await now(), { real: 0, n: 1, m: 60, id: 'c' });
+  await page.keyboard.press('Escape'); assert.deepEqual(await now(), { real: 0, n: 2, m: 60, id: null }, 'Escape gives it back, as in a real browser');
+  await page.mouse.click(100, 100); await page.evaluate('document.exitPointerLock()'); assert.equal((await now()).id, null);
+});

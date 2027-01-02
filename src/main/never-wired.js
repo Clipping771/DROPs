@@ -13,7 +13,7 @@ const TRYING = /(?:^|[\\/])(?:tests?|__tests__|specs?)[\\/]|(?:^|[\\/._-])(?:tes
 
 /** Comments go, strings stay: a name in a comment calls nothing. */
 function bare(code) {
-  return code.replace(/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (all, text) => text || ' ');
+  return code.replace(/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (all, text) => text || ` ${all.replace(/[^\n]/g, '')}`);
 }
 
 function filesOf(dir, found = [], deep = 0) {
@@ -21,6 +21,51 @@ function filesOf(dir, found = [], deep = 0) {
   for (const e of entries) {
     if (found.length >= 400) break;
     if (e.isDirectory()) { if (deep < 6 && !SKIP.test(e.name)) filesOf(path.join(dir, e.name), found, deep + 1); } else if (TEXT.test(e.name) && !/\.min\.|package-lock/.test(e.name)) found.push(path.join(dir, e.name));
+  }
+  return found;
+}
+
+/** All names a thing goes by after it was given to functions of the project: setCars(cars) with `setCars(c) { this.fleet = c; }` adds c and fleet. Null when one of them is not ours. */
+function namesOf(id, all) {
+  const names = new Set([id]);
+  for (const m of all.matchAll(/([\w$]+)\s*\(([^(){}]*)\)(?!\s*\{)/g)) {
+    const at = m[2].split(',').findIndex((x) => x.trim().replace(/^this\./, '') === id);
+    if (at < 0 || /^(?:if|while|switch|for|return|typeof|Boolean|String)$/.test(m[1])) continue;
+    const own = m[1].replace(/\$/g, '\\$'), isNew = /\bnew\s*$/.test(all.slice(Math.max(0, m.index - 8), m.index));
+    const from = isNew ? all.search(new RegExp(`\\bclass\\s+${own}\\b`)) : 0; if (from < 0) return null;
+    const def = new RegExp(`\\b${isNew ? 'constructor' : own}\\s*\\(([^(){}]*)\\)\\s*\\{`).exec(all.slice(from)), given = def?.[1].split(',')[at]?.split('=')[0].trim();
+    if (!def || !given || !/^[\w$]+$/.test(given)) return null;
+    names.add(given);
+    for (const k of all.slice(from + def.index, from + def.index + 1500).matchAll(new RegExp(`this\\.([\\w$]+)\\s*=\\s*${given.replace(/\$/g, '\\$')}\\b`, 'g'))) names.add(k[1]);
+  }
+  return names;
+}
+
+/**
+ * A part of the program that is made once and never stepped: `const cars = new Cars()`, and nobody says cars.update(). The name
+ * `update` stands in every file, so counting names says nothing. No verdict when it is handed on in a way that may step it.
+ */
+function neverStepped(code, all) {
+  const found = [], re = (text, flags = '') => new RegExp(text, flags);
+  for (const c of code.matchAll(/\bclass\s+([\w$]+)([^{]*)\{/g)) {
+    const rest = code.slice(c.index + c[0].length), end = rest.search(/^\}/m), body = end < 0 ? rest : rest.slice(0, end), cls = c[1].replace(/\$/g, '\\$');
+    const step = /^ {2,4}(update|tick|step|animate)\s*\(\s*[\w$]+[^)]*\)\s*\{/m.exec(body)?.[1];
+    if (!step || re(`\\bthis\\.${step}\\b`).test(body) || re(`\\bextends\\s+${cls}\\b`).test(all)) continue; // steps itself, or is the base of others
+    const made = [...all.matchAll(re(`\\bnew\\s+${cls}\\s*\\(`, 'g'))]; if (made.length !== 1) continue;
+    const id = /([\w$]+)\s*=\s*$/.exec(all.slice(Math.max(0, made[0].index - 80), made[0].index))?.[1]; if (!id) continue;
+    const names = namesOf(id, all); if (!names) continue;
+    const name = `(?<![\\w$])(?:${[...names].map((n) => n.replace(/\$/g, '\\$')).join('|')})(?![\\w$])`;
+    const ways = [
+      `${name}\\s*\\??\\.\\s*${step}\\b`, // cars.update(dt), or cars.update given to somebody
+      `\\[(?:[^\\[\\]]*[\\s,.])?${name}\\s*[,\\]]`, // [ai, cars]
+      `\\[\\s*['"\`]${name}['"\`]`, // game['cars']
+      `(?<!\\(\\s*)\\{(?:[^{}();]*,)?\\s*${name}\\s*(?:,[^{}();]*)?\\}`, // { ai, cars } that is not itself the argument of a call
+    ];
+    if (ways.some((way) => re(way).test(all))) continue;
+    // Under another name: { fleet: cars }, this.fleet = cars. A name that is followed already is no other one.
+    if ([...all.matchAll(re(`([\\w$]+)\\s*(?::|(?<![=!<>])=(?![=>]))\\s*(?:this\\.)?${name}\\s*[,;}\\n]`, 'g'))].some((m) => !names.has(m[1]))) continue;
+    if (!re(`[\\w$)\\]]\\??\\.${step}\\(`).test(all)) continue; // nothing at all is stepped here: another kind of program
+    found.push({ at: c.index + c[0].length + body.search(re(`^ {2,4}${step}\\s*\\(`, 'm')), what: `${c[1]}.${step}() is never called on "${id}", the only one that is made: it stands still in the running program` });
   }
   return found;
 }
@@ -43,6 +88,7 @@ function neverWired(root, changed) {
       const m = /^(?: {2}(#?\w+)\(|(?:export\s+)?(?:async\s+)?function\s*\*?\s*(\w+))/.exec(line), name = m?.[1] || m?.[2];
       if (name && !CALLED_ELSEWHERE.test(name) && count.get(name.replace('#', '')) === 1) found.push({ file, line: Number(/:(\d+)$/.exec(line)?.[1]) || 0, what: `${name}() is ${new RegExp(`\\b${name.replace('#', '')}\\b`).test(tried) ? 'called only by a test, never by the program' : 'never called'}` });
     }
+    if (!forOthers) for (const s of neverStepped(code, all)) found.push({ file, line: lineOf(s.at), what: s.what });
     for (const m of code.matchAll(asked)) {
       const [, prop, , value] = m, key = `${prop}=${value}`;
       // Only a field whose words this project itself writes (x.driver = 'player'): what comes from outside can hold anything.
@@ -54,7 +100,8 @@ function neverWired(root, changed) {
       if (!new RegExp(`(['"\`])(?:(?!\\1)[^\\n])*(?<![\\w-])${v}(?![\\w-])|(?:[{,]\\s*|^\\s*)${v}\\s*:|>[^<\\n]*\\b${v}\\b`, 'm').test(made)) found.push({ file, line: lineOf(m.index), what: `asks for ${prop} === '${value}', but nothing ever sets '${value}'` });
     }
   }
-  return found;
+  // Only the first twenty are told: what stands still comes before a helper function nobody needs. It was the 26th in a real game.
+  return found.sort((a, b) => Number(/stands still/.test(b.what)) - Number(/stands still/.test(a.what)));
 }
 
 module.exports = { neverWired };

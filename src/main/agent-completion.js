@@ -255,6 +255,11 @@ function evidenceFindings(session, t, findings) {
 /** UI check (the browser showed a problem, or pages changed unseen) and unfinished todo items. */
 function uiAndPlanFindings(session, t, replyText, findings) {
   const { s, run } = t;
+  if (run.sceneFault && run.edited && (run.sceneNudges || 0) < 2 && session.uiCheckOn(s)) {
+    run.sceneNudges = (run.sceneNudges || 0) + 1;
+    findings.push(`[DROPs 3D check] At the last look: ${run.sceneFault}. A player sees this at once, so the work is not done. Find the cause in the code, repair it, load the page again and play the same place. If it is wanted, such as a night, say so in one sentence.`);
+    session.emit('notice', { internal: true, message: `3D check: ${run.sceneFault.slice(0, 120)}; sending the agent back.` });
+  }
   if (t.selfChecked) { /* DROPs looked at the page itself this time (selfCheckFindings) */ } else if (run.uiIssue && (run.uiIssueNudges || 0) < 2 && session.uiCheckOn(s)) {
     // The browser showed a problem and the agent is finishing anyway ("verified").
     run.uiIssueNudges = (run.uiIssueNudges || 0) + 1;
@@ -1121,4 +1126,4 @@ async function verifyCompletion(session, t, message) {
   return 'continue';
 }
 
-module.exports = { answerFindings, playedFindings, askedFindings, neverWiredFindings, integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };
+module.exports = { uiAndPlanFindings, answerFindings, playedFindings, askedFindings, neverWiredFindings, integrationFindings, lastCheck, removeLastCheck, earlyLastCheck, auditCompletion, verifyCompletion, auditEligibility, selfCheckFindings, refusedEditFindings, planFollowUpFindings, planFollowUpLabel, capLabels, givenUpFindings, givenUpLabel, mcpLookFindings, MAX_NUDGES };

@@ -65,7 +65,7 @@ test('a sound plan is accepted: checks, files, document steps, steps that only r
 });
 
 test('a check that cannot fail is no check, and the parts of a step are counted', () => {
-  for (const text of ['echo done', 'true', 'exit 0', 'ls', 'It works', '']) assert.equal(checkable(text), false, text);
+  for (const text of ['echo done', 'true', 'exit 0', 'ls', 'It works', '', `node -e "console.log('BROWSER-STEP: play it')" && echo RUN_STEP`]) assert.equal(checkable(text), false, text);
   for (const text of ['npm test', 'Run npm run build', 'echo building && npm test', 'test -f dist/index.html']) assert.equal(checkable(text), true, text);
   assert.equal(stepParts('Implement UI overlays, move history, AI player, and verify build'), 4);
   assert.equal(stepParts('Create the board and pieces'), 2);
@@ -517,4 +517,51 @@ test('a plan whose only fault is its depth is taken at once; a helper hears when
     assert.equal(data.plan.tasks.filter((task) => /^s\d$/.test(task.id) && task.status === 'completed').length, 8);
     assert.match(prompts.s0, /reads only the syntax.*run the code once yourself/); assert.doesNotMatch(prompts.s1, /reads only the syntax/);
   });
+});
+
+// Two helpers were sent to write main.js. Each read and repaired other files for 40 steps; the game had no start.
+test('a helper that works on everything but the new file of its step is told that the file is missing', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), providers = require('../src/main/providers'), cli = require('../src/cli'), { AgentSession } = require('../src/main/agent');
+  const { drivePlanExecution } = require('../src/main/planner'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-start-')), real = providers.callModel;
+  const data = cli.initSessionData({ project: root, mode: 'yolo' }); data.plan = { goal: 'g', tasks: [{ id: 'main', content: 'Write the start', status: 'pending', dependsOn: [], acceptance: 'node --check main.js', files: ['main.js', 'old.js'] }] };
+  fs.writeFileSync(path.join(root, 'old.js'), 'let a = 0;\n');
+  const agent = new AgentSession(data, { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }), getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}) });
+  t.after(async () => { providers.callModel = real; await agent.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
+  let calls = 0, told = '';
+  providers.callModel = async ({ messages }) => {
+    calls++; const use = (name, input) => ({ content: [{ type: 'tool_use', id: `c${calls}`, name, input }], model: 'claude-haiku-5-5', stop_reason: 'tool_use', usage: {} });
+    if (fs.existsSync(path.join(root, 'main.js'))) return { content: [{ type: 'text', text: 'Written.' }], model: 'claude-haiku-5-5', stop_reason: 'end_turn', usage: {} };
+    told = messages.at(-1).content.filter((b) => b.type === 'text' && /does not exist yet/.test(b.text)).map((b) => b.text).join('');
+    return told ? use('write_file', { path: 'main.js', content: 'const a = 1;\n' }) : use('write_file', { path: 'old.js', content: `let a = ${calls};\n` });
+  };
+  const run = { editedFiles: new Set(), diagErrors: new Map(), cross: null, verify: null };
+  agent.runTaskAcceptance = async () => ({ passed: fs.existsSync(path.join(root, 'main.js')), output: 'x' });
+  const end = await drivePlanExecution(agent, { ctx: agent.makeCtx({ at: Date.now(), files: {} }, new AbortController().signal), opts: { model: 'claude-haiku-5-5' }, run });
+  assert.equal(end.status, 'completed'); assert.ok(calls < 20, `${calls} steps`);
+  assert.equal(fs.existsSync(path.join(root, 'main.js')), true);
+});
+
+// Four helpers repaired the assertions of a test the model had written itself for 15 minutes, while the steps that play the game waited behind it.
+test('a failed step that only repairs a test is to stand last; a failed step of the work itself is not', async (t) => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), { drivePlanExecution } = require('../src/main/planner'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-last-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fail = async (files, rest = [{ id: 'play', content: 'Play the game', status: 'pending', dependsOn: ['fix'], acceptance: OK, files: ['js/main.js'] }]) => {
+    const tasks = [{ id: 'fix', content: 'Repair it', status: 'pending', dependsOn: [], acceptance: 'node x.js', files }, ...rest];
+    const session = { data: { projectDir: root, plan: { goal: 'g', tasks }, todos: [] }, settings: () => ({}), emit() {}, save() {}, writePlanMarkdown() {}, runWorker: async () => ({ content: 'ok' }), runTaskAcceptance: async () => ({ passed: false, output: 'x' }) };
+    return (await drivePlanExecution(session, { ctx: { turn: { at: Date.now() } }, opts: { model: 'm' }, run: {} })).message;
+  };
+  assert.match(await fail(['tests/player_headless.mjs']), /only repairs a test.*play.*first/s);
+  assert.doesNotMatch(await fail(['js/player.js', 'tests/player.test.js']), /only repairs a test/);
+  assert.doesNotMatch(await fail(['tests/player.test.js'], []), /only repairs a test/, 'nothing else is waiting');
+});
+
+// Three steps "play the game in the browser" had a check that only printed a line, and counted as proved.
+test('a step whose check can only print something is finished, but not proved', async (t) => {
+  const os = require('node:os'), fs = require('node:fs'), path = require('node:path'), cli = require('../src/cli'), { AgentSession } = require('../src/main/agent'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-print-'));
+  const agent = new AgentSession(cli.initSessionData({ project: root, mode: 'yolo' }), { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }), getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}) });
+  t.after(async () => { await agent.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
+  const ctx = agent.makeCtx({ at: Date.now(), files: {} }, new AbortController().signal), run = { editedFiles: new Set(), diagErrors: new Map(), cross: null, verify: null };
+  for (const [acceptance, unchecked] of [[`node -e "console.log('BROWSER-STEP: play it')"`, true], [`node -e "require('assert')(1)"`, undefined]]) {
+    const task = /** @type {any} */ ({ id: 'play', content: 'Play it', acceptance, files: [] });
+    assert.equal((await agent.runTaskAcceptance(task, ctx, run, { model: 'claude-haiku-5-5' })).passed, true, task.evidence); assert.equal(task.unchecked, unchecked);
+  }
 });

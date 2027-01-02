@@ -115,3 +115,10 @@ test('a helper that edits with a text model gets the words about a picture, not 
   await session.send('Let a helper look at shot.png', { model: blind, effort: 'low', mode: 'yolo' });
   assert.deepEqual(helper, [false, false], JSON.stringify(data.messages).slice(0, 1500));
 });
+
+// Measured on 2027-01-02: 3 of 3 pictures with four random colours were read right. DROPs kept every picture of a game from it.
+test('a deepseek that reads pictures gets them, the older ones still do not', () => {
+  const { canSeeImages } = require('../src/main/harness-discipline');
+  for (const model of ['cp_x:deepseek-v4.1-flash-1214:free', 'openrouter:deepseek/deepseek-v4.1-flash-1214']) assert.equal(canSeeImages(model), true, model);
+  for (const model of ['cp_x:deepseek-v4.1-flash', 'cp_x:deepseek-v4-pro', 'ollama:deepseek-v4.1-flash-1214']) assert.equal(canSeeImages(model), false, model);
+});
