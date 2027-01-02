@@ -9,29 +9,39 @@ An ability is a recipe in `src/abilities/<name>.md`: what to take, the steps, th
 | watch a video, hear sound (YouTube, page, file) | watch-video | a 20 minute film: all words and 24 pictures in 12 s; an mp4 with three spoken sentences: all right | yes, Agnes: ten points with the right times |
 | work on the screen of the computer | tool `computer` | the switch in Settings; small models get it when the request needs it | not yet |
 | message during work is read at the next step | - | window test, failed before | |
-| 3D game in the browser: walk, drive, traffic, enemies, missions, saving, sound, gamepad | game-3d-browser | numbers of the kit, a small game at 60 frames a second | running |
-| town with houses, cars, people, night | town kit | pictures at day, evening and night | running |
+| 3D game in the browser: walk, drive, traffic, enemies, missions, saving, sound, gamepad | game-3d-browser | numbers of the kit, a small game at 60 frames a second | partly: walking, driving and traffic work, 53 frames a second |
+| town with houses, cars, people, night | town kit | pictures at day, evening and night | yes, Agnes built it into an older game |
 | 2D game | game-2d | map, jump and coins, played by a script | |
 | game for several players | multiplayer-game | two players; one that cheats is held | |
 | Godot | godot-game | a small game plays itself and counts three coins | |
-| picture or words to a 3D model | picture-to-3d | words, picture, scooter seen from all sides | |
-| bones and movements for a person | rig-and-animate | arms in T and A pose; idle, walk, run in the glb | |
+| picture or words to a 3D model | picture-to-3d | words, picture, scooter seen from all sides, 6 minutes on this computer | |
+| bones and movements for a person | rig-and-animate | a simple body with its arms slanting down: no point without a bone; idle, walk, run in the glb; a detailed person not tried | |
 | cloth, water, smoke, geometry nodes, film | blender-without-window | cloth falls over a ball, 288 stones, a 20 picture film, water and smoke baked | |
 | CAD (STEP) and 3D print | cad-and-3d-print | plate with four holes, volume equal after reading the STEP, closed mesh | |
 | login and accounts | login-and-accounts | sign-up, wrong password 401, sign-out ends the session | |
 | payments | take-payments | Stripe: a changed message is refused. bKash: written from its documents, not tried (needs a merchant) | |
 | load test, page speed | load-test | Lighthouse ran; autocannon ran | |
-| Android app | android-app | tests, APK built; run in an emulator | |
+| Android app | android-app | APK built, installed in an emulator, a press changed 0 to 1, no crash | |
 | program for Windows with installer | windows-program | built, installed, started, uninstalled | |
 | browser extension | browser-extension | loaded and read a page | |
 | read text in pictures | read-text-in-pictures | English right; Bangla with one wrong letter of 20 | |
 | voice from text | voice-from-text | Bangla mp3 | |
-| edit pictures | edit-pictures | background away | |
+| edit pictures | edit-pictures | background away, logo to SVG, 256 to 1024 px in 15 s | |
 | make a video | make-a-video | picture, voice and zoom to an mp4 | |
 | large tables and charts | big-data-and-charts | 20 million rows in seconds | |
 | train a model | train-a-model | handwritten digits 97.6 % | |
 | chatbot over own documents | ask-own-documents | a Bangla question finds the English sentence | |
 | Arduino and ESP32 | arduino | compiled for Uno; no board here | |
+| WordPress plugin | wordpress | a plugin of our own shows its text in a real WordPress; the Shopify part was not tried | |
+| VR room | vr-and-ar | simulated Quest 3: entered, took a box, moved it, let it go; no real headset, AR not tried | |
+| mail from a program | send-email | one mail with a Bangla subject arrives in the test mailbox | |
+| Lottie animation | lottie-animation | a tick that draws itself, three moments looked at | |
+| database work | database-work | SQLite: change, count, take back, index instead of scan; PostgreSQL, MySQL, MongoDB not tried | |
+| music and sounds | music-and-sounds | 20 s loop, peak 0.89, no step at the seam; nobody has listened to it yet | |
+| put online | put-it-online | container healthy, not root, ends cleanly on this computer; no host was used (needs an account) | |
+| errors of a live site | errors-of-a-live-site | a minified error led to the right file and line; Sentry not tried (needs a token) | |
+| Roblox | roblox-game | place file built, rules tested with Lune; not played in Roblox | |
+| Figma | figma-design | not tried (needs a token), written from its documents | |
 
-Not there yet: VR, Roblox, Unreal, WordPress, Figma, mail, hosting, errors of a live site, database view, making music, faces, control from the phone, talking, work while the computer is off.
+Not there yet: Unreal, face expressions, movement from words, songs with voices, work while the computer is off. Control from the phone and speaking to DROPs exist in the code and were not checked again.
 Needs something that only the owner has: a Mac (iPhone apps), store accounts, a merchant account, a certificate, a board for electronics.
