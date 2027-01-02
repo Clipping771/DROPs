@@ -7,7 +7,8 @@ An ability is a recipe in `src/abilities/<name>.md`: what to take, the steps, th
 | Ability | Recipe | Tried (2027-01-02) | By DROPs |
 |---|---|---|---|
 | watch a video, hear sound (YouTube, page, file) | watch-video | a 20 minute film: all words and 24 pictures in 12 s; an mp4 with three spoken sentences: all right | yes, Agnes: ten points with the right times |
-| work on the screen of the computer | tool `computer` | the switch in Settings; small models get it when the request needs it | not yet |
+| work on the screen of the computer | tool `computer` | a real Windows program opened, read, clicked and filled, also with the real mouse: 9 of 9 tests | not yet |
+| speak to DROPs, also in Bangla | microphone button | a recorded order through the microphone of a real window: right, 30 to 35 s, no key | |
 | message during work is read at the next step | - | window test, failed before | |
 | 3D game in the browser: walk, drive, traffic, enemies, missions, saving, sound, gamepad | game-3d-browser | numbers of the kit, a small game at 60 frames a second | partly: walking, driving and traffic work, 53 frames a second |
 | town with houses, cars, people, night | town kit | pictures at day, evening and night | yes, Agnes built it into an older game |
@@ -43,5 +44,5 @@ An ability is a recipe in `src/abilities/<name>.md`: what to take, the steps, th
 | Roblox | roblox-game | place file built, rules tested with Lune; not played in Roblox | |
 | Figma | figma-design | not tried (needs a token), written from its documents | |
 
-Not there yet: Unreal, face expressions, movement from words, songs with voices, work while the computer is off. Control from the phone and speaking to DROPs exist in the code and were not checked again.
+Not there yet: Unreal, face expressions, movement from words, songs with voices, work while the computer is off. The phone only gets a message when a task ends; DROPs cannot be steered from it.
 Needs something that only the owner has: a Mac (iPhone apps), store accounts, a merchant account, a certificate, a board for electronics.

@@ -464,7 +464,11 @@ async function init() {
           const bytes = new Uint8Array(await blob.arrayBuffer());
           let bin = '';
           for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-          const res = await api.transcribeAudio({ base64: btoa(bin), mimeType, lang: voiceLang(), said: lastWords() });
+          // Without a key the words are found on this computer: half a minute, and longer the first time. Say so where the words will appear.
+          const field = $('#input'), before = field.placeholder;
+          field.placeholder = 'Writing down what you said… the first time this takes a few minutes'; mic.disabled = true;
+          let res;
+          try { res = await api.transcribeAudio({ base64: btoa(bin), mimeType, lang: voiceLang(), said: lastWords() }); } catch (e) { res = { error: e.message }; } finally { field.placeholder = before; mic.disabled = false; }
           if (res?.ok && res.text) insertText(res.text);
           else toast(res?.error || 'Voice transcription failed');
         };
