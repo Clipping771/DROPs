@@ -170,7 +170,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'delete_file',
-    description: 'Delete a file inside the project root (with checkpoint backup for rewind). Also deletes a folder that was made during this task.',
+    description: 'Delete a project file (rewind restores it) or a folder of this task. Full auto: also what the user asked to delete elsewhere, by full path.',
     input_schema: { type: 'object', properties: { path: { type: 'string', description: 'File path relative to project root' } }, required: ['path'] },
   },
   {
@@ -1476,6 +1476,7 @@ async function prepare(ctx, name, input) {
       };
     }
     case 'delete_file': {
+      if (ctx.outside && path.isAbsolute(input.path) && !isInsideRealRoot(root, input.path)) return require('./outside-delete').plan(input.path, root, ctx.outside);
       const abs = resolveInRoot(root, input.path);
       const rel = relOf(root, abs);
       const st = await fsp.stat(abs).catch(() => null);

@@ -1160,6 +1160,7 @@ class AgentSession {
       signal,
       toolTimeoutSeconds: this.settings().toolTimeoutSeconds,
       bitGuardrails: !!this.data.bitGuardrails,
+      outside: require('./outside-delete').grant(this),
       readFiles: this.readFiles,
       procs: this.procs,
       onTodos: (todos, readyIds) => this.updateTodos(todos,

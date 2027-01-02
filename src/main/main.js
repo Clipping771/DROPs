@@ -173,6 +173,7 @@ const deps = {
   },
   getApiKey: () => store.getApiKey(),
   getGeminiKey: () => store.getGeminiKey(),
+  trashItem: (/** @type {string} */ p) => shell.trashItem(p),
   getProviderKey: (id) => store.getProviderKey(id),
   // Full Auto uses the desktop without asking (the owner's choice, 2026-12-19), but only for the project on screen.
   confirmDesktop: async (projectDir) => projectDir === currentProject,
