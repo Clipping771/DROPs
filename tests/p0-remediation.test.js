@@ -658,7 +658,8 @@ test('Phase 5-1: a click in DROPs is enough: Bit and Git actions run without a s
     assert.doesNotMatch(mainSrc, /confirmNative|approval-window/);
     // Yolo behaviour is driven through the real gate in tests/approval-gates.test.js; here, only that main.js uses it.
     assert.match(mainSrc, /handle\('session:setOptions'[\s\S]{0,200}yoloGate\.setOptions/);
-    assert.match(mainSrc, /handle\('agent:send'[\s\S]{0,400}yoloGate\.checkSend/);
+    assert.match(mainSrc, /async function sendToAgent\([\s\S]{0,400}yoloGate\.checkSend/);
+    assert.match(mainSrc, /handle\('agent:send', sendToAgent\)/); const phone = mainSrc.slice(mainSrc.indexOf('const phonePage = '), mainSrc.indexOf('function phoneAnswer(')); assert.match(phone, /sendToAgent\(chat/); assert.doesNotMatch(phone, /submitTask|\.send\(words/, 'the phone goes through the same check as the window');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

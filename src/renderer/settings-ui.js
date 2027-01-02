@@ -34,7 +34,7 @@ window.SettingsUI = (() => {
     const run = async (work) => { try { await work(); } catch (e) { say.className = 'set-say err-text'; say.textContent = t(String(e.message || e).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')); } };
     const code = (ip) => run(async () => {
       const j = await api.phoneJoin(ip), img = h('img'); img.src = `data:image/svg+xml;utf8,${encodeURIComponent(j.svg)}`; img.alt = t('Code to scan with the phone');
-      const words = h('div'); words.append(h('b', '', t('Scan this with the camera of your phone')), h('p', '', t('It works for one phone and for five minutes. Show it to nobody else: who scans it can give DROPs orders on this computer.')));
+      const words = h('div'); words.append(h('b', '', t('Scan this with the camera of your phone')), h('p', '', t('It works for one phone and for five minutes. Show it to nobody else: who scans it can give DROPs orders on this computer. Use it only in a Wi-Fi you trust; in a foreign one take Tailscale.')));
       if (state.addresses.length > 1) for (const a of state.addresses) { const b = h('button', 'set-btn', t(a.kind === 'tailscale' ? 'Works everywhere (Tailscale)' : 'Only at home (Wi-Fi)')); b.type = 'button'; b.title = a.ip; b.setAttribute('aria-pressed', String(j.url.includes(`//${a.ip}:`))); b.onclick = () => code(a.ip); words.append(b); }
       words.append(h('p', '', t('If the page does not open: Windows asks once whether DROPs may be reached, allow it. At home also set your Wi-Fi to Private in the Windows network settings, else Windows keeps the phone out.')));
       spot.replaceChildren(img, words); spot.hidden = false; spot.scrollIntoView({ block: 'nearest' });
