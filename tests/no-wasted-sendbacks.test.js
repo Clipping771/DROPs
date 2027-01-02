@@ -265,3 +265,15 @@ test('the completion audit sees what was changed, without secrets, and not only 
   assert.doesNotMatch(prompt, /topsecretvalue/);
   assert.doesNotMatch(prompt, /### b\.js/);
 });
+
+test('a model that only says what it will do is told to start, before its language is looked at; an answer and a question stay', async (t) => {
+  // 2027-01-02: "first I will watch the video" came back as "write the same again in Banglish, call no tool", and the job ended after 5 seconds with nothing done.
+  const ask = 'ei page e button er count thik koro, kaj shesh na hole thamba na', write = { name: 'write_file', input: { path: 'app.js', content: 'let n = 1;\n' } };
+  const sent = await play(t, temp(t, { 'app.js': 'let n = 0;\n' }), ['Ami age code ta dekhbo, tarpor plan korbo, ar porer build + verify.', write, 'Button er count ekhon thik moto kaj kore, karon n ekhon 1 theke shuru hoy.'], { autoVerify: false }, ask);
+  const start = sent.find((x) => /\[DROPs start\]/.test(x)); assert.ok(start, sent.join('\n')); assert.ok(!sent.some((x) => /Write the same answer again/.test(x) && sent.indexOf(x) < sent.indexOf(start)));
+  const count = async (reply, text) => (await play(t, temp(t, { 'app.js': 'let n = 0;\n' }), [reply], { autoVerify: false }, text)).filter((x) => /\[DROPs start\]/.test(x)).length;
+  assert.equal(await count("I'll add the button now.", 'add a reset button'), 2, 'twice at most, then the user reads it');
+  assert.equal(await count('Which page do you mean? I will change it then.', 'add a reset button'), 0);
+  assert.equal(await count('A closure keeps the variables around it alive. I will give an example: count in app.js.', 'what is a closure?'), 0);
+  assert.equal(await count('The reset button is there already, in index.html line 4.', 'add a reset button'), 0);
+});

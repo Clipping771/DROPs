@@ -145,14 +145,14 @@ test('DROPs looks again after a repair, three times at most', async () => {
   assert.equal(calls, 3, 'not again without a change, and not for ever');
 });
 
-test('searching with the words of two tools finds both', () => {
+test('searching with the words of two tools finds both', async () => {
   const { EARLY_TOOL_HANDLERS } = require('../src/main/agent-tool-dispatch');
   const defs = ['get_scene_info', 'execute_blender_code', 'generate_image'].map((n) => ({ name: 'mcp__blender__' + n, description: n }));
   const run = { guard: { record() {} } };
-  const find = (query) => EARLY_TOOL_HANDLERS.search_tools({ emit() {}, deps: { mcp: { toolDefs: () => defs } } }, { u: { id: 'q', name: 'search_tools', input: { query } }, meta: {}, run, fail: assert.fail }).content;
-  assert.match(find('blender execute code scene info'), /execute_blender_code/);
-  assert.match(find('blender execute code scene info'), /get_scene_info/);
-  assert.match(find('quarterly tax report'), /No built-in/);
+  const find = async (query) => (await EARLY_TOOL_HANDLERS.search_tools({ emit() {}, deps: { mcp: { toolDefs: () => defs } } }, { u: { id: 'q', name: 'search_tools', input: { query } }, meta: {}, run, fail: assert.fail })).content;
+  assert.match(await find('blender execute code scene info'), /execute_blender_code/);
+  assert.match(await find('blender execute code scene info'), /get_scene_info/);
+  assert.match(await find('quarterly tax report'), /No built-in/);
 });
 
 test('a server that ends during a call comes back with the next one, every time, and keeps its tools listed', async () => {

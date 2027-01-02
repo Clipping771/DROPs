@@ -938,6 +938,17 @@ async function finalAnswerStep(session, t, message) {
     session._waitingRun = { edited, editedFiles, verifiedAfterEdit, lastVerify, diagErrors, toolCalls };
     return BREAK;
   }
+  // Nothing was called in this whole turn and the reply only says what will be done: the turn ended here, and the user waited for nothing.
+  const promise = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  if (!run.toolCalls && !t.noChange && (run.startNudges || 0) < 2 && !isPlanMode(session.data.mode) && !session.data.bitGuardrails && require('./turn-guards').onlyPromises(promise)
+    && (require('../shared/mid-run-intent').isWorkRequest(t.text) || require('./abilities').forText(t.text).length)) {
+    run.startNudges = (run.startNudges || 0) + 1;
+    session.emit('answer-superseded', {});
+    session.emit('notice', { internal: true, message: 'The agent only said what it will do; telling it to start.' });
+    session.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs start] You said what you will do, but called no tool: nothing has happened yet, and a reply without a tool call ends the work. Call the first tool now, in this reply, and go on until the request is done. Say nothing was seen, heard or done that no tool has shown you.' }] });
+    session.save();
+    return CONTINUE;
+  }
   const verdict = await verifyCompletion(session, t, message);
   if (verdict) return verdict;
   await require('./agent-completion').removeLastCheck(session, t);
