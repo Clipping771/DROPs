@@ -223,7 +223,7 @@ function answerFindings(session, t, replyText, findings) {
   } else if (!run.edited && !run.cannotNudges && !t.noChange && saysCannot(replyText)) {
     run.cannotNudges = 1;
     const said = saysCannot(replyText), abilities = require('./abilities'), fit = abilities.find(`${t.text} ${said}`.slice(0, 1500), 1)[0];
-    findings.push(`[DROPs ability check] You told the user: "${said}" That is not checked, and probably wrong: this computer runs programs, a browser and scripts for you. ${fit ? `There is a tested way:\n${abilities.write(fit)}\n` : 'Call search_tools now with what is needed (for example "speech to text"): it finds loaded tools, tested recipes and free published programs. '}Do the job that way. Only if that really fails, say what you tried and what it answered, and the nearest thing that does work.`);
+    findings.push(`[DROPs ability check] You told the user: "${said}" That is not checked, and probably wrong: this computer runs programs, a browser and scripts for you. ${fit ? `There is a tested way:\n${abilities.write(fit, session.data.projectDir)}\n` : 'Call search_tools now with what is needed (for example "speech to text"): it finds loaded tools, tested recipes and free published programs. '}Do the job that way. Only if that really fails, say what you tried and what it answered, and the nearest thing that does work.`);
     session.emit('notice', { internal: true, message: 'Ability check: the agent said it cannot do this without having looked for a way; sending it back.' });
   } else if ((run.repeatNudges || 0) < 2 && isRepeatedAssistantReply(replyText, run.prevAssistantReply)) {
     run.repeatNudges = (run.repeatNudges || 0) + 1;

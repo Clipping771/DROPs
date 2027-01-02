@@ -13,7 +13,7 @@ function all() {
   for (const f of fs.readdirSync(DIR).filter((n) => n.endsWith('.md')).sort()) {
     const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(fs.readFileSync(path.join(DIR, f), 'utf8')); if (!m) continue;
     const head = Object.fromEntries(m[1].split(/\r?\n/).map((l) => [l.slice(0, l.indexOf(':')).trim(), l.slice(l.indexOf(':') + 1).trim()]));
-    cache.push({ id: f.slice(0, -3), title: head.title, words: head.words || '', when: new RegExp(head.when, 'iu'), not: head.not ? new RegExp(head.not, 'iu') : null, body: m[2].trim() });
+    cache.push({ id: f.slice(0, -3), title: head.title, words: head.words || '', files: (head.files || '').split(/[\s,]+/).filter(Boolean), when: new RegExp(head.when, 'iu'), not: head.not ? new RegExp(head.not, 'iu') : null, body: m[2].trim() });
   }
   return cache;
 }
@@ -29,9 +29,15 @@ function forText(text, most = 2) {
   }
   return hits.sort((x, y) => y[0] - x[0]).slice(0, most).map(([, a]) => a);
 }
-const write = (a) => `${MARK} ${a.id}] ${a.title}\n${a.body}`;
+/** Lays the tested scripts of a recipe into .drops/kits of the project: a program of its own (Blender, Python) cannot read inside the app. */
+function lay(a, projectDir) {
+  if (!a.files.length || !projectDir) return;
+  const to = path.join(projectDir, '.drops', 'kits');
+  try { fs.mkdirSync(to, { recursive: true }); for (const f of a.files) { const own = fs.readFileSync(path.join(DIR, f)), at = path.join(to, f); let there = null; try { there = fs.readFileSync(at); } catch { /* not there yet */ } if (!there?.equals(own)) fs.writeFileSync(at, own); } } catch { /* a folder that cannot be written: the recipe still says what the script does */ }
+}
+const write = (a, projectDir = '') => { lay(a, projectDir); return `${MARK} ${a.id}] ${a.title}\n${a.body}`; };
 const told = (session, id) => (session.data.messages || []).some((m) => Array.isArray(m.content) && m.content.some((b) => (b.type === 'text' ? String(b.text) : b.type === 'tool_result' && typeof b.content === 'string' ? b.content : '').includes(`${MARK} ${id}]`)));
-function notesFor(session, text) { return forText(text).filter((a) => !told(session, a.id)).map(write).join('\n\n'); }
+function notesFor(session, text) { return forText(text).filter((a) => !told(session, a.id)).map((a) => write(a, session.data.projectDir)).join('\n\n'); }
 
 /** By the words of a search: a recipe whose name, title or words hold them, or whose own pattern matches. */
 function find(query, most = 2) {

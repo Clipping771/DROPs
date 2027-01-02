@@ -122,7 +122,7 @@ async function searchTools(session, { u, meta, run, fail }) {
   let text = names.length ? `Tools available on the next call: ${names.join(', ')}` : 'No built-in or connected MCP tools match that query.';
   if (!exact) {
     const abilities = require('./abilities'), recipes = abilities.find(query);
-    if (recipes.length) text += `\n\n${recipes.map(abilities.write).join('\n\n')}`;
+    if (recipes.length) text += `\n\n${recipes.map((a) => abilities.write(a, session.data?.projectDir)).join('\n\n')}`;
     else if (!names.length) text += `\n\n${await abilities.outside(query, (url) => require('./tools').safeFetch(url, { signal: AbortSignal.timeout(12000) })) || 'Nothing is published under these words either: try others, or web_search.'}`;
   }
   run.guard.record(u.name, u.input, true);

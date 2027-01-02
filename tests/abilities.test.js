@@ -8,7 +8,8 @@ const SAID = { 'game-3d-browser': ['browser e ekta 3D game banao', 'make a 3D ra
   'cad-and-3d-print': ['make a bracket I can 3D print', 'ekta phone stand er STEP file banao'], 'read-text-in-pictures': ['extract text from images in this folder', 'chobi theke lekha: lekha theke chobi na, OCR koro'], 'voice-from-text': ['make a voiceover for this script', 'ei lekha ta Bangla voice e banao'],
   'edit-pictures': ['remove the background of photo.jpg', 'logo.png to svg', 'background soriye dao'], 'make-a-video': ['make a 30 second promo video', 'ei chobi gula diye video banao', 'cut the first 10 seconds of a.mov, a video'], 'big-data-and-charts': ['analyze sales.csv', 'excel file ta theke chart report dao'],
   'train-a-model': ['train a spam classifier', 'AI model train koro'], 'ask-own-documents': ['chatbot that answers from our PDFs', 'RAG banao'], arduino: ['Arduino diye LED blink', 'ESP32 temperature sensor'], 'multiplayer-game': ['make it multiplayer', 'online game with rooms'], 'load-test': ['how many users can this API handle', 'load test koro'],
-  'godot-game': ['Godot e platformer banao'], 'login-and-accounts': ['add login and sign up', 'login system banao'], 'take-payments': ['bKash payment add koro', 'add Stripe checkout'], 'browser-extension': ['make a Chrome extension that counts words'] };
+  'godot-game': ['Godot e platformer banao'], 'login-and-accounts': ['add login and sign up', 'login system banao'], 'take-payments': ['bKash payment add koro', 'add Stripe checkout'], 'browser-extension': ['make a Chrome extension that counts words'],
+  'windows-program': ['ei app er Windows installer banao', 'make a setup.exe'], 'blender-without-window': ['cloth simulation banao', 'make a 3D animation of a ball'], 'rig-and-animate': ['rig this character', 'ei manush ta ke hatano animation dao, character animation'] };
 const NOTHING = ['fix the login page', 'make the header blue', 'explain this function', 'hi', 'rename this variable', 'why does the test fail', 'ei file ta poro', 'add a video player to the page', 'https://github.com/a/b look at this', 'login page er color blue koro', 'fix the login bug', 'the chart on the dashboard is too small', 'write unit tests for the parser', 'resize the sidebar', 'add a video player', 'the model name is wrong in the header'];
 
 test('each request brings its recipe, ordinary work brings none, and no recipe is long', () => {
@@ -21,6 +22,13 @@ test('a recipe is given once, and search_tools finds it by its words', () => {
   const s = chat(), notes = ab.notesFor(s, 'make a 3D racing game'); assert.match(notes, /createPlay/);
   s.data.messages.push({ role: 'user', content: [{ type: 'text', text: notes }] }); assert.equal(ab.notesFor(s, 'make a 3D racing game'), '');
   assert.equal(ab.find('gamepad')[0].id, 'game-3d-browser'); assert.deepEqual(ab.find('zzz qqq'), []);
+});
+
+test('the scripts of a recipe are laid into the project, and an old copy is renewed', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-kits-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const s = { data: { messages: [], projectDir: dir } }, at = path.join(dir, '.drops', 'kits', 'rig.py'); assert.match(ab.notesFor(s, 'rig this character'), /\.drops\/kits\/rig\.py/);
+  const own = fs.readFileSync(path.join(ab.DIR, 'rig.py'), 'utf8'); assert.equal(fs.readFileSync(at, 'utf8'), own); fs.writeFileSync(at, 'old'); ab.notesFor(s, 'rig this character'); assert.equal(fs.readFileSync(at, 'utf8'), own);
+  for (const a of ab.all()) for (const f of a.files) assert.ok(fs.existsSync(path.join(ab.DIR, f)), `${a.id} names ${f}`);
 });
 
 test('for what no recipe covers, the public lists are asked, and their words stay a list', async () => {
