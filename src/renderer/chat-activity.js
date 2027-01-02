@@ -462,6 +462,10 @@ function onEvent(ev) {
       if (cur) Panels.renderStatus();
       break;
     }
+    case 'user-elsewhere': // written on the phone: the window shows it like a message of its own
+      appendUser(v, ev.text, null);
+      if (cur) autoScroll(v);
+      break;
     case 'session-title':
       v.data.title = ev.title;
       if (cur) $('#sessionTitle').textContent = chatName(ev.title);

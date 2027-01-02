@@ -50,6 +50,7 @@ const DEFAULTS = {
   // behaviour & appearance
   restoreLastProject: false,
   notifyApproval: true,
+  phonePage: false, // DROPs on the phone (remote.js): off until the user switches it on
   phoneAddress: '', // ntfy topic or webhook that gets a short message while the user is away (phone.js)
   sendKey: 'enter',
   chatSize: 'default',
@@ -692,6 +693,11 @@ async function setBrowserLogins(projectDir, value) {
     writeJson(file, all, { privateFile: true });
   });
 }
+
+const phonesFile = () => path.join(dir(), 'phones.json');
+/** The joined phones with their keys, locked like the API keys. */
+async function getPhones() { const text = await decryptAsync(readJson(phonesFile(), {})?.enc); try { const all = text ? JSON.parse(text) : []; return Array.isArray(all) ? all : []; } catch { return []; } }
+async function setPhones(phones) { const enc = await encryptAsync(JSON.stringify(phones)); withFileLockSync(phonesFile(), () => { uncacheDecrypted(readJson(phonesFile(), {})?.enc); writeJson(phonesFile(), { enc }, { privateFile: true }); }); }
 
 function isValidProviderUrl(u) {
   if (!u) return true;
@@ -1432,4 +1438,4 @@ function recordModelOutcome({ model = '', category = '', passed = false, cost = 
   } catch { /* best-effort stats persistence */ }
 }
 
-module.exports = { lastAnswerLine, init, keepSpares, getDataDir: dir, setSettingsAsync, getMcpOAuth, setMcpOAuth, getBrowserLogins, setBrowserLogins, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, pruneMissingProjects, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };
+module.exports = { lastAnswerLine, init, keepSpares, getDataDir: dir, setSettingsAsync, getMcpOAuth, setMcpOAuth, getBrowserLogins, setBrowserLogins, getPhones, setPhones, gcBlobs, getSettings, setSettings, getApiKey, getGeminiKey, getProviderKey, hasUnreadableOsKey, addRecentProject, pruneMissingProjects, clearProjectHistory, newSession, saveSession, stageSession, flushSessionWrites, loadSession, deleteSession, clearSessionHistory, listSessions, persistSessionIndex, searchSessions, getModelStats, recordModelOutcome, writeJson, readJsonWithBackup, withFileLockSync, restrictFilePermissions, localEncKey, flushIndex, _blobCacheStats: () => ({ count: blobHashes.size, bytes: blobHashesBytes }), _decryptedCacheSize: () => decrypted.size };

@@ -17,6 +17,34 @@ window.SettingsUI = (() => {
   ];
 
   /** The words of every page: what is saved, what it is called, and what it means. */
+  /** Joining, seeing and removing phones. These act at once and have nothing to do with Save. */
+  function phonePart(m) {
+    const t = window.uiText, say = $('#phonePageSay', m), onOff = $('#phoneSwitch', m), add = $('#phoneAdd', m), spot = $('#phoneJoin', m), list = $('#phoneList', m);
+    let state = { on: false, phones: [], addresses: [] };
+    const draw = (now) => {
+      state = now; onOff.textContent = t(now.on ? 'Switch off' : 'Switch on'); add.hidden = !now.on; if (!now.on) spot.hidden = true;
+      say.className = 'set-say';
+      say.textContent = !now.on ? '' : !now.addresses.length ? t('This computer is in no network that a phone could reach. Connect it to your Wi-Fi.') : t(now.addresses[0].kind === 'tailscale' ? 'On. Works from everywhere through Tailscale.' : 'On. Works in the same Wi-Fi. To use it on the way, install the free app Tailscale on this computer and on the phone.');
+      list.replaceChildren(...now.phones.map((p) => {
+        const row = h('div', 'set-item'), text = h('div', 'set-text'), out = h('button', 'set-btn', t('Remove'));
+        text.append(h('b', '', p.name), h('p', '', new Date(p.seen || p.at).toLocaleString())); out.type = 'button'; out.setAttribute('aria-label', `${t('Remove')} ${p.name}`);
+        out.onclick = async () => draw(await api.phoneRemove(p.id)); row.append(text, out); return row;
+      }));
+    };
+    const run = async (work) => { try { await work(); } catch (e) { say.className = 'set-say err-text'; say.textContent = t(String(e.message || e).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')); } };
+    const code = (ip) => run(async () => {
+      const j = await api.phoneJoin(ip), img = h('img'); img.src = `data:image/svg+xml;utf8,${encodeURIComponent(j.svg)}`; img.alt = t('Code to scan with the phone');
+      const words = h('div'); words.append(h('b', '', t('Scan this with the camera of your phone')), h('p', '', t('It works for one phone and for five minutes. Show it to nobody else: who scans it can give DROPs orders on this computer.')));
+      if (state.addresses.length > 1) for (const a of state.addresses) { const b = h('button', 'set-btn', t(a.kind === 'tailscale' ? 'Works everywhere (Tailscale)' : 'Only at home (Wi-Fi)')); b.type = 'button'; b.title = a.ip; b.setAttribute('aria-pressed', String(j.url.includes(`//${a.ip}:`))); b.onclick = () => code(a.ip); words.append(b); }
+      words.append(h('p', '', t('If the page does not open: Windows asks once whether DROPs may be reached, allow it. At home also set your Wi-Fi to Private in the Windows network settings, else Windows keeps the phone out.')));
+      spot.replaceChildren(img, words); spot.hidden = false; spot.scrollIntoView({ block: 'nearest' });
+    });
+    onOff.onclick = () => run(async () => draw(await api.phoneSwitch(!state.on)));
+    add.onclick = () => code();
+    const off = api.onPhones(async (ev) => { if (!m.isConnected) { off?.(); return; } if (ev.what === 'joined') { spot.hidden = true; toast(`${t('Joined:')} ${ev.name}`); } draw(await api.phonePage()); });
+    run(async () => draw(await api.phonePage()));
+  }
+
   function pages() {
     const { row, flip, pick, seg, dots, line, list, input, field, num, area, chips, btn, does, fold, part } = window.SettingsView;
     const langs = LANGS.filter(([code]) => code !== 'auto'), t = window.uiText;
@@ -41,6 +69,8 @@ window.SettingsUI = (() => {
         ${part('While you are away')}
         ${flip('setNotify', 'Show a notification', 'When DROPs is done or needs you, and its window is in the background.')}
         ${field('setPhone', 'Write to my phone', 'Free: install the ntfy app, subscribe to a long secret name, and put its address here. A Slack or Discord webhook works too. It only says that DROPs is done or needs you, nothing about your project.', 'placeholder="https://ntfy.sh/a-long-secret-name"', { end: btn('testPhone', 'Send a test'), status: 'phoneStatus', find: 'phone notification ntfy' })}
+        ${does('Use DROPs from my phone', 'Write to DROPs, see what it does, answer and stop it, from a page in the browser of your phone. This computer must be on. Only phones you join here get in, and nothing of it is on the open internet.', btn('phoneSwitch', 'Switch on') + btn('phoneAdd', 'Join a phone'), { status: 'phonePageSay', find: 'phone mobile remote qr tailscale wifi' })}
+        <div id="phoneJoin" class="set-phone" hidden></div><div id="phoneList"></div>
         ${flip('setKeepAwake', 'Keep the computer awake', 'Only while DROPs works and the computer is plugged in. Closing the lid still puts it to sleep.')}
         ${part('Opening and closing')}
         ${flip('setRestore', 'Open the last project', 'When DROPs starts.')}
@@ -353,6 +383,7 @@ window.SettingsUI = (() => {
       const r = await api.testPhone($('#setPhone', m).value.trim()).catch((e) => ({ ok: false, error: e.message }));
       say.textContent = window.uiText(r.ok ? 'Sent. Look at your phone.' : r.error);
     };
+    phonePart(m);
     val('#setSendKey', s.sendKey || 'enter'); val('#setChatSize', s.chatSize || 'default'); val('#setChatWidth', s.chatWidth || 'default'); val('#setDensity', s.density || 'default'); val('#setAccent', s.accent || 'mono');
     val('#setChatActivity', s.chatActivity === 'inline' ? 'inline' : 'inspector');
     val('#setMcp', Object.keys(s.mcpServers || {}).length ? JSON.stringify(s.mcpServers, null, 2) : '');
