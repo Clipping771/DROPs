@@ -14,6 +14,8 @@ const MAX_ASKS = 250; // the order of a whole game has about 200 points; 30 was 
 const REQUIREMENT_CHECK = /^Run\s+check_requirement\s+for\s+[a-z0-9_-]+$/i;
 // Always succeed, whatever the step did.
 const EMPTY_CHECK = /^(?:echo\b[^&|;]*|true|exit(?:\s+0)?|ls|dir|pwd|cd(?:\s+\S+)?)$/i;
+// node -e "console.log('BROWSER-STEP: play it')": written by a model whose step had been refused for having no command.
+const ONLY_PRINTS = /^node\s+(?:-e|--eval)\s+"\s*console\.log\('[^']*'\);?\s*"$/i;
 // Steps that look or run, and change no file of the project themselves.
 const CHANGES_NO_FILES = /^(?:run|re-?run|verify|test|check|start|launch|inspect|review|read|confirm|validate|deploy|commit)\b/i;
 const DOC_FILE = /\.(?:md|mdx|txt|rst|adoc)$/i;
@@ -23,7 +25,7 @@ function checkable(acceptance) {
   const text = String(acceptance || '').trim();
   if (REQUIREMENT_CHECK.test(text)) return true;
   const command = acceptanceCommand(text);
-  return !!command && !EMPTY_CHECK.test(command);
+  return !!command && !command.split(/\s*(?:&&|;)\s*(?=(?:[^"]*"[^"]*")*[^"]*$)/).filter(Boolean).every((part) => EMPTY_CHECK.test(part) || ONLY_PRINTS.test(part));
 }
 
 /** The separate jobs named in a step title: "UI, move history, AI player, and verify build" is four. */

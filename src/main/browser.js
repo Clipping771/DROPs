@@ -1084,6 +1084,7 @@ async function snapshot(page, s, { full = false } = {}) {
   s.lastEvents = events;
   const api = s.takeApi();
   const url = page.url();
+  const eye = await require('./scene-eye').look(page);
   const text = [
     `URL: ${url}${s.lastStatus ? ` (HTTP ${s.lastStatus})` : ''}`,
     `Title: ${info.title || '(none)'}`,
@@ -1093,13 +1094,13 @@ async function snapshot(page, s, { full = false } = {}) {
     info.noViewport && !s.viewportTold && (s.viewportTold = true) ? 'Note: no <meta name="viewport">, so a phone shows this page zoomed out and tiny.' : '',
     info.layoutIssues?.length ? `Layout issues: ${info.layoutIssues.join('; ')}.` : '',
     info.dupes?.length ? `Duplicate test ids (the same id in different places, e.g. a desktop and a mobile menu): ${info.dupes.join(', ')}. Automated tests that look for one of these will fail: render each once, or give the copies different ids.` : '',
-    (await require('./scene-eye').look(page)).line,
+    eye.line,
     events.length ? `Problems since the last step:\n- ${events.slice(0, 12).join('\n- ')}` : 'Problems since the last step: none',
     api.length ? `API calls since the last step: ${api.slice(-10).join('; ')}` : '',
     `Interactive elements (${info.items.length}):\n${info.items.map((i) => '- ' + i).join('\n') || '(none)'}`,
     `Visible text:\n${combinedVisibleText || '(empty page)'}`,
   ].filter(Boolean).join('\n');
-  return { text, url, visibleText: combinedVisibleText, pageText: [info.whole, info.written, ...frameTexts].filter(Boolean).join('\n\n') };
+  return { ...(eye.faults ? { scene: eye.faults } : {}), text, url, visibleText: combinedVisibleText, pageText: [info.whole, info.written, ...frameTexts].filter(Boolean).join('\n\n') };
 }
 
 /**

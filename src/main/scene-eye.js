@@ -182,8 +182,10 @@ async function look(page) {
   try {
     const at = await holder(page), said = inWords(await at.evaluate(measured)), wall = said.line ? await at.evaluate(walled).catch(() => null) : null;
     if (wall != null && wall >= 0.85) said.line += ` ${Math.round(wall * 100)}% of the upper half of the picture is a wall less than 15 units away. If this is meant to be outside, the viewer stands in front of or between buildings: check the place and the direction it starts with.`;
-    if (said.line) said.line += shownInWords(await at.evaluate(shown).catch(() => null)) + loadedInWords(loaded(page));
-    return said;
+    if (!said.line) return said;
+    const s = await at.evaluate(shown).catch(() => null);
+    said.line += shownInWords(s) + loadedInWords(loaded(page));
+    return { ...said, faults: { away: said.issue || null, still: s?.still >= 5000 ? `the 3D page stood still for ${Math.round(s.still / 1000)} seconds` : null, dark: s?.black >= 0.4 ? `${Math.round(s.black * 100)}% of the picture of the 3D scene is almost black` : null } };
   } catch { return { line: '', issue: '' }; }
 }
 
@@ -191,4 +193,15 @@ async function look(page) {
 const where = async (page) => (await holder(page)).evaluate(() => { const e = globalThis.__dropsEye; return e?.camera ? e.at(e.camera) : null; }).catch(() => null);
 const apart = (a, b) => (a && b ? Number(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]).toFixed(1)) : null);
 
-module.exports = { shown, shownInWords, watch, loaded, loadedInWords, walled, where, apart, listen, measured, inWords, look };
+/**
+ * What was wrong with the 3D scene at the last look at it, kept in the run: said once in a line, such a fault was read over six
+ * times. A new look replaces it; a pause is over only when the page was loaded anew and did not stand still again.
+ */
+function noteScene(run, { input }, res) {
+  const now = res?.scene; if (!run || !now) return;
+  const still = now.still || (['open', 'reload'].includes(input?.action) ? null : run.sceneStill) || null;
+  run.sceneStill = still;
+  run.sceneFault = [now.away, still, now.dark].filter(Boolean).join('; ') || null;
+}
+
+module.exports = { noteScene, shown, shownInWords, watch, loaded, loadedInWords, walled, where, apart, listen, measured, inWords, look };

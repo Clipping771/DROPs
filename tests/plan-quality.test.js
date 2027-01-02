@@ -65,7 +65,7 @@ test('a sound plan is accepted: checks, files, document steps, steps that only r
 });
 
 test('a check that cannot fail is no check, and the parts of a step are counted', () => {
-  for (const text of ['echo done', 'true', 'exit 0', 'ls', 'It works', '']) assert.equal(checkable(text), false, text);
+  for (const text of ['echo done', 'true', 'exit 0', 'ls', 'It works', '', `node -e "console.log('BROWSER-STEP: play it')" && echo RUN_STEP`]) assert.equal(checkable(text), false, text);
   for (const text of ['npm test', 'Run npm run build', 'echo building && npm test', 'test -f dist/index.html']) assert.equal(checkable(text), true, text);
   assert.equal(stepParts('Implement UI overlays, move history, AI player, and verify build'), 4);
   assert.equal(stepParts('Create the board and pieces'), 2);
@@ -552,4 +552,16 @@ test('a failed step that only repairs a test is to stand last; a failed step of 
   assert.match(await fail(['tests/player_headless.mjs']), /only repairs a test.*play.*first/s);
   assert.doesNotMatch(await fail(['js/player.js', 'tests/player.test.js']), /only repairs a test/);
   assert.doesNotMatch(await fail(['tests/player.test.js'], []), /only repairs a test/, 'nothing else is waiting');
+});
+
+// Three steps "play the game in the browser" had a check that only printed a line, and counted as proved.
+test('a step whose check can only print something is finished, but not proved', async (t) => {
+  const os = require('node:os'), fs = require('node:fs'), path = require('node:path'), cli = require('../src/cli'), { AgentSession } = require('../src/main/agent'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-print-'));
+  const agent = new AgentSession(cli.initSessionData({ project: root, mode: 'yolo' }), { send: () => {}, save: () => {}, getSettings: () => ({ autoVerify: false }), getApiKey: () => null, getGeminiKey: () => null, getModelStats: () => ({}) });
+  t.after(async () => { await agent.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
+  const ctx = agent.makeCtx({ at: Date.now(), files: {} }, new AbortController().signal), run = { editedFiles: new Set(), diagErrors: new Map(), cross: null, verify: null };
+  for (const [acceptance, unchecked] of [[`node -e "console.log('BROWSER-STEP: play it')"`, true], [`node -e "require('assert')(1)"`, undefined]]) {
+    const task = /** @type {any} */ ({ id: 'play', content: 'Play it', acceptance, files: [] });
+    assert.equal((await agent.runTaskAcceptance(task, ctx, run, { model: 'claude-haiku-5-5' })).passed, true, task.evidence); assert.equal(task.unchecked, unchecked);
+  }
 });

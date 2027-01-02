@@ -392,6 +392,7 @@ async function trackBrowser(session, { u, run, ctx }, res, isError, text) {
     session._devServerUrl = u.input.url;
   }
   if (u.input.action !== 'close') await session.emitFrame(session.data.projectDir, u.input.action);
+  if (!isError) require('./scene-eye').noteScene(run, u, res);
   let issue = pageProblem(res, run);
   if (issue && run.edited && await require('./old-page').deadBefore(session, run, issue, ctx?.signal)) issue = null; // as before this request
   const loads = ['open', 'reload'].includes(u.input.action), page = loads ? pageOf(res?.url || u.input.url) : '';

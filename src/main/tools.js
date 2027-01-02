@@ -1862,7 +1862,7 @@ async function prepare(ctx, name, input) {
             else if (input.action === 'open' || (input.action === 'new_tab' && input.url)) setBrowserHost(root, host);
           }
           const siteHost = browser.activeHost(root) || browserHosts.get(root) || host;
-          return { text: untrustedWeb(r.text, `the page on ${siteHost}`), uiIssue: r.issue || null, url: r.url, ...(r.film ? { film: r.film } : {}), ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
+          return { text: untrustedWeb(r.text, `the page on ${siteHost}`), uiIssue: r.issue || null, url: r.url, ...(r.scene ? { scene: r.scene } : {}), ...(r.film ? { film: r.film } : {}), ...(r.images ? { images: r.images.map((b) => ({ ...b, _toolImage: true })) } : {}) };
         },
       };
     }

@@ -824,6 +824,7 @@ class AgentSession {
       ctx.signal?.throwIfAborted();
       const checked = reqId && (this.data.requirements || []).find((r) => r.id === reqId);
       const passed = Boolean(result && !result.is_error && (!reqId || checked?.status === 'verified'));
+      if (passed && name === 'shell' && !require('./plan-quality').checkable(acc)) task.unchecked = true; // it can only print something
       task.evidence = String(result?.content || '').trim().slice(0, 400) || (passed ? 'Acceptance check passed' : 'Acceptance check failed');
       return { passed, output: task.evidence };
     } catch (e) {
@@ -2210,6 +2211,7 @@ class AgentSession {
         }
         if (run.edited) { leadRun.edited = true; leadRun.verifiedAfterEdit = false; }
         if (run.uiDirty) leadRun.uiDirty = true;
+        if ('sceneFault' in run) Object.assign(leadRun, { sceneFault: run.sceneFault, sceneStill: run.sceneStill }); // seen by the helper, to be answered for by the lead
         leadRun.toolCalls = (leadRun.toolCalls || 0) + (run.toolCalls || 0);
         // In a real run a helper had written its file after 15 steps and tested it until the limit; the finished work counted as failed.
         // Two helpers sent to write main.js read and repaired other files until their limit: the file itself was never begun.

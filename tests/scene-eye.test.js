@@ -118,3 +118,18 @@ test('a 3D page that stands still, or whose picture is mostly black, is told so;
   assert.match(await see('/black', 1), /60% of the picture is almost black/);
   assert.doesNotMatch(await see('/good', 1), /stood still|almost black/);
 });
+
+// "47% of the picture is almost black" was said six times in a real run, and the helper reported its step as done.
+test('a fault of a 3D scene seen while it was played holds back the end, until a look without it', async () => {
+  const { noteScene } = require('../src/main/scene-eye'), run = /** @type {any} */ ({ edited: true });
+  const see = (action, scene) => noteScene(run, { input: { action } }, { scene });
+  see('press', { dark: 'half of it is black' }); assert.equal(run.sceneFault, 'half of it is black');
+  see('press', { dark: null }); assert.equal(run.sceneFault, null, 'another place, not black');
+  see('press', { still: 'stood still for 14 s' }); see('press', { dark: null }); assert.match(run.sceneFault, /14 s/, 'a pause is over when the page was loaded anew without it');
+  noteScene(run, { input: { action: 'press' } }, {}); assert.match(run.sceneFault, /14 s/, 'a page without a scene says nothing');
+  see('open', { dark: null }); assert.equal(run.sceneFault, null);
+  const { uiAndPlanFindings } = require('../src/main/agent-completion'), said = [];
+  const session = /** @type {any} */ ({ data: { todos: [] }, uiCheckOn: () => true, emit() {}, autoLesson() {} }), t = { s: {}, run: { edited: true, sceneFault: 'half of it is black' } };
+  for (let i = 0; i < 4; i++) uiAndPlanFindings(session, t, 'Done.', said);
+  assert.equal(said.filter((x) => /half of it is black/.test(x)).length, 2, 'twice, then it may end');
+});
