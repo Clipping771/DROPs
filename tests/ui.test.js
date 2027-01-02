@@ -5655,6 +5655,18 @@ test('Settings: a wrong entry in a folded part is shown, and what belongs to a s
   await win.waitForSelector('.settings-page', { state: 'detached' });
 });
 
+test('Settings: DROPs from the phone is off until it is switched on, shows its code, lists and removes a phone', async () => {
+  await win.evaluate(() => Panels.openSettings()); const sw = win.locator('#phoneSwitch'), add = win.locator('#phoneAdd'); await sw.waitFor(); await sw.scrollIntoViewIfNeeded();
+  assert.equal((await win.evaluate(() => window.drops.phonePage())).on, false, 'nobody listens before the user wants it'); assert.equal(await add.isVisible(), false);
+  await sw.click(); await win.waitForFunction(async () => (await window.drops.phonePage()).on || document.querySelector('#phonePageSay').textContent.length > 5, null, { timeout: 10_000 });
+  const state = await win.evaluate(() => window.drops.phonePage());
+  if (state.on && state.addresses.length) { // a CI computer may have no network of its own
+    await add.click(); await win.locator('#phoneJoin img').waitFor(); const url = (await win.evaluate(() => window.drops.phoneJoin())).url; assert.match(url, /^http:\/\/[\d.]+:\d+\/#p=/); assert.equal((await fetch(url.split('#')[0])).status, 200);
+  }
+  await sw.click(); await win.waitForFunction(async () => !(await window.drops.phonePage()).on, null, { timeout: 5000 }); assert.equal(await win.evaluate(() => S.settings.phonePage === true), false); assert.equal(await win.locator('#phoneJoin').isVisible(), false);
+  await win.locator('#closeSettingsTop').click();
+});
+
 test('Settings: the phone address is saved, a wrong one is refused in words, and Test says what happened', async () => {
   await win.evaluate(() => SettingsUI.openSettings('general'));
   const field = win.locator('#setPhone');

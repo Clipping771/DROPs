@@ -1751,7 +1751,7 @@ class AgentSession {
       });
       meta.status = ok ? 'done' : 'error'; meta.output = text; this.emit('tool-end', { id: u.id, ok, output: text, ...(images ? { images: images.map((b) => ({ source: b.source })) } : {}) }); return { type: 'tool_result', tool_use_id: u.id, content: text, ...(ok ? {} : { is_error: true }), ...(images ? { _images: images } : {}) };
     };
-    if (process.platform !== 'win32') return done('Computer use works on Windows only for now.', false);
+    if (process.platform !== 'win32' && process.platform !== 'linux') return done('Computer use works on Windows and on Linux with X11 for now.', false);
     if (this.settings()?.computerUse === false) return done('Computer use is turned off in Settings. Tell the user they can turn it on there.', false);
     if (isPlanMode(this.data.mode) || isReviewMode(this.data.mode)) return done('This read-only mode cannot use apps.', false);
     if (this.isSpecLocked()) return done('Spec-First workflow is active: get user approval for your plan first.', false);
