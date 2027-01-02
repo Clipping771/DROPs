@@ -136,6 +136,25 @@ function walled() {
   return rays.filter((x) => x.wall && x.t < NEAR).length / rays.length;
 }
 
+/** Runs in the page: how many of the large upright things are bare boxes, { boxes, all }. Glowing windows, or the kit of DROPs, are none. */
+function crates() {
+  const eye = globalThis.__dropsEye; if (!eye?.scene) return null;
+  let boxes = 0, all = 0;
+  eye.scene.traverseVisible((o) => {
+    const g = o.geometry; if (!o.isMesh || o.isSkinnedMesh || !g?.attributes?.position || o.material?.side === 1) return;
+    if (!g.boundingBox) g.computeBoundingBox(); const b = g.boundingBox, e = o.matrixWorld.elements, mat = Array.isArray(o.material) ? o.material[0] : o.material;
+    const count = o.isInstancedMesh ? Math.min(o.count, 500) : 1, bare = g.attributes.position.count <= 36 && !mat?.emissiveMap && !mat?.isShaderMaterial;
+    for (let k = 0; k < count; k++) {
+      const i = o.isInstancedMesh ? o.instanceMatrix.array.subarray(k * 16, k * 16 + 16) : null, size = (c) => Math.hypot(e[c * 4], e[c * 4 + 1], e[c * 4 + 2]) * (i ? Math.hypot(i[c * 4], i[c * 4 + 1], i[c * 4 + 2]) : 1);
+      const w = (b.max.x - b.min.x) * size(0), h = (b.max.y - b.min.y) * size(1), d = (b.max.z - b.min.z) * size(2);
+      if (h < 5 || w < 4 || d < 4 || Math.max(w, d) > 150) continue;
+      all++; if (bare) boxes++;
+    }
+  });
+  return { boxes, all };
+}
+const cratesInWords = (c) => (c && c.boxes >= 12 && c.boxes >= c.all * 0.7 ? `${c.boxes} of the ${c.all} large things in the 3D scene are bare boxes: they look like crates, not like buildings` : null);
+
 const asked = new WeakMap();
 /** Counts what a page asks for, from the asking on: the page itself knows only of files that have arrived, and a frozen one of few. */
 function watch(page) {
@@ -184,8 +203,9 @@ async function look(page) {
     if (wall != null && wall >= 0.85) said.line += ` ${Math.round(wall * 100)}% of the upper half of the picture is a wall less than 15 units away. If this is meant to be outside, the viewer stands in front of or between buildings: check the place and the direction it starts with.`;
     if (!said.line) return said;
     const s = await at.evaluate(shown).catch(() => null);
-    said.line += shownInWords(s) + loadedInWords(loaded(page));
-    return { ...said, faults: { away: said.issue || null, still: s?.still >= 5000 ? `the 3D page stood still for ${Math.round(s.still / 1000)} seconds` : null, dark: s?.black >= 0.4 ? `${Math.round(s.black * 100)}% of the picture of the 3D scene is almost black` : null } };
+    const crate = cratesInWords(await at.evaluate(crates).catch(() => null));
+    said.line += shownInWords(s) + loadedInWords(loaded(page)) + (crate ? ` ${crate}. In place of them use createCity from './city3d.js', the town kit of DROPs (houses with windows and shops, streets, cars, people); DROPs puts the file there and explains it when a file imports it.` : '');
+    return { ...said, faults: { crates: crate, away: said.issue || null, still: s?.still >= 5000 ? `the 3D page stood still for ${Math.round(s.still / 1000)} seconds` : null, dark: s?.black >= 0.4 ? `${Math.round(s.black * 100)}% of the picture of the 3D scene is almost black` : null } };
   } catch { return { line: '', issue: '' }; }
 }
 
@@ -201,7 +221,7 @@ function noteScene(run, { input }, res) {
   const now = res?.scene; if (!run || !now) return;
   const still = now.still || (['open', 'reload'].includes(input?.action) ? null : run.sceneStill) || null;
   run.sceneStill = still;
-  run.sceneFault = [now.away, still, now.dark].filter(Boolean).join('; ') || null;
+  run.sceneFault = [now.away, still, now.dark, now.crates].filter(Boolean).join('; ') || null;
 }
 
-module.exports = { noteScene, shown, shownInWords, watch, loaded, loadedInWords, walled, where, apart, listen, measured, inWords, look };
+module.exports = { noteScene, crates, cratesInWords, shown, shownInWords, watch, loaded, loadedInWords, walled, where, apart, listen, measured, inWords, look };
