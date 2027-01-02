@@ -47,3 +47,15 @@ test('a server that prints nothing is stopped too; a silent script that is no se
   for (const line of ['python -m http.server 8080', 'cd web; php -S localhost:8000', 'npx serve dist']) assert.equal(await stopped(line), true, line);
   for (const line of ['python -m http.server --help', 'npm start', 'python report.py']) assert.equal(await stopped(line), false, line);
 });
+
+test('in a chat the server is moved to a process that stays, so that the model loses no step; a line that did more is not run twice', { timeout: 60000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-keep-')), started = [];
+  const procs = { start: async (command) => { started.push(command); return { id: 'p1', running: true, output: 'Listening' }; } };
+  const run = async (command) => (await tools.prepare(/** @type {any} */ ({ root, readFiles: new Map(), snapshot: async () => {}, onChange() {}, serverQuietMs: 800, procs }), 'shell', { command })).run(() => {});
+  try {
+    fs.writeFileSync(path.join(root, 'server.js'), "const s = require('http').createServer((q, r) => r.end('x')).listen(0, '127.0.0.1', () => console.log('Listening on http://127.0.0.1:' + s.address().port));");
+    const [known, found, more] = await Promise.all([run('python -m http.server 8080'), run('node server.js'), run('echo built; node server.js')]);
+    for (const r of [known, found]) { assert.equal(r.isError, false, r.text); assert.match(r.text, /background process now/); assert.match(r.text, /Started process p1/); }
+    assert.deepEqual(started.sort(), ['node server.js', 'python -m http.server 8080']); assert.equal(more.isError, true); assert.match(more.text, /stopped again/);
+  } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+});
