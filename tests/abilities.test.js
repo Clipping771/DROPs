@@ -4,8 +4,8 @@ const { test } = require('node:test'), assert = require('node:assert/strict'), f
 const ab = require('../src/main/abilities'), kit = require('../src/main/city-kit');
 const chat = (messages = []) => ({ data: { messages } });
 /** What people say, and the recipe it has to bring. */
-const SAID = { 'game-3d-browser': ['browser e ekta 3D game banao', 'make a 3D racing game', 'GTA style open world game'] };
-const NOTHING = ['fix the login page', 'make the header blue', 'explain this function', 'hi', 'rename this variable', 'why does the test fail', 'ei file ta poro'];
+const SAID = { 'game-3d-browser': ['browser e ekta 3D game banao', 'make a 3D racing game', 'GTA style open world game'], 'watch-video': ['https://www.youtube.com/watch?v=abc watch this video', 'https://youtu.be/abc', 'ei video ta dekho', 'summarize this podcast', 'lecture.mp4 e ki ache'] };
+const NOTHING = ['fix the login page', 'make the header blue', 'explain this function', 'hi', 'rename this variable', 'why does the test fail', 'ei file ta poro', 'add a video player to the page', 'https://github.com/a/b look at this'];
 
 test('each request brings its recipe, ordinary work brings none, and no recipe is long', () => {
   for (const [id, list] of Object.entries(SAID)) for (const text of list) assert.ok(ab.forText(text).some((a) => a.id === id), `"${text}" did not bring ${id}`);
@@ -45,4 +45,42 @@ test('the play kit: walls hold, a car drives, slides and stops, hunters find the
   const seen = [], jobs = P.missions([{ id: 'a', reward: 50, steps: [{ at: { x: 0, z: 5 } }, { in: 'car' }] }, { id: 'b', after: 'a', steps: [{ time: 1, at: { x: 99, z: 0 } }] }], { on: (w, m) => seen.push(w + m.id) }), here = { player: { x: 0, z: 3 } };
   assert.equal(jobs.start('b'), false); jobs.start('a'); jobs.update(0.1, here); jobs.update(0.1, here); assert.equal(jobs.money, 0); jobs.update(0.1, { ...here, driving: true }); assert.equal(jobs.money, 50); jobs.start('b'); run(2, (d) => jobs.update(d, here)); assert.equal(seen.at(-1), 'failb');
   const box = new Map(), store = P.saves('g', 1, /** @type {any} */ ({ setItem: (k, v) => box.set(k, v), getItem: (k) => box.get(k) ?? null, removeItem: (k) => box.delete(k) })); assert.equal(store.load(), null); store.save({ a: 1 }); assert.deepEqual(store.load(), { a: 1 }); box.set('g:save', '{broken'); assert.equal(store.load(), null);
+});
+
+test('a film on a page: its words with times, pictures of its whole length, and one part of it', async (t) => {
+  const http = require('node:http'), B = require('../src/main/browser'); if (!B.available()) return t.skip('no browser');
+  // The page draws its own film: 20 seconds long for the page, without a file or a network.
+  const html = `<title>How to park</title><video id=v width=320 height=180 muted></video><script>const c=document.createElement('canvas');c.width=320;c.height=180;const g=c.getContext('2d');setInterval(()=>{g.fillStyle='hsl('+Date.now()/20%360+' 90% 50%)';g.fillRect(0,0,320,180)},50);const v=document.querySelector('#v');v.srcObject=c.captureStream(20);v.play();let at=0;Object.defineProperty(v,'duration',{get:()=>20});Object.defineProperty(v,'currentTime',{get:()=>at,set:x=>{at=x}});const tr=v.addTextTrack('subtitles');tr.addCue(new VTTCue(1,3,'Look behind you.'));tr.addCue(new VTTCue(12,14,'Turn the wheel.'))</script>`;
+  const server = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(q.url === '/none' ? '<p>no film' : html); }); await new Promise((r) => server.listen(0, '127.0.0.1', () => r(0)));
+  const url = `http://127.0.0.1:${/** @type {any} */ (server.address()).port}/`, key = 'film-test'; t.after(async () => { await B.act(key, { action: 'close' }); server.close(); });
+  await B.act(key, { action: 'open', url }); const all = await B.act(key, { action: 'watch' });
+  assert.match(all.text, /How to park/); assert.match(all.text, /0:01 Look behind you\. Turn the wheel\./); assert.match(all.text, /12 pictures/); assert.equal(all.images.length, 1); assert.ok(all.images[0].source.data.length > 2000);
+  const part = await B.act(key, { action: 'watch', target: '0:10-0:16' }); assert.match(part.text, /0:12 Turn the wheel/); assert.doesNotMatch(part.text, /Look behind/); assert.match(part.text, /6 pictures/);
+  await assert.rejects(B.act(key, { action: 'watch', target: '5:00' }), /behind its end/);
+  await B.act(key, { action: 'open', url: `${url}none` }); await assert.rejects(B.act(key, { action: 'watch', target: '0:05' }), /no film/); assert.match((await B.act(key, { action: 'watch' })).text, /Nothing moved/);
+});
+
+test('a film file is heard and seen with the free reader; without it the way to get it is named', async (t) => {
+  const { readAudioVideo } = require('../src/main/media'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-hear-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'a.mp4'); fs.writeFileSync(file, 'x'); const calls = [];
+  const execCmd = async (cmd, args) => {
+    calls.push(cmd); if (cmd !== 'uv') return { ok: false, stdout: '', stderr: '' };
+    const i = args.indexOf('-I'); assert.ok(fs.existsSync(args[i + 1]), 'the script lies outside the app archive'); fs.writeFileSync(path.join(args[i + 3], 'sheet.jpg'), 'jpg');
+    return { ok: true, stderr: '', stdout: 'note\nDROPS:{"seconds":75,"lines":[]}\nDROPS:' + JSON.stringify({ seconds: 75, width: 640, height: 360, language: 'bn', sound: true, sheet: 'sheet.jpg', times: [1, 2], heard: true, lines: [[0, 'ek'], [4, 'dui'], [61, 'tin']] }) };
+  };
+  const got = await readAudioVideo(file, 'a.mp4', { execCmd }); assert.match(got.text, /Length: 1:15, 640x360, spoken language: bn/); assert.match(got.text, /0:00 ek dui\n1:01 tin/); assert.equal(got.images.length, 1);
+  assert.match(await readAudioVideo(file, 'a.mp4', { execCmd: async () => ({ ok: false, stdout: '', stderr: '' }) }), /winget install astral-sh\.uv/);
+});
+
+test('"I cannot" without having looked for a way is caught; a real limit told in the work is not', () => {
+  const { saysCannot } = require('../src/main/turn-guards');
+  for (const s of ["I can't watch videos — I have no video or audio playback, so I can't see what happens in that clip.", 'I am unable to generate audio files.', "I don't have the ability to control your desktop.", 'Ami video dekhte pari na.', 'ami eta korte parbo na', 'আমি ভিডিও দেখতে পারি না']) assert.ok(saysCannot(s), s);
+  for (const s of ["I can't see any problem in this file.", 'I fixed the login. I could not run the phone test: no phone is connected.', 'The user cannot open the page without a login now.', "I can't find a caller of this function.", 'Done. All 12 tests pass.', "I can't help with breaking into an account.", 'I cannot enter your password for you.']) assert.ok(!saysCannot(s), s);
+});
+
+test('a small model gets the tool for desktop programs when the request needs one, not otherwise', () => {
+  const { AgentSession } = require('../src/main/agent');
+  const has = (text, computerUse = true) => { const a = new AgentSession(/** @type {any} */ ({ id: 'c', projectDir: os.tmpdir(), messages: [], turns: [], model: 'ollama:qwen3:4b', mode: 'yolo', lastUserGoal: { text } }), /** @type {any} */ ({ emit: () => {}, getSettings: () => ({ computerUse }), save: () => {} })); try { return a.toolDefs('ollama:qwen3:4b').some((d) => d.name === 'computer'); } finally { a.dispose({ save: false }); } };
+  for (const text of ['open Notepad and write hello', 'amar computer screen e kaj koro', 'use Excel on my desktop', 'Photoshop khulo']) assert.ok(has(text), text);
+  assert.ok(!has('fix the login page')); assert.ok(!has('open Notepad', false), 'its switch in Settings stays the master');
 });

@@ -1702,6 +1702,14 @@ async function actInner(s, input, { mapUrl = (u) => u, signal = undefined, _uplo
       }
       case 'watch': {
         if (s.app) throw new Error('watch works on web pages only. Use screenshot for an app.');
+        // A film (YouTube, a <video>) is watched over its whole length, with the words that are spoken in it.
+        const films = require('./browser-film'), part = films.partOf(input.target);
+        if (part || !input.target) {
+          emitCursor(true, 'Watching the film', 0.5, 0.5);
+          const film = await films.watchFilm({ browser: s.browser, page, part, signal });
+          if (film) return { url: page.url(), text: film.text, images: film.images };
+          if (part) throw new Error('There is no film on this page.');
+        }
         emitCursor(true, 'Watching what moves', 0.5, 0.5);
         const seen = await watch(s, page, { target: input.target, seconds: input.seconds, signal });
         const view = await snapshot(page, s);

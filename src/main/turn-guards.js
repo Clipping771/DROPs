@@ -85,6 +85,17 @@ function isFatigueOrRefusal(text) {
   return /\b(khub e klanto|khub klanto|i(?:['’]m| am) (?:(?:very|too|so|completely|really) )?(?:tired|exhausted)|ghumiye jan|ghumiye por|go to sleep|beshi kichu korte parchi na|cannot do anything more|ar parchi na)\b/i.test(s);
 }
 
+// A sense or a craft the agent says it does not have. Not "I can't find a bug", not a job it must not do.
+const CRAFT = '(?:watch|listen|hear|play|generate|create|make|produce|draw|render|record|speak|control|operate|open|export|convert|edit|view|access|process|transcribe)';
+const CANNOT_CRAFT = new RegExp([String.raw`\bI(?:['’]m| am)? (?:can(?:no|['’])t|can not|unable to|not able to)(?: (?:directly|actually|currently|physically))? ${CRAFT}\b`,
+  String.raw`\bI (?:do not|don['’]t) have (?:the |any |a )?(?:ability|capability|tools?|way|means|video|audio|access to (?:your |the )?(?:screen|desktop|computer|microphone|camera))\b`,
+  String.raw`\bami\b[^.!?\n]{0,50}\b(?:dekhte|shunte|bujhte|banate|korte|chalate|khulte|aankte|toiri korte) (?:pari na|parbo na|parchi na|parina)\b`, 'আমি[^।!?\\n]{0,60}(?:পারি না|পারব না|পারবো না|পারছি না)'].join('|'), 'iu');
+const MUST_NOT = /\b(?:password|credentials?|card numbers?|breaking into|hack|malware|illegal|harm|copyright|permission|secret|weapons?)\b|can['’]t (?:help|assist)/i;
+/** The sentence in which the agent says that it lacks an ability, or ''. */
+function saysCannot(text) {
+  return String(text || '').normalize('NFC').split(/(?<=[.!?।\n])\s+/).find((s) => CANNOT_CRAFT.test(s) && !MUST_NOT.test(s))?.trim().slice(0, 300) || '';
+}
+
 /** Detect when an assistant reply repeats the immediately preceding assistant reply without progress. */
 function isRepeatedAssistantReply(replyText, prevAssistantReply) {
   const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -97,6 +108,7 @@ function isRepeatedAssistantReply(replyText, prevAssistantReply) {
 }
 
 module.exports = {
+  saysCannot,
   bugInBangla,
   continuationKind,
   isContinuationPrompt,

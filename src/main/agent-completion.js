@@ -9,7 +9,7 @@ const providers = require('./providers');
 const guards = require('./guards');
 const { auditWebFiles } = require('./web-audit');
 const { sourceFingerprint, verifiedCount, hasPassingEvidence, evidenceNudgeAllowed, admitsUnfinished, dropScratchFailures } = require('./agent-evidence');
-const { isFatigueOrRefusal, isRepeatedAssistantReply } = require('./turn-guards');
+const { saysCannot, isFatigueOrRefusal, isRepeatedAssistantReply } = require('./turn-guards');
 const { isPlanMode, isReviewMode } = require('./agent-modes');
 const banglish = require('./banglish');
 const discipline = require('./harness-discipline');
@@ -220,6 +220,11 @@ function answerFindings(session, t, replyText, findings) {
     run.refusalNudges = (run.refusalNudges || 0) + 1;
     findings.push('[DROPs focus guard] Never claim to be tired, tell the user to sleep, or give up with canned status summaries. Inspect the actual code for the user\'s reported issue, make the concrete fix, and verify it.');
     session.emit('notice', { internal: true, message: 'Focus guard: blocked unhelpful refusal/fatigue response; sending the agent back to fix the issue.' });
+  } else if (!run.edited && !run.cannotNudges && !t.noChange && saysCannot(replyText)) {
+    run.cannotNudges = 1;
+    const said = saysCannot(replyText), abilities = require('./abilities'), fit = abilities.find(`${t.text} ${said}`.slice(0, 1500), 1)[0];
+    findings.push(`[DROPs ability check] You told the user: "${said}" That is not checked, and probably wrong: this computer runs programs, a browser and scripts for you. ${fit ? `There is a tested way:\n${abilities.write(fit)}\n` : 'Call search_tools now with what is needed (for example "speech to text"): it finds loaded tools, tested recipes and free published programs. '}Do the job that way. Only if that really fails, say what you tried and what it answered, and the nearest thing that does work.`);
+    session.emit('notice', { internal: true, message: 'Ability check: the agent said it cannot do this without having looked for a way; sending it back.' });
   } else if ((run.repeatNudges || 0) < 2 && isRepeatedAssistantReply(replyText, run.prevAssistantReply)) {
     run.repeatNudges = (run.repeatNudges || 0) + 1;
     findings.push('[DROPs anti-repetition guard] Your reply repeats your previous response without resolving the user\'s complaint. Do not repeat old build hashes or QA counts. Investigate what was missed (e.g. another controller, mode, or file) and fix it.');

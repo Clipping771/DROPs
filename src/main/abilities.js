@@ -18,7 +18,7 @@ function all() {
   return cache;
 }
 
-const clean = (text) => String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/https?:\/\/\S+/g, ' ').slice(0, 6000);
+const clean = (text) => String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/https?:\/\/(?:[\w-]+\.)*(?:youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com)\/\S+/gi, ' filmlink ').replace(/https?:\/\/\S+/g, ' ').slice(0, 6000);
 /** The recipes a request needs, the best first. A recipe fits more the more different words of it were said. */
 function forText(text, most = 2) {
   const t = clean(text), hits = [];
