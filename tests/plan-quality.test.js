@@ -443,6 +443,7 @@ test('a step whose files were made in this turn and whose check passes needs no 
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const { drivePlanExecution } = require('../src/main/planner'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'drops-done-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'three.js'), 'WebGLRenderer');
+  await new Promise((done) => setTimeout(done, 30)); // the time of a file on Windows runs up to some milliseconds ahead of Date.now()
   const looks = `node -e "if(!require('fs').readFileSync('three.js','utf8').includes('WebGLRenderer'))process.exit(1)"`;
   const helpers = async ({ acceptance = looks, at = Date.now() - 60_000, passes = true, files = ['three.js'] } = {}) => {
     let called = 0, checks = 0;
