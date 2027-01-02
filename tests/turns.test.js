@@ -947,3 +947,17 @@ test('F3: free or slow server mid-stream cutoff resumes automatically where it s
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('shortly before the step limit the model is told to finish and to report', async () => {
+  const providers = require('../src/main/providers'), call = providers.callModel, { agent, data } = session({ maxSteps: 40 });
+  let calls = 0, told = 0;
+  providers.callModel = async ({ messages }) => {
+    calls++;
+    if (/steps are left/.test(JSON.stringify(messages.at(-1)))) { told = calls; return { content: [{ type: 'text', text: 'Read 27 files. Left: the rest.' }], model: 'fake', stop_reason: 'end_turn', usage: {} }; }
+    return { content: [{ type: 'tool_use', id: `g${calls}`, name: 'grep', input: { pattern: `word${calls}` } }], model: 'fake', stop_reason: 'tool_use', usage: {} };
+  };
+  try {
+    await agent.send('look for many words in this folder', { model: 'm', mode: 'auto-edit' });
+    assert.equal(told, 28, 'twelve steps before the end'); assert.match(textOf(data.messages.at(-1)), /Left: the rest/); assert.equal(data.lastError?.message, undefined);
+  } finally { providers.callModel = call; }
+});

@@ -46,6 +46,8 @@ test('connected code, code that stood there before, a package for others and wor
 test('the step limit grows with a long order, a chosen limit stays, and the reason for a stop is kept', () => {
   assert.equal(stepLimit({ maxSteps: 250 }, 208), 962); assert.equal(stepLimit({ maxSteps: 250 }, 12), 250); assert.equal(stepLimit({}, 0), 250);
   assert.equal(stepLimit({ maxSteps: 250 }, 5000), 1000); assert.equal(stepLimit({ maxSteps: 40 }, 208), 40); assert.equal(stepLimit({ maxSteps: 0 }, 208), 0); assert.equal(stepLimit({ autonomousMode: true }, 208), 2500);
+  // The settings always carry 250 as their default, so the switch for long work changed nothing.
+  assert.equal(stepLimit({ maxSteps: 250, autonomousMode: true }, 0), 2500); assert.equal(stepLimit({ maxSteps: 40, autonomousMode: true }, 0), 40);
   const sealed = [], s = { data: {}, emit() {}, sealTranscript: (note) => sealed.push(note) }, turn = { opts: { model: 'm' } };
   stopWithError(s, turn, { message: 'Stopped after 250 steps (limit in Settings).' });
   assert.match(sealed[0], /Stopped after 250 steps/); assert.equal(s.data.lastError.message, 'Stopped after 250 steps (limit in Settings).');

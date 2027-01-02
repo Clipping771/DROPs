@@ -44,6 +44,18 @@ test('play: a step in words is one action, and a wrong one says how steps are wr
   for (const bad of ['', 'jump', 'hold ArrowUp', 'wait soon', 'reload now', null]) assert.throws(() => parseStep(bad), /is not a step\. Steps:/, String(bad));
 });
 
+test('play: the name of a key alone is that key pressed', () => {
+  assert.deepEqual(['W', 'w', 'Space', 'ArrowUp', 'Escape', 'F5', 'Shift+W'].map((k) => [parseStep(k).kind, parseStep(k).key]), ['W', 'w', 'Space', 'ArrowUp', 'Escape', 'F5', 'Shift+W'].map((k) => ['press', k]));
+  assert.deepEqual([parseStep('W 2').kind, parseStep('W 2').key, parseStep('W 2').ms], ['hold', 'W', 2000]);
+  for (const bad of ['jump', 'Save', 'go']) assert.throws(() => parseStep(bad), /is not a step/);
+});
+
+test('play: what a run step gives back is told', async () => {
+  const page = { waitForLoadState: async () => {}, evaluate: async (fn, arg) => { const document = { querySelectorAll: () => [] }; global.document = /** @type {any} */ (document); global.Element = /** @type {any} */ (class {}); try { return await fn(arg); } finally { delete global.document; delete global.Element; } } };
+  const r = await require('../src/main/browser-play').play(page, { steps: ['run JSON.stringify({ cars: 3 + 4 })', 'run void 0', 'run [1, 2]'], locate: null, signal: undefined });
+  assert.equal(r.failed, null); assert.match(r.text, /run JSON\.stringify.*gave: \{"cars":7\}/); assert.match(r.text, /run \[1, 2\].*gave: \[1,2\]/); assert.doesNotMatch(r.text, /void 0.*gave/);
+});
+
 test('play: reading and waiting do not count as having used the app', () => {
   const { acts } = require('../src/main/browser-play');
   for (const steps of [undefined, [], ['read #total'], ['wait 1', 'player.x'], ['reload'], ['open /two'], ['nonsense here']]) assert.equal(acts(steps), false, String(steps));

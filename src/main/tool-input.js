@@ -68,6 +68,16 @@ function repairValue(value, schema) {
 function repairInput(input, schema) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || !schema?.properties) return;
   const props = schema.properties, required = schema.required || [];
+  // JavaScript or a held key as an action of the browser itself: that is a step of action "play".
+  if (props.steps && props.read && input.steps == null && /^(?:run|eval(?:uate)?|exec(?:ute)?|js|javascript|script|console|hold|key|keydown)$/i.test(String(input.action))) {
+    const { key } = input, code = [input.code, input.script, input.expression, input.javascript, input.js, input.value, input.text, key].find((x) => typeof x === 'string' && x.trim());
+    const isKey = code === key && /^(?:\w|[A-Z]\w{1,11})$/.test(String(key));
+    if (code) {
+      const step = isKey ? (Number(input.seconds) > 0 ? `hold ${key} ${input.seconds}` : `press ${key}`) : `run ${code}`, { read } = input;
+      for (const k of Object.keys(input)) delete input[k];
+      Object.assign(input, { action: 'play', steps: [step] }, read == null ? {} : { read });
+    }
+  }
   for (const [name, others] of Object.entries(OTHER_NAMES)) {
     if (!props[name] || input[name] != null) continue;
     const given = others.filter((other) => !props[other] && input[other] != null);

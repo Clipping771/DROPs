@@ -134,3 +134,15 @@ test('a wrong tool name sent over the wire comes out as the real tool, from both
     assert.deepEqual(seen.filter(Boolean), ['shell', 'shell', 'read_file', 'read_file']);
   } finally { server.closeAllConnections(); server.close(); }
 });
+
+test('JavaScript or a held key sent as a browser action of its own becomes a played step', () => {
+  // All of these came from one game run of a free model. Each was refused, and in the end it took the browser for one that cannot run JavaScript.
+  const def = tools.definitions(new Set(['browser']))[0], fix = (input) => { assert.equal(tools.validate('browser', input), null, JSON.stringify(input)); return input; };
+  assert.ok(def);
+  assert.deepEqual(fix({ action: 'run', key: 'W', seconds: 6, target: 'window' }), { action: 'play', steps: ['hold W 6'] });
+  assert.deepEqual(fix({ action: 'run', key: 'window.libertyBay.setHour(22)', target: 'window' }), { action: 'play', steps: ['run window.libertyBay.setHour(22)'] });
+  assert.deepEqual(fix({ action: 'run', code: '(function(){return 1})()' }), { action: 'play', steps: ['run (function(){return 1})()'] });
+  assert.deepEqual(fix({ action: 'evaluate', script: 'game.score' }), { action: 'play', steps: ['run game.score'] });
+  assert.match(tools.validate('browser', { action: 'run' }), /must be one of/, 'without code nobody knows what was meant');
+  assert.match(tools.validate('browser', { action: 'fly', code: 'x' }), /must be one of/);
+});

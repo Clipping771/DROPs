@@ -329,6 +329,8 @@ function escalateModel(session, t, reason) {
 /** The per-run guard state, plus Auto & Fusion routing of the starting model. */
 /** Answers with a refused repeat of a failing call, in one run, after which the run stops as stuck. */
 const LOOP_BLOCK_STOP = 8;
+/** Steps kept for ending a long request in order. */
+const LAST_STEPS = 12;
 
 function createRunState(session, t) {
   const { s, text } = t;
@@ -459,7 +461,8 @@ async function drivePlan(session, t) {
  */
 function stepLimit(s, points = 0) {
   if (s.maxSteps === 0) return 0;
-  const base = s.maxSteps || (s.autonomousMode ? 2500 : 250);
+  // 250 is also what the settings hold when nobody chose a limit: the switch for long work counts then.
+  const base = s.autonomousMode && (!s.maxSteps || s.maxSteps === 250) ? 2500 : s.maxSteps || 250;
   return base === 250 ? Math.min(1000, 250 + 4 * Math.max(0, points - 30)) : base;
 }
 
@@ -507,6 +510,10 @@ async function stepPreamble(session, t) {
   await maybeAutoCompact(session, { turn: t.turn, opts: t.opts, signal: t.signal, run, compactAt: t.compactAt });
   session.emit('iteration-start', {});
   const steer = session.takeSteering();
+  // A game job was cut at step 250 in the middle of a repair, and its user got an error instead of a report.
+  if (t.maxSteps >= 30 && run.steps === t.maxSteps - LAST_STEPS) {
+    steer.push({ type: 'text', text: `[DROPs] Only ${LAST_STEPS} steps are left in this request. Begin nothing new. Bring what is open into a state that works and check it once. Then write the final answer: what is done, what you checked with its result, and what is still open, so that "continue" can go on from there.` });
+  }
   if (steer.length) {
     const last = session.data.messages.at(-1);
     if (last?.role === 'user' && Array.isArray(last.content)) last.content.push(...steer);
