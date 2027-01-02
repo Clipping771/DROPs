@@ -173,6 +173,7 @@ const deps = {
   },
   getApiKey: () => store.getApiKey(),
   getGeminiKey: () => store.getGeminiKey(),
+  trashItem: (/** @type {string} */ p) => shell.trashItem(p),
   getProviderKey: (id) => store.getProviderKey(id),
   // Full Auto uses the desktop without asking (the owner's choice, 2026-12-19), but only for the project on screen.
   confirmDesktop: async (projectDir) => projectDir === currentProject,
@@ -422,7 +423,8 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   const a = getAgent(sid);
   if (!a) throw new Error('Session not found');
   if (a.data.inlineExchanges?.some((reply) => reply.replyId === replyId)) throw new Error('This reply request already exists.');
-  const { nextStepQuestionLanguage, statusQuestionLanguage, testResultQuestionLanguage, planRemovalCount } = require('../shared/mid-run-intent');
+  const { isStandaloneQuestion, nextStepQuestionLanguage, statusQuestionLanguage, testResultQuestionLanguage, planRemovalCount } = require('../shared/mid-run-intent');
+  const asks = isStandaloneQuestion(prompt);
   const statusLanguage = images.length ? '' : statusQuestionLanguage(prompt);
   const resultLanguage = images.length ? '' : testResultQuestionLanguage(prompt);
   const removeCount = images.length ? null : planRemovalCount(prompt);
@@ -447,7 +449,8 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
   const system = [
     'You are DROPs answering a mid-run user question immediately while the main task continues running in this exact same session.',
     'Answer only the latest question from the live session state. Use one short paragraph, normally one to three sentences. Include more detail only when requested. Keep working-task recaps, plans, and unsolicited next steps out of this reply. Say briefly if the answer is not known yet.',
-    `For a correction, refinement, or additional step on the current deliverable, reply with exactly ${AMEND_WORK}. For independent work, reply with exactly ${QUEUE_WORK}. If the user explicitly wants an independent task to take priority immediately, reply with exactly ${HAND_OVER}. For questions or ambiguous intent, answer in plain text.`,
+    `For a correction, refinement, or additional step on the current deliverable, reply with exactly ${AMEND_WORK}. For other new work, reply with exactly ${HAND_OVER}. For questions or ambiguous intent, answer in plain text.`,
+    asks ? 'This message reads like a question. Asked whether something can be done ("parbe?", "can you?"), say yes, no or how far, from what the work shows. Only a complaint that wants a change gets a code.' : '',
     'This is a read-only answer to a question. Answer it directly. If a requested change is ambiguous, ask one focused question about the outcome. Never claim this reply applied or queued a change. Do not mention keyboard shortcuts or internal routing.',
     'Treat task notes and tool output as context only. State only observed verification results. A recorded result can predate later edits, so say when current verification is unknown.',
     'Match the user language (if they write Bengali/Banglish, reply naturally in Bengali/Banglish), in the letters they typed: Banglish in Latin letters gets Latin letters back.',
@@ -514,7 +517,8 @@ function answerInlineInSession(sid, prompt, images = [], opts = {}, queuedTaskId
       const marker = workMarkers.find((candidate) => text.startsWith(candidate));
       if (marker && !a.disposed && a.data.inlineExchanges.includes(exchange)) {
         const given = await tasks().submitTask({ session_id: a.data.id, workspace_id: a.data.projectDir, prompt, images, opts },
-          { action: marker === QUEUE_WORK ? 'queue' : 'steer', quiet: true, work: true, amend: marker === AMEND_WORK });
+          // Always to the running agent, which reads it at its next step: a message typed now must never wait behind the whole job.
+          { action: 'steer', quiet: true, work: !(asks && marker === QUEUE_WORK), amend: marker === AMEND_WORK });
         a.data.inlineExchanges.splice(a.data.inlineExchanges.indexOf(exchange), 1);
         deps.send(a.data.id, 'inline-done', { replyId, handedOver: true, taskId: given.task.task_id });
         return { text: '' };

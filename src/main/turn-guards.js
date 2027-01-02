@@ -85,6 +85,22 @@ function isFatigueOrRefusal(text) {
   return /\b(khub e klanto|khub klanto|i(?:['’]m| am) (?:(?:very|too|so|completely|really) )?(?:tired|exhausted)|ghumiye jan|ghumiye por|go to sleep|beshi kichu korte parchi na|cannot do anything more|ar parchi na)\b/i.test(s);
 }
 
+// A sense or a craft the agent says it does not have. Not "I can't find a bug", not a job it must not do.
+const CRAFT = '(?:watch|listen|hear|play|generate|create|make|produce|draw|render|record|speak|control|operate|open|export|convert|edit|view|access|process|transcribe)';
+const CANNOT_CRAFT = new RegExp([String.raw`\bI(?:['’]m| am)? (?:can(?:no|['’])t|can not|unable to|not able to)(?: (?:directly|actually|currently|physically))? ${CRAFT}\b`,
+  String.raw`\bI (?:do not|don['’]t) have (?:the |any |a )?(?:ability|capability|tools?|way|means|video|audio|access to (?:your |the )?(?:screen|desktop|computer|microphone|camera))\b`,
+  String.raw`\bami\b[^.!?\n]{0,50}\b(?:dekhte|shunte|bujhte|banate|korte|chalate|khulte|aankte|toiri korte) (?:pari na|parbo na|parchi na|parina)\b`, 'আমি[^।!?\\n]{0,60}(?:পারি না|পারব না|পারবো না|পারছি না)'].join('|'), 'iu');
+const MUST_NOT = /\b(?:password|credentials?|card numbers?|breaking into|hack|malware|illegal|harm|copyright|permission|secret|weapons?)\b|can['’]t (?:help|assist)/i;
+/** The sentence in which the agent says that it lacks an ability, or ''. */
+function saysCannot(text) {
+  return String(text || '').normalize('NFC').split(/(?<=[.!?।\n])\s+/).find((s) => CANNOT_CRAFT.test(s) && !MUST_NOT.test(s))?.trim().slice(0, 300) || '';
+}
+
+// "I will do it now": said instead of doing it. Also in Banglish (korbo, dekhbo, jacchi, korchi) and Bangla.
+const WILL_DO = /\b(?:I(?:['’]ll| will|['’]m going to| am going to)|let me|let['’]s (?:start|begin))\b|\b(?:kor|dekh|bana|ban|likh|chala|khul|shuru kor|bosha|laga|thik kor|ja|ni|di|nich|dich|jach|korch|dekhch|banach)(?:bo|abo|ibo|chi|cchi|chhi|i)\b|(?:করব|করবো|দেখব|দেখবো|বানাব|বানাবো|করছি|দেখছি|যাচ্ছি|নিচ্ছি)(?=[\s,।.!]|$)/iu;
+/** A reply that only announces work. One that asks the user something, or waits for him, is none. */
+const onlyPromises = (text) => { const s = String(text || '').normalize('NFC').trim(); return !!s && s.length < 1500 && WILL_DO.test(s) && !/[?？]/.test(s) && !/```|\b(?:if you|once you|when you|after you|jodi|bolle|tumi bolo|janao|let me know)\b|যদি/iu.test(s); };
+
 /** Detect when an assistant reply repeats the immediately preceding assistant reply without progress. */
 function isRepeatedAssistantReply(replyText, prevAssistantReply) {
   const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -97,6 +113,8 @@ function isRepeatedAssistantReply(replyText, prevAssistantReply) {
 }
 
 module.exports = {
+  onlyPromises,
+  saysCannot,
   bugInBangla,
   continuationKind,
   isContinuationPrompt,

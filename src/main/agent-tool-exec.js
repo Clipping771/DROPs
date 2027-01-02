@@ -197,7 +197,7 @@ async function authorize(session, call, prep) {
     const profile = mode === 'auto-review' ? 'Auto review declined this action.' : 'Full auto blocked this action.';
     const reason = risk.reason || 'This operation requires authorization.';
     const result = fail(`${profile} ${reason} The action did not run.`, true, true);
-    return { ...result, content: `${result.content} Explain the blocker briefly. Do not suggest that the user run the blocked command or bypass approval.${prep.kind === 'shell' && REMOVES.test(cmd) ? ' To remove a file, or a folder you made in this task, call delete_file on it: it can be undone, so it is allowed.' : ''}` };
+    return { ...result, content: `${result.content} Explain the blocker briefly. Do not suggest that the user run the blocked command or bypass approval. Only this command was stopped, by a rule of this mode: other commands still run, so do not tell the user that you cannot reach this computer.${prep.kind === 'shell' && REMOVES.test(cmd) ? ' To remove a file, or a folder you made in this task, call delete_file on it: it can be undone, so it is allowed. The same for a file or folder outside the project when the user asked for it: call delete_file with its full path, and it goes to the Recycle Bin.' : ''}` };
   }
   if (autoCheck) {
     try { await sandbox.ensure(); } catch (error) { return fail(`Docker verification failed: ${error.message}`); }
@@ -525,7 +525,7 @@ async function execute(session, call, prep) {
     }
   }
   if (((prep.kind === 'edit' && !prep.scratchFolder) || savedDownload) && u.name !== 'remember') trackEdit(session, call, savedDownload ? { ...prep, files: editedPaths } : prep, editedPaths, isError, text);
-  if (prep.kind === 'edit' && !isError && !prep.scratchFolder) for (const f of editedPaths) text += require('./web-3d').deliver(session.data.projectDir, f, session) + require('./model-files').stillModels(session, f);
+  if (prep.kind === 'edit' && !isError && !prep.scratchFolder) for (const f of editedPaths) text += require('./web-3d').deliver(session.data.projectDir, f, session) + require('./city-kit').deliver(session.data.projectDir, f, session) + require('./model-files').stillModels(session, f);
   if (prep.kind === 'edit' && !isError && editedPaths.some((f) => /\.(?:[cm]?js|py)$/i.test(f))) ctx.earlyQa?.();
   if (prep.kind === 'shell') forgetDeletedScratch(session, run);
   if (u.name === 'browser') await trackBrowser(session, call, res, isError, text);
@@ -580,7 +580,7 @@ function runPreparedTool(session, call) {
     if (prep.preview) meta.diff = prep.preview;
     session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: prep.summary, diff: prep.preview });
     if (prep.kind !== 'read') {
-      if (u.name === 'delete_file' && !prep.madeHere && !prep.scratchFolder && !needsApproval(session, u, prep, { mode: session.data.mode, cmd: '', dangerous: false, autoCheck: false, allowHit: false, isFetch: false })) {
+      if (u.name === 'delete_file' && prep.kind !== 'outside' && !prep.madeHere && !prep.scratchFolder && !needsApproval(session, u, prep, { mode: session.data.mode, cmd: '', dangerous: false, autoCheck: false, allowHit: false, isFetch: false })) {
         const kept = require('./own-notes').keepReason(`${require('./user-goal').goalText(session.data, 8000)} ${session.data.lastUserGoal?.full || ''}`, path.relative(session.data.projectDir, prep.abs), fs.statSync(prep.abs, { throwIfNoEntry: false })?.size);
         if (kept) return fail(kept);
       }

@@ -418,6 +418,8 @@ class AgentSession {
     // With Blender or Unity connected, or for a 3D game in the browser, a small model needs ready assets at hand; elsewhere they are found by search_tools.
     const builds3d = /\b(?:3-?d|three\.?js)\b/i.test(String(this.data.lastUserGoal?.text || '')) && /\b(?:games?|khela|models?|assets?)\b/i.test(String(this.data.lastUserGoal?.text || ''));
     if (builds3d || require('./craft-3d').connected(this.deps.mcp) || (this.data.projectDir && require('./free-assets').isUnity(this.data.projectDir))) { LITE_CORE_TOOLS.add('free_asset'); OPT_IN_TOOLS.delete('free_asset'); }
+    // A small model carries the tool for desktop programs only when the request needs one: its words are long.
+    if (s.computerUse && /\b(?:notepad|ms ?paint|paint(?:\.exe)?|excel|ms word|outlook|photoshop|calculator|desktop (?:apps?|programs?)|(?:my|the|amar|computer|pc|desktop)(?:er|r)? ?(?:screen|desktop)|mouse pointer|computer screen)\b/i.test(String(this.data.lastUserGoal?.text || ''))) LITE_CORE_TOOLS.add('computer');
     let defs = this.builtinToolDefs();
     if (this.light) {
       const { TOOLS } = require('./light-mode');
@@ -1160,6 +1162,7 @@ class AgentSession {
       signal,
       toolTimeoutSeconds: this.settings().toolTimeoutSeconds,
       bitGuardrails: !!this.data.bitGuardrails,
+      outside: require('./outside-delete').grant(this),
       readFiles: this.readFiles,
       procs: this.procs,
       onTodos: (todos, readyIds) => this.updateTodos(todos,

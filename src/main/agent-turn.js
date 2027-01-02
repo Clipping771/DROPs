@@ -145,6 +145,10 @@ async function buildUserBlocks(session, t, images) {
   if (t.lookWork && (!session.data.designIdea || require('./design-idea').isAnew(text)) && !t.opts.scheduleId && !session.data.isSubagent) await pageStudy(session, t, userBlocks);
   const scene3d = s.hostedReview || session.data.bitGuardrails || isReviewMode(t.opts.mode) ? '' : require('./web-3d').notesFor(session, text, { brief: t.lookWork ? session.data.designStudy : null });
   if (scene3d) userBlocks.push({ type: 'text', text: scene3d });
+  const town = scene3d || s.hostedReview || session.data.bitGuardrails || isReviewMode(t.opts.mode) ? '' : require('./city-kit').notesFor(session, text);
+  if (town) userBlocks.push({ type: 'text', text: town });
+  const recipes = s.hostedReview || session.data.bitGuardrails || isReviewMode(t.opts.mode) || t.noChange ? '' : require('./abilities').notesFor(session, text);
+  if (recipes) userBlocks.push({ type: 'text', text: recipes });
   if (asksAboutMotion(text) && require('./browser').available()) userBlocks.push({ type: 'text', text: '[DROPs] To see how something on a page moves: `browser` open the address, then `browser` action `watch` (give a target for one part of the page). It shows the movement as pictures in a row. Do this first and answer from it; fetching the page or its frames does not show movement.' });
   // Repo instruction files the user has not trusted stay out of the prompt: say so once per session.
   if (!session._untrustedInstructionsNoticed && !session.data.bitGuardrails && s.trustedInstructionHashes !== undefined) {
@@ -325,6 +329,8 @@ function escalateModel(session, t, reason) {
 /** The per-run guard state, plus Auto & Fusion routing of the starting model. */
 /** Answers with a refused repeat of a failing call, in one run, after which the run stops as stuck. */
 const LOOP_BLOCK_STOP = 8;
+/** Steps kept for ending a long request in order. */
+const LAST_STEPS = 12;
 
 function createRunState(session, t) {
   const { s, text } = t;
@@ -455,7 +461,8 @@ async function drivePlan(session, t) {
  */
 function stepLimit(s, points = 0) {
   if (s.maxSteps === 0) return 0;
-  const base = s.maxSteps || (s.autonomousMode ? 2500 : 250);
+  // 250 is also what the settings hold when nobody chose a limit: the switch for long work counts then.
+  const base = s.autonomousMode && (!s.maxSteps || s.maxSteps === 250) ? 2500 : s.maxSteps || 250;
   return base === 250 ? Math.min(1000, 250 + 4 * Math.max(0, points - 30)) : base;
 }
 
@@ -503,6 +510,10 @@ async function stepPreamble(session, t) {
   await maybeAutoCompact(session, { turn: t.turn, opts: t.opts, signal: t.signal, run, compactAt: t.compactAt });
   session.emit('iteration-start', {});
   const steer = session.takeSteering();
+  // A game job was cut at step 250 in the middle of a repair, and its user got an error instead of a report.
+  if (t.maxSteps >= 30 && run.steps === t.maxSteps - LAST_STEPS) {
+    steer.push({ type: 'text', text: `[DROPs] Only ${LAST_STEPS} steps are left in this request. Begin nothing new. Bring what is open into a state that works and check it once. Then write the final answer: what is done, what you checked with its result, and what is still open, so that "continue" can go on from there.` });
+  }
   if (steer.length) {
     const last = session.data.messages.at(-1);
     if (last?.role === 'user' && Array.isArray(last.content)) last.content.push(...steer);
@@ -933,6 +944,17 @@ async function finalAnswerStep(session, t, message) {
     const { edited, editedFiles, verifiedAfterEdit, lastVerify, diagErrors, toolCalls } = run;
     session._waitingRun = { edited, editedFiles, verifiedAfterEdit, lastVerify, diagErrors, toolCalls };
     return BREAK;
+  }
+  // Nothing was called in this whole turn and the reply only says what will be done: the turn ended here, and the user waited for nothing.
+  const promise = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  if (!run.toolCalls && !t.noChange && (run.startNudges || 0) < 2 && !isPlanMode(session.data.mode) && !session.data.bitGuardrails && require('./turn-guards').onlyPromises(promise)
+    && (require('../shared/mid-run-intent').isWorkRequest(t.text) || require('./abilities').forText(t.text).length)) {
+    run.startNudges = (run.startNudges || 0) + 1;
+    session.emit('answer-superseded', {});
+    session.emit('notice', { internal: true, message: 'The agent only said what it will do; telling it to start.' });
+    session.data.messages.push({ role: 'user', content: [{ type: 'text', text: '[DROPs start] You said what you will do, but called no tool: nothing has happened yet, and a reply without a tool call ends the work. Call the first tool now, in this reply, and go on until the request is done. Say nothing was seen, heard or done that no tool has shown you.' }] });
+    session.save();
+    return CONTINUE;
   }
   const verdict = await verifyCompletion(session, t, message);
   if (verdict) return verdict;

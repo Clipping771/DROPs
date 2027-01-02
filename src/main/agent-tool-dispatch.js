@@ -101,7 +101,7 @@ function preflight(session, call) {
 
 // ---------- handlers that run before the turn's starting Git checkpoint ----------
 
-function searchTools(session, { u, meta, run, fail }) {
+async function searchTools(session, { u, meta, run, fail }) {
   session.emit('tool-start', { id: u.id, name: u.name, input: u.input, summary: 'Tool discovery' });
   const query = String(u.input.query || '').trim().toLowerCase();
   if (!query || query.length > 256) return fail('Provide a tool name or up to 256 characters of search terms.');
@@ -119,7 +119,12 @@ function searchTools(session, { u, meta, run, fail }) {
     names = defs.map((def) => [score(def), def.name]).filter(([n]) => n >= 2).sort((a, b) => b[0] - a[0]).slice(0, 5).map(([, name]) => name);
   }
   for (const name of names) loadMcpSchema(run, name);
-  const text = names.length ? `Tools available on the next call: ${names.join(', ')}` : 'No built-in or connected MCP tools match that query.';
+  let text = names.length ? `Tools available on the next call: ${names.join(', ')}` : 'No built-in or connected MCP tools match that query.';
+  if (!exact) {
+    const abilities = require('./abilities'), recipes = abilities.find(query);
+    if (recipes.length) text += `\n\n${recipes.map((a) => abilities.write(a, session.data?.projectDir)).join('\n\n')}`;
+    else if (!names.length) text += `\n\n${await abilities.outside(query, (url) => require('./tools').safeFetch(url, { signal: AbortSignal.timeout(12000) })) || 'Nothing is published under these words either: try others, or web_search.'}`;
+  }
   run.guard.record(u.name, u.input, true);
   return done(session, u, meta, text);
 }

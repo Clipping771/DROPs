@@ -60,4 +60,10 @@ function watchForServer(command, { quietMs = OWN_SCRIPT.test(String(command)) ? 
   return startsServer(command) ? watch : null;
 }
 
-module.exports = { watchForServer, startsServer, RIGHT_WAY };
+const parts = (command) => (segments(String(command || '')) || []).map((s) => s.text.trim());
+/** The line does nothing else than start one server (a change of folder before it is fine), so it can be started again as a process. */
+const onlyStarts = (command) => { const all = parts(command); return !!all.length && startsServer(command) && all.slice(0, -1).every((p) => /^(?:cd|Set-Location|pushd)\s+\S/i.test(p)); };
+/** Known beforehand to stay open, without waiting for it. */
+const staysOpen = (command) => onlyStarts(command) && ONLY_SERVES.test(lastPart(command));
+
+module.exports = { watchForServer, startsServer, onlyStarts, staysOpen, RIGHT_WAY };

@@ -19,6 +19,7 @@ function registerFeatureIpc({ handle, store, getCurrentProject, pickFolder }) {
     const buf = Buffer.from(String(payload.base64 || ''), 'base64');
     return media.transcribeAudioBuffer(buf, {
       lang: payload.lang,
+      said: Array.isArray(payload.said) ? payload.said.slice(0, 6).map((x) => String(x).slice(0, 600)) : [],
       mimeType: payload.mimeType,
       openaiKey: store.getProviderKey('openai'),
       geminiKey: store.getGeminiKey(),

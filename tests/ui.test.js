@@ -2331,7 +2331,7 @@ test('Enter during a run: work joins the plan and says where it stands, a compla
       const send = (message) => res.end(JSON.stringify({ message: { role: 'assistant', ...message }, done: true }) + '\n');
       if (all.includes('answering a mid-run user question')) {
         const asked = JSON.stringify(parsed.messages.at(-1));
-        return send({ content: asked.includes(change) ? '[[AMEND]]' : asked.includes(question) ? 'Ar olpo baki.' : '[[CHANGE]]' });
+        return send({ content: asked.includes('parbe ki parbe nah') ? '[[QUEUE]]' : asked.includes(change) ? '[[AMEND]]' : asked.includes(question) ? 'Ar olpo baki.' : '[[CHANGE]]' });
       }
       seen.push(all);
       const answered = (parsed.messages || []).some((m) => m.role === 'tool');
@@ -2372,7 +2372,13 @@ test('Enter during a run: work joins the plan and says where it stands, a compla
     await stateOf(change).getByText('DROPs reads this at its next step').waitFor();
     await say(question);
     await stateOf(question).getByText('Answered below, the work goes on').waitFor();
-    assert.doesNotMatch(await win.locator('#threads').innerText(), /CHANGE/);
+    // A model took this plain question for other work, and it waited behind the whole job. The running agent gets it at its next step.
+    await say('parbe ki parbe nah');
+    await stateOf('parbe ki parbe nah').getByText('DROPs reads this at its next step').waitFor();
+    // Queued on purpose: it can still be sent now.
+    await win.fill('#input', 'hmm wow'); await win.keyboard.press('Control+Enter');
+    const queued = win.locator('.thread:not([hidden]) .msg-user').filter({ hasText: 'hmm wow' }); await queued.locator('.send-now').click(); await queued.locator('.send-now').waitFor({ state: 'detached' });
+    assert.doesNotMatch(await win.locator('#threads').innerText(), /CHANGE|QUEUE/);
 
     release();
     await stateOf(complaint).getByText('Working on this now').waitFor();
@@ -2381,7 +2387,7 @@ test('Enter during a run: work joins the plan and says where it stands, a compla
     await idle();
     assert.deepEqual(await Promise.all([stateOf('dark mode chai').textContent(), stateOf(complaint).textContent()]), ['Done', 'Done']);
     assert.equal(await stateOf(change).textContent(), 'DROPs read this', 'read is known, done is not: no claim');
-    assert.ok(seen.some((b) => b.includes('[User steering] dark mode chai') && b.includes(`[User steering] ${complaint}`)));
+    assert.ok(seen.some((b) => b.includes('[User steering] dark mode chai') && b.includes(`[User steering] ${complaint}`) && b.includes('[User steering] parbe ki parbe nah')));
 
     await win.evaluate(async () => { await newSession(); setMode('ask'); await doSend(currentView(), 'Ask me first', []); });
     await win.locator('#approvalDock').getByText('Use dark colors?').waitFor();

@@ -422,6 +422,22 @@ async function transcribeWithGemini(buf, ext, apiKey) {
   return String(json?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
 }
 
+/** Hears and sees a film or sound file with free programs on this computer (hear-see.py through uv). Null when uv is not there or it fails. */
+async function hearAndSee(filePath, { kind, pictures, execCmd = runToolCmd, model = '', speaks = '' }) {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'drops-hear-'));
+  try {
+    // The script leaves the archive of the app first: Python cannot read inside it.
+    const script = path.join(dir, 'hear_see.py'); await fsp.writeFile(script, await fsp.readFile(path.join(__dirname, 'hear-see.py')));
+    const r = await execCmd('uv', ['run', '--no-project', '--python', '3.12', '--with', 'faster-whisper', '--with', 'av<16', '--with', 'pillow', 'python', '-I', script, path.resolve(filePath), dir, pictures ? '12' : '0', model || 'small', speaks], 540_000);
+    const said = String(r.stdout || '').split(/\r?\n/).filter((l) => l.startsWith('DROPS:')).at(-1); if (!said) return null;
+    const got = JSON.parse(said.slice(6)), { lines: inLines, clock } = require('./browser-film'), words = inLines(got.lines), lines = [], images = [];
+    lines.push(`Length: ${clock(got.seconds)}${got.width ? `, ${got.width}x${got.height}` : ''}${got.language ? `, spoken language: ${got.language}` : ''}`);
+    if (got.sheet) { images.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: (await fsp.readFile(path.join(dir, 'sheet.jpg'))).toString('base64') }, _toolImage: true }); lines.push(`${got.times.length} pictures of it are shown below on one sheet, each with its time.`); }
+    if (got.until) lines.push(`Only the first ${clock(got.until)} were heard.`);
+    return { lines, images, said: got.lines.map((l) => l[1]).join(' ').trim(), transcript: words.text, silent: kind === 'video' && !got.sound ? true : !!got.heard && !got.lines.length };
+  } catch { return null; } finally { await fsp.rm(dir, { recursive: true, force: true }).catch(() => {}); }
+}
+
 /** Reads audio/video metadata, transcribes speech when possible, and extracts up to 4 video keyframes via ffmpeg (E5). */
 async function readAudioVideo(filePath, label, opts = {}) {
   const ext = path.extname(String(filePath || '')).toLowerCase();
@@ -479,8 +495,13 @@ async function readAudioVideo(filePath, label, opts = {}) {
       fs.rmSync(tmpTxt, { recursive: true, force: true });
     }
   }
+  // Without these programs or keys: uv brings a free reader that hears and sees the file on this computer.
+  if (!transcript || (kind === 'video' && !images.length)) {
+    const own = await hearAndSee(filePath, { kind, pictures: kind === 'video' && !images.length, execCmd });
+    if (own) { lines.push(...own.lines); images.push(...own.images); if (own.transcript || own.silent) { transcript ||= own.transcript || '(nobody speaks in it)'; } }
+  }
   if (transcript) lines.push(`Transcript:\n${transcript.slice(0, 20000)}`);
-  else lines.push('Transcript: unavailable (add an OpenAI/Gemini key or install whisper CLI to transcribe speech).');
+  else lines.push('Transcript: unavailable. A free reader comes with the program uv: install it (Windows: winget install astral-sh.uv) and read the file again, or add an OpenAI/Gemini key.');
 
   return images.length ? { text: lines.join('\n'), images } : lines.join('\n');
 }
@@ -535,7 +556,16 @@ async function transcribeAudioBuffer(buf, opts = {}) {
     const text = await transcribeWithGemini(b, ext, opts.geminiKey).catch(() => '');
     if (text) return { ok: true, text, engine: 'gemini' };
   }
-  return { ok: false, text: '', error: 'Voice transcription unavailable (install local whisper CLI or add an OpenAI/Gemini key).' };
+  // 3. The free reader on this computer. It finds the language by itself: the setting says English for many who speak Bangla.
+  const wrote = (opts.said || []).map(String).join(' '), bangla = shortLang === 'bn' || /[\u0980-\u09ff]/.test(wrote) || require('./banglish').isBanglish(wrote);
+  const own = await fsp.mkdtemp(path.join(os.tmpdir(), 'drops-voice-'));
+  try {
+    const file = path.join(own, `voice${ext}`); await fsp.writeFile(file, b);
+    const heard = await hearAndSee(file, { kind: 'audio', pictures: false, execCmd, speaks: bangla ? 'bn' : '' });
+    if (heard?.said) return { ok: true, text: heard.said, engine: 'free-local' };
+    if (heard) return { ok: false, text: '', error: 'No words were heard. Speak a little closer to the microphone and try again.' };
+  } finally { await fsp.rm(own, { recursive: true, force: true }).catch(() => {}); }
+  return { ok: false, text: '', error: 'Speaking needs the free program uv (Windows: winget install astral-sh.uv) or an OpenAI/Gemini key.' };
 }
 
 module.exports = {
@@ -552,7 +582,7 @@ module.exports = {
   MAX_IMAGE_BYTES,
   parseZipEntries,
   readAnyFileData,
-  readAudioVideo,
+  readAudioVideo, hearAndSee,
   transcribeAudioBuffer,
   decodeTextBuffer,
   isOldEncoding,

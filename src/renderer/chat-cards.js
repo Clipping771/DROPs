@@ -83,12 +83,20 @@ function showFollowUpState(v, message) {
     if (!line) { line = h('div', 'follow-up-state'); line.setAttribute('role', 'status'); message.appendChild(line); }
     if (line.textContent !== state) line.textContent = state;
   };
+  // What waits for the end of the work can still be sent now, whichever way it came to wait.
+  const sendNow = (wanted) => {
+    let now = /** @type {HTMLButtonElement | null} */ (message.querySelector('.send-now')); if (!wanted) { if (now?.dataset.auto) now.remove(); return; } if (now) return;
+    now = /** @type {HTMLButtonElement} */ (h('button', 'btn ghost sm send-now')); now.type = 'button'; now.dataset.auto = '1'; now.innerHTML = `${icon('arrowUp', 'xs')}Send now`;
+    now.onclick = async () => { now.disabled = true; const x = await api.taskRunNow(message.dataset.task); if (x?.error) { toast(x.error); now.disabled = false; } else { now.remove(); noteSentState(v, message.dataset.task, 'waiting'); } };
+    message.appendChild(now);
+  };
   const id = v.followUpOf?.get(message.dataset.task);
   const task = id && (v.data.todos || []).find((x) => x.id === id);
   if (!task) {
     const key = v.sentStates?.get(message.dataset.task) || message.dataset.sent;
     const words = SENT_STATES[!v.busy && SENT_STATES[`${key}Over`] ? `${key}Over` : key];
     put(words?.[S.settings?.uiLanguage === 'bn' ? 1 : 0]);
+    sendNow(key === 'later' && !!v.busy && !!message.dataset.task);
     return;
   }
   const stopped = !v.busy && (task.status === 'pending' || task.status === 'in_progress');

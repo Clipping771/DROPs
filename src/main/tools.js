@@ -170,7 +170,7 @@ const TOOL_DEFS = [
   },
   {
     name: 'delete_file',
-    description: 'Delete a file inside the project root (with checkpoint backup for rewind). Also deletes a folder that was made during this task.',
+    description: 'Delete a project file (rewind restores it) or a folder of this task. Full auto: also what the user asked to delete elsewhere, by full path.',
     input_schema: { type: 'object', properties: { path: { type: 'string', description: 'File path relative to project root' } }, required: ['path'] },
   },
   {
@@ -1476,6 +1476,7 @@ async function prepare(ctx, name, input) {
       };
     }
     case 'delete_file': {
+      if (ctx.outside && path.isAbsolute(input.path) && !isInsideRealRoot(root, input.path)) return require('./outside-delete').plan(input.path, root, ctx.outside);
       const abs = resolveInRoot(root, input.path);
       const rel = relOf(root, abs);
       const st = await fsp.stat(abs).catch(() => null);
@@ -1911,12 +1912,17 @@ async function prepare(ctx, name, input) {
           const done = ctx.procs?.span?.();
           const settle = ctx.procs?.sandbox ? () => {} : await require('./undo-copies').keepBefore(ctx, input.command);
           const servers = require('./server-watch'), watch = servers.watchForServer(input.command, { root: ctx.root, ...(ctx.serverQuietMs ? { quietMs: ctx.serverQuietMs } : {}) });
+          // A server belongs in a process that stays. Small models forget that: DROPs moves it there instead of costing them a step.
+          const keep = async (why) => ({ text: `[DROPs] ${why} It runs as a background process now, as if started with start_process. Open or test it.\n${await (await prepare(ctx, 'start_process', { command: input.command, name: input.description || 'server', wait_seconds: 3 })).run()}`, isError: false });
+          const canKeep = !!ctx.procs?.start && servers.onlyStarts(input.command);
+          if (canKeep && servers.staysOpen(input.command)) { watch?.end(); done?.(); return keep('This is a server, and a server never ends by itself.'); }
           const signal = watch ? AbortSignal.any([watch.signal, ...(ctx.signal ? [ctx.signal] : [])]) : ctx.signal;
           const r = await shell.run(plan.command, { cwd: ctx.root, sandbox: ctx.procs?.sandbox, hostSandbox: ctx.procs?.hostSandbox, signal, timeoutMs, onChunk: watch ? (s) => { watch.seen(s); onChunk?.(s); } : onChunk, env: { CI: '1' } });
           watch?.end();
           done?.();
           try { settle(); } catch { /* the command itself went as it went */ }
           let out = stripAnsi(r.output).trim();
+          if (canKeep && r.killed === 'aborted' && watch?.found && !ctx.signal?.aborted) return keep(`This started a server (${watch.found}).`);
           let head = '';
           const hint = r.code !== 0 && !r.killed && !ctx.procs?.sandbox && shell.detectHostShell().kind === 'powershell' ? require('./powershell-line').shellHint(input.command, out) : '';
           if (r.killed === 'timeout') head = `[command timed out and was stopped]\n${stillOpenNote(input.command, out) || (servers.startsServer(input.command) ? `[DROPs] If this is a server: ${servers.RIGHT_WAY}\n` : '')}`;

@@ -11,6 +11,9 @@ const cut = (v, n) => { const s = String(v).replace(/\s+/g, ' '); return s.lengt
 // A statement written without "run": `game.lives = 1`, `localStorage.setItem(...)`.
 const SCRIPT = /^[\w$]+(?:\.[\w$]+|\[[^\]]*\])*\s*(?:\(|[-+*/]?=(?!=)|\+\+|--)/;
 
+// The name of a key with nothing else, perhaps with the seconds it is held: "W", "ArrowUp", "Shift+W 2".
+const KEY = /^((?:(?:Control|Ctrl|Shift|Alt|Meta)\+)*(?:[A-Za-z0-9]|Arrow(?:Up|Down|Left|Right)|Space|Enter|Escape|Tab|Backspace|Delete|Shift|Control|Alt|F\d{1,2}|(?:Key[A-Z]|Digit\d)))(?:\s+(\d*\.?\d+)\s*s?)?$/;
+
 /** One step in words as an action, or an error that says how steps are written. */
 function parseStep(step) {
   const text = String(step ?? '').trim(), [, verb = '', rest = ''] = text.match(/^(\w+):?\s*([\s\S]*)$/) || [];
@@ -38,6 +41,7 @@ function parseStep(step) {
     case 'read': case 'return': if (!rest && verb.toLowerCase() === 'read') return { text, kind: 'read', code: 'document.body.innerText' };
       if (rest) return { text, kind: 'read', code: /^#[\w-]+$/.test(rest) ? `document.querySelector('${rest}').textContent` : rest }; break;
   }
+  if ((m = text.match(KEY))) return m[2] ? { text, kind: 'hold', key: m[1], ms: seconds(m[2], 10) } : { text, kind: 'press', key: m[1] };
   if (SCRIPT.test(text)) return { text, kind: 'run', code: text };
   if (/^[A-Za-z_$][\w$]*(?:\.[\w$]+|\[\d+\])+$/.test(text)) return { text, kind: 'read', code: text };
   throw new Error(`"${cut(text, 80)}" is not a step. ${HELP}`);
@@ -84,7 +88,7 @@ async function play(page, { steps, read, locate, signal }) {
   // It would be set again at every reading, and the numbers would show the reading instead of the app.
   const writes = reads.find((r) => /(?:^|[(;,])\s*[\w$.[\]]+\s*[-+*/]?=(?![=>])/.test(r) || /\.(?:setItem|removeItem|click)\(/.test(r));
   if (writes) throw new Error(`"${cut(writes, 80)}" changes the page, and read is done many times. Put it into steps as "run ${cut(writes, 60)}" and let read only look.`);
-  const from = Date.now(), rows = [], errors = new Map();
+  const from = Date.now(), rows = [], errors = new Map(), gave = [];
   const sample = async (label) => {
     const at = (Date.now() - from) / 1000, got = reads.length ? await page.evaluate(readAll, reads) : [];
     got.forEach((g, i) => { if (g.error) errors.set(reads[i], g.error); });
@@ -121,7 +125,9 @@ async function play(page, { steps, read, locate, signal }) {
         await page.goto(to.href, { waitUntil: 'domcontentloaded', timeout: 15_000 });
       }
       else if (s.kind === 'run') {
-        await page.evaluate((code) => { (0, eval)(code); }, s.code).catch((e) => { if (!/context was destroyed|navigation/i.test(e.message)) throw e; });
+        const back = await page.evaluate(readAll, [s.code]).catch((e) => { if (!/context was destroyed|navigation/i.test(e.message)) throw e; });
+        if (back?.[0]?.error) throw new Error(back[0].error);
+        if (back?.[0] && !['undefined', 'function'].includes(back[0].v)) gave.push(`"${cut(s.text, 60)}" gave: ${cut(back[0].v, 1500)}`);
         await page.waitForLoadState('domcontentloaded', { timeout: 15_000 }); // the script may have opened the page again
       } else if (s.kind === 'hold') {
         await page.keyboard.down(s.key);
@@ -141,6 +147,7 @@ async function play(page, { steps, read, locate, signal }) {
   const out = [list.length ? `Played ${done} of ${list.length} steps in ${((Date.now() - from) / 1000).toFixed(1)} s.`
     : `Nothing was played: there was no step, so the page was only read once, as it is now. To use the app, give steps. ${HELP}`];
   if (failed) out.push(failed);
+  out.push(...gave);
   if (reads.length) {
     out.push('', ['step', 'seconds', ...reads.map((r) => cut(r, 60))].join(' | '), ...rows.map((r) => [r.label, r.at.toFixed(2), ...r.values.map((v) => (v === null ? '(not readable)' : cut(v, 80)))].join(' | ')), '');
     out.push(...reads.map((r, i) => summary(cut(r, 60), rows.map((x) => x.values[i]))).filter(Boolean));

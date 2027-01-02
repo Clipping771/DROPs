@@ -41,7 +41,7 @@ test('code-intelligence tools are always offered, with their full descriptions',
   } finally { agent.dispose({ save: false }); }
 });
 
-test('search_tools loads a built-in opt-in tool for the next call, but never a tool gated by a setting', () => {
+test('search_tools loads a built-in opt-in tool for the next call, but never a tool gated by a setting', async () => {
   const { agent } = session();
   try {
     const run = { guard: new guards.LoopGuard(3) };
@@ -50,11 +50,11 @@ test('search_tools loads a built-in opt-in tool for the next call, but never a t
       fail: (msg) => ({ type: 'tool_result', is_error: true, content: msg }),
     });
     assert.equal(names(agent.toolDefs('claude-opus-5-5')).has('apply_patch'), false, 'apply_patch is opt-in');
-    const found = call('apply_patch');
+    const found = await call('apply_patch');
     assert.match(found.content, /apply_patch/);
     assert.ok(names(agent.toolDefs('claude-opus-5-5', run.loadedMcp)).has('apply_patch'), 'loaded for the next call');
 
-    const gated = call('computer');
+    const gated = await call('computer');
     assert.doesNotMatch(gated.content, /Tools available on the next call: .*\bcomputer\b/);
     assert.equal(names(agent.toolDefs('claude-opus-5-5', run.loadedMcp)).has('computer'), false, 'computer stays behind its setting');
   } finally { agent.dispose({ save: false }); }
