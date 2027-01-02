@@ -435,6 +435,11 @@ async function init() {
     const voiceLang = () => (S.settings?.uiLanguage === 'bn'
       ? 'bn-BD'
       : (S.settings?.responseLanguage && S.settings.responseLanguage !== 'auto' ? S.settings.responseLanguage : 'en-US'));
+    // What the user wrote last tells which language is spoken: many write Banglish with an English window.
+    const lastWords = () => {
+      const texts = (currentView()?.data?.messages || []).filter((m) => m.role === 'user').flatMap((m) => (typeof m.content === 'string' ? [m.content] : (m.content || []).filter((b) => b.type === 'text').map((b) => b.text))).filter((t) => t && !INTERNAL_NOTE.test(t));
+      return texts.length ? texts.slice(-4) : (S.sessions || []).slice(0, 6).map((s) => s.title || '');
+    };
     const insertText = (txt) => {
       if (!txt) return;
       const inp = $('#input');
@@ -459,7 +464,7 @@ async function init() {
           const bytes = new Uint8Array(await blob.arrayBuffer());
           let bin = '';
           for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-          const res = await api.transcribeAudio({ base64: btoa(bin), mimeType, lang: voiceLang() });
+          const res = await api.transcribeAudio({ base64: btoa(bin), mimeType, lang: voiceLang(), said: lastWords() });
           if (res?.ok && res.text) insertText(res.text);
           else toast(res?.error || 'Voice transcription failed');
         };

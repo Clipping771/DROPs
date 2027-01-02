@@ -201,3 +201,23 @@ test('E3: transcribeAudioBuffer supports local whisper CLI with Bangla language'
   assert.ok(seenArgs[0].args.includes('--language'));
   assert.equal(seenArgs[0].args[seenArgs[0].args.indexOf('--language') + 1], 'bn');
 });
+
+test('speaking to DROPs needs no key and no installed whisper: the free reader hears it', async () => {
+  const { transcribeAudioBuffer } = require('../src/main/media'), used = [];
+  let args = []; const execCmd = async (cmd, a) => { used.push(cmd); args = a; return cmd === 'uv' ? { ok: true, stdout: `DROPS:${JSON.stringify({ seconds: 2, sound: true, heard: true, language: 'bn', lines: [[0, 'গেম'], [1, 'বানাও']] })}\n` } : { ok: false, stdout: '' }; };
+  const r = await transcribeAudioBuffer(Buffer.from([1, 2, 3, 4]), { lang: 'en-US', mimeType: 'audio/webm', execCmd });
+  assert.deepEqual(used, ['whisper', 'uv']); assert.equal(r.ok, true); assert.equal(r.text, 'গেম বানাও'); assert.equal(r.engine, 'free-local'); assert.equal(args.at(-1), '');
+  // "লগইন পেজের রঙ নীল করে দাও" was taken for Nepali (26 %, Bangla 10 %): what the user writes decides between languages that sound alike.
+  for (const said of [['gari ta thik koro ar rasta te manush dao'], ['রাস্তাটা ঠিক করো']]) { await transcribeAudioBuffer(Buffer.from([1]), { lang: 'en-US', said, execCmd }); assert.equal(args.at(-1), 'bn', said[0]); }
+  await transcribeAudioBuffer(Buffer.from([1]), { lang: 'en-US', said: ['make the road wider'], execCmd }); assert.equal(args.at(-1), '');
+  await transcribeAudioBuffer(Buffer.from([1]), { lang: 'bn-BD', execCmd }); assert.equal(args.at(-1), 'bn');
+});
+
+test('Bangla that was heard is written in Bangla letters, never in Hindi ones', { skip: !['python', 'python3'].some((p) => { try { return require('node:child_process').spawnSync(p, ['--version']).status === 0; } catch { return false; } }) }, () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/main/hear-see.py'), 'utf8').replace(/\r/g, ''), fn = src.match(/^def bangla_letters[\s\S]*?\n\n/m)?.[0];
+  assert.ok(fn, 'the letters are changed in one place');
+  const run = (py) => require('node:child_process').spawnSync(py, ['-c', `${fn}\nprint(ascii(bangla_letters("\\u0906\\u092e\\u0940 \\u0926\\u094d\\u0930\\u094b\\u092a OK \\u0935")))`], { encoding: 'utf8' });
+  const r = [run('python'), run('python3')].find((x) => x.status === 0);
+  const [said] = r.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l.replace(/^'|'$/g, '"')));
+  assert.equal(said, 'আমী দ্রোপ OK ব');
+});
