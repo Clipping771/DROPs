@@ -443,7 +443,8 @@ class Desktop {
     const w = await this.needTarget();
     await this.approve(w);
     if (a === 'read') {
-      const r = await this.h.call('tree', { hwnd: w.hwnd, max: 400 }, 45_000);
+      const at = Date.now(), r = await this.h.call('tree', { hwnd: w.hwnd, max: 400 }, 45_000);
+      this.lastRead = { hwnd: w.hwnd, text: r.text || '', ms: Date.now() - at };
       return { text: `${w.process}: "${w.title}"\n${r.text || '(no readable controls: use screenshot)'}\nUse a number: click {element: n}, type {element: n, text}.` };
     }
     if (a === 'screenshot') {
@@ -481,11 +482,13 @@ class Desktop {
     for (const [i, step] of list.entries()) {
       try {
         if (signal?.aborted) throw new Stop('Stopped.');
+        this.more = i < list.length - 1; // what changed is told once, after the last step
         const r = await this.act(step, signal);
         done.push(`${i + 1}. ${r.text}`);
         if (r.images) images.push(...r.images);
       } catch (e) {
         const rest = list.length - i - 1;
+        this.more = false;
         throw new Stop(`Step ${i + 1} (${step.action}) failed: ${String(e.message || e).split('\n')[0]}${rest ? ` The ${rest} after it ${rest === 1 ? 'was' : 'were'} not done.` : ''}${done.length ? `\nDone before it, do not repeat:\n${done.join('\n')}` : ' Nothing was done before it.'}`);
       }
     }
@@ -651,20 +654,35 @@ class Desktop {
   }
 
   async after(did, before) {
-    await new Promise((r) => setTimeout(r, 350));
-    let w = null; try { w = await this.needTarget(); } catch { /* closed */ }
-    let now = await this.hash();
-    if (before && now && before === now) {
-      await new Promise((r) => setTimeout(r, 350));
-      now = await this.hash();
+    // Most programs answer within a few hundredths of a second: go on as soon as the window has changed and stands still.
+    const until = Date.now() + 800; let now = null, last;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 40));
+      last = now; now = await this.hash();
+      if (!before || !now || Date.now() > until || (now !== before && now === last)) break;
     }
+    let w = null; try { w = await this.needTarget(); } catch { /* closed */ }
     await this.frame(did);
     const st = await this.h.call('state', { consumeEsc: false }).catch(() => null);
     const fg = st?.foreground;
     const changed = before && now ? (before === now ? 'Nothing in the window changed.' : 'The window changed.') : '';
     let away = '';
     if (fg && w && fg.pid !== w.pid) away = this.refuseReason(fg) ? ` Another program is now in front (${fg.process}).` : ` ${fg.process} is now in front.`;
-    return { text: `${did}. ${changed}${w ? ` Window: "${w.title}".` : ' The window closed.'}${away}` };
+    return { text: `${did}. ${changed}${w ? ` Window: "${w.title}".` : ' The window closed.'}${away}${w && changed === 'The window changed.' ? await this.news(w) : ''}` };
+  }
+
+  /** The controls that are different since the last read, so that the model need not ask for the whole list again. */
+  async news(w) {
+    const was = this.lastRead;
+    if (this.more || !was || was.hwnd !== w.hwnd || was.ms > 700) return '';
+    try {
+      const text = (await this.h.call('tree', { hwnd: w.hwnd, max: 400, peek: 1 }, 5000)).text || '', a = was.text.split('\n'), b = text.split('\n');
+      const kind = (line) => /^\s*\[\d+\] \w+/.exec(line)?.[0] || '';
+      if (a.length !== b.length || a.some((line, i) => kind(line) !== kind(b[i]))) return ' Other controls are in the window now: read it before you use a number.';
+      const calm = (line) => line.replace(/ \(focused\)$/, ''), fresh = b.filter((line, i) => calm(line) !== calm(a[i])).map((line) => line.trim());
+      was.text = text;
+      return fresh.length && fresh.length <= 12 ? ` Now: ${fresh.join(' ; ')}` : fresh.length ? ' Many controls changed: read the window.' : '';
+    } catch { return ''; }
   }
 }
 
