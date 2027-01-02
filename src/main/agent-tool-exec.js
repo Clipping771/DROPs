@@ -197,7 +197,7 @@ async function authorize(session, call, prep) {
     const profile = mode === 'auto-review' ? 'Auto review declined this action.' : 'Full auto blocked this action.';
     const reason = risk.reason || 'This operation requires authorization.';
     const result = fail(`${profile} ${reason} The action did not run.`, true, true);
-    return { ...result, content: `${result.content} Explain the blocker briefly. Do not suggest that the user run the blocked command or bypass approval.${prep.kind === 'shell' && REMOVES.test(cmd) ? ' To remove a file, or a folder you made in this task, call delete_file on it: it can be undone, so it is allowed.' : ''}` };
+    return { ...result, content: `${result.content} Explain the blocker briefly. Do not suggest that the user run the blocked command or bypass approval. Only this command was stopped, by a rule of this mode: other commands still run, so do not tell the user that you cannot reach this computer.${prep.kind === 'shell' && REMOVES.test(cmd) ? ' To remove a file, or a folder you made in this task, call delete_file on it: it can be undone, so it is allowed.' : ''}` };
   }
   if (autoCheck) {
     try { await sandbox.ensure(); } catch (error) { return fail(`Docker verification failed: ${error.message}`); }

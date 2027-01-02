@@ -443,9 +443,21 @@ const withoutJsPatterns = (cmd) => cmd.replace(INLINE_JS, (_all, run, code) => {
 const LOOKS = /^(?:(?:Get-ChildItem|gci|dir|ls|Get-Item|Test-Path|Resolve-Path|Select-Object|Sort-Object|Measure-Object|Select-String|Get-Content|gc|cat|type|echo|Write-Output|Write-Host|Format-Table|Format-List|where\.exe)(?=\s|$)|(?:ForEach-Object|%)\s+(?:Full)?Name$|[\w.-]+\s+--version$)/i;
 const onlyLooks = (cmd) => !/[{}()`&<>]/.test(cmd) && cmd.split(/[;|\r\n]+/).map((part) => part.trim()).filter(Boolean).every((part) => LOOKS.test(part));
 
+// The same with quotes, a name for a folder, and a filter such as { $_.Name -match '\.exe$' }. Every stage has to be on this list,
+// and nothing may be left that runs or writes: no "(", no "$(...)", no ">", no method, no block but a plain comparison.
+const READS = /^(?:"+|\$\w+\s*=\s*"+|(?:Get-(?:ChildItem|Item|ItemProperty|ItemPropertyValue|Content|Process|Service|CimInstance|ScheduledTask|ScheduledTaskInfo|NetTCPConnection|FileHash|AuthenticodeSignature|Acl|Date)|gci|dir|ls|gc|cat|type|Test-Path|Resolve-Path|Select-Object|Select-String|Sort-Object|Measure-Object|Group-Object|Where-Object|Format-(?:Table|List)|Write-(?:Output|Host)|echo|where\.exe|sc\.exe\s+(?:query|queryex|qc|qdescription)|schtasks(?:\.exe)?\s+\/query)(?=\s|$).*)$/i;
+function onlyReads(command) {
+  const cmd = String(command || '').replace(NO_FILE, ' ');
+  if (/[`\u2018-\u201f]|--%/.test(cmd)) return false; // quotes of another kind end a text for PowerShell
+  const bare = cmd.replace(/'[^'\r\n]*'|"([^"\r\n]*)"/g, (all, text) => (text && text.includes('$(') ? '(' : '"'))
+    .replace(/\{\s*\$_(?:\.\w+)*(?:\s+-\w+|\s+(?:"|\d+|\$(?:_(?:\.\w+)*|true|false|null))(?=\s))*\s*\}/gi, ' ');
+  return !/[{}()&<>@#%']/.test(bare) && bare.split(/[;|\r\n]+/).map((part) => part.trim()).filter(Boolean).every((part) => READS.test(part));
+}
+
 // A write-type command that names an absolute path outside the project (and outside temp).
 function writesOutsideRoot(command, root, sandbox = false) {
   const cmd = withoutJsPatterns(String(command || ''));
+  if (!sandbox && onlyReads(cmd)) return false;
   const interpWrite = /\b(?:node|deno|bun)\b[\s\S]*?\b(?:writeFileSync|writeFile|appendFileSync|appendFile)\b|\bpy(?:thon[\d.]*)?\b[\s\S]*?\bopen\s*\(/i.test(cmd);
   if (!WRITE_VERB.test(cmd) && !interpWrite) return false;
   if (!interpWrite && !WRITE_VERB.test(cmd.replace(NO_FILE, ' '))) {
@@ -545,9 +557,10 @@ function withoutPlainText(cmd) {
 
 function assessCommand(cmd, root, { sandbox = false } = {}) {
   const raw = withoutPlainText(String(cmd || ''));
-  const norm = normalizeForSecurity(raw);
+  const norm = normalizeForSecurity(raw), reads = !sandbox && onlyReads(raw);
   for (const candidate of raw === norm ? [raw] : [raw, norm]) {
-    for (const r of [...DANGEROUS, ...NO_WAY_BACK]) if (r.test(candidate)) return { dangerous: true, reason: 'Potentially destructive or irreversible command.' };
+    // Words that a search looks for ('schtasks /create') are no command, as long as every stage only reads.
+    if (!reads) for (const r of [...DANGEROUS, ...NO_WAY_BACK]) if (r.test(candidate)) return { dangerous: true, reason: 'Potentially destructive or irreversible command.' };
     if (WRITE_VERB.test(withoutJsPatterns(candidate)) && /(?:\.git[\\/]config|\.github[\\/]workflows[\\/]|\.husky[\\/]|\.mcp\.json|\.npmrc|(?:^|[\\/\s])\.env(?:[.\s]|$)|package\.json)/i.test(candidate)) {
       return { dangerous: true, reason: 'The command may write a sensitive project file.' };
     }
@@ -757,5 +770,5 @@ function createStreamRedactor(onEmit, { flushMs = 45, maxHold = 512 } = {}) {
   return { push, flush };
 }
 
-module.exports = {
+module.exports = { onlyReads,
   PY_ASIDE, projectShield, PS_PRELUDE, killsSettled, sandboxLimitArgs, IS_WIN, detectHostShell, normalizePowerShell51Chaining, withCapturedStdio, spawnShell, withProjectLock, run, killsByName, killTree, killPosixTree, listPosixDescendants, Sandbox, destroyAllSandboxes, scrubEnv, docker, assessCommand, isSafeCommand, writesOutsideRoot, redact, createStreamRedactor, stripAnsi, parseRules, matchRule, prefixPatternFor };

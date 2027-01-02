@@ -352,6 +352,7 @@ test('auto-edit asks on shell commands and Full auto runs routine commands witho
     assert.equal(prompts2.length, 0);
     assert.match(risky.content, /Full auto blocked/);
     assert.match(risky.content, /The action did not run/);
+    assert.match(risky.content, /Only this command was stopped/, 'a model told its user that it lives in a sandbox and can do nothing');
     assert.match(risky.content, /Do not suggest that the user run the blocked command/);
     assert.equal(yolo.data.toolMeta.y1.status, 'denied');
   } finally {
