@@ -1,8 +1,9 @@
 # Rig of DROPs: gives a standing person without bones a skeleton, weights and three movements (idle, walk, run).
-# blender -b --factory-startup -P rig.py -- in.glb out.glb      Wants arms to the sides; looks along -y in Blender.
-import bpy, sys, math, os
+# blender -b --factory-startup -P rig.py -- in.glb out.glb [moves.json]      Wants arms to the sides; looks along -y in Blender.
+# moves.json: movements of your own as key poses in degrees. Limits of the joints, soft changes and the feet on the ground are done here.
+import bpy, sys, math, os, json
 from mathutils import Vector, Quaternion as Q, Matrix
-src, out = [os.path.abspath(p) for p in sys.argv[sys.argv.index('--') + 1:][:2]]
+args = [os.path.abspath(p) for p in sys.argv[sys.argv.index('--') + 1:]]; src, out = args[:2]; own = json.load(open(args[2], encoding='utf-8')) if len(args) > 2 else {}
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
 ext = os.path.splitext(src)[1].lower()
@@ -54,25 +55,69 @@ def turn(name, q, f):
     b = R.pose.bones[name]; b.rotation_mode = 'QUATERNION'; m = b.bone.matrix_local.to_quaternion(); b.rotation_quaternion = m.inverted() @ q @ m; b.keyframe_insert('rotation_quaternion', frame=f)
 def drop(s, n): # how far the arm must come down to hang beside the body
     b = A.bones['arm.' + n]; d = (b.tail_local - b.head_local).normalized(); now = math.atan2(-d.z, abs(d.x)); return Q(Y, s * (math.radians(78) - now))
-def move(name, frames, swing, knee, arm, elbow, bob, lean):
-    R.animation_data_create(); act = bpy.data.actions.new(name); R.animation_data.action = act
-    for i in range(9):
-        f = frames * i / 8; p = i / 8 * 2 * math.pi
-        for n, ph, s in (('L', 0, 1), ('R', math.pi, -1)):
-            turn('thigh.' + n, Q(X, -swing * math.sin(p + ph)), f); turn('shin.' + n, Q(X, knee * max(0, math.cos(p + ph)) + .04), f); turn('foot.' + n, Q(X, -.25 * swing * math.sin(p + ph)), f)
-            turn('arm.' + n, Q(X, arm * math.sin(p + ph)) @ drop(s, n), f); turn('fore.' + n, Q(X, -elbow), f)
-        turn('spine', Q(X, lean) @ Q(Z, .12 * swing * math.sin(p)), f); turn('head', Q(X, -lean), f); turn('hips', Q(Z, -.1 * swing * math.sin(p)), f)
-        h = R.pose.bones['hips']; h.location = (0, bob * H * (abs(math.cos(p)) - 1 if swing else math.sin(p)), 0); h.keyframe_insert('location', frame=f)
+# What a pose may say, its limits in degrees, 0 everywhere = standing with hanging arms.
+LIMIT = {'arm': {'front': (-60, 180), 'side': (-15, 175), 'bend': (0, 145), 'twist': (-100, 100)}, 'leg': {'front': (-35, 125), 'side': (-15, 70), 'bend': (0, 145), 'foot': (-50, 50)},
+         'spine': {'lean': (-30, 80), 'side': (-35, 35), 'turn': (-45, 45)}, 'head': {'nod': (-45, 45), 'side': (-35, 35), 'turn': (-75, 75)}, 'hips': {'lean': (-95, 95), 'side': (-95, 95), 'turn': (-720, 720), 'up': (0, 1.2), 'forward': (-5, 5), 'left': (-5, 5)}}
+JOINTS = ['arm.L', 'arm.R', 'leg.L', 'leg.R', 'spine', 'head', 'hips']; told = set()
+def read(name, key, before): # one key: a joint that is not named stays as it was; {} puts it back
+    now = {j: dict(before[j]) for j in JOINTS}
+    for j, v in key.items():
+        if j == 't': continue
+        both = [j + '.L', j + '.R'] if j in ('arm', 'leg') else [j]
+        if both[0] not in JOINTS or not isinstance(v, dict): raise SystemExit('RIG: %s: unknown joint "%s". Known: %s' % (name, j, ', '.join(JOINTS)))
+        for part in both:
+            now[part] = {}
+            for k, x in v.items():
+                lim = LIMIT[part.split('.')[0]].get(k)
+                if not lim: raise SystemExit('RIG: %s: %s has no "%s". Known: %s' % (name, part, k, ', '.join(LIMIT[part.split('.')[0]])))
+                c = max(lim[0], min(lim[1], float(x)))
+                if c != float(x) and (name, part, k) not in told: told.add((name, part, k)); print('RIG LIMIT %s: %s %s %s is more than a body can, made %g' % (name, part, k, x, c))
+                now[part][k] = c
+    return now
+def pose(P, f):
+    d = lambda j, k: math.radians(P[j].get(k, 0)); hips = P['hips']
+    turn('hips', Q(Z, d('hips', 'turn')) @ Q(X, d('hips', 'lean')) @ Q(Y, d('hips', 'side')), f)
+    turn('spine', Q(Z, d('spine', 'turn')) @ Q(X, d('spine', 'lean')) @ Q(Y, d('spine', 'side')), f); turn('head', Q(Z, d('head', 'turn')) @ Q(X, d('head', 'nod')) @ Q(Y, d('head', 'side')), f)
+    for s, n in ((1, 'L'), (-1, 'R')):
+        a, l, D = 'arm.' + n, 'leg.' + n, drop(s, n)
+        turn(a, Q(X, -d(a, 'front')) @ Q(Y, -s * d(a, 'side')) @ Q(Z, s * d(a, 'twist')) @ D, f); turn('fore.' + n, D.inverted() @ Q(X, -d(a, 'bend')) @ D, f)
+        turn('thigh.' + n, Q(X, -d(l, 'front')) @ Q(Y, -s * d(l, 'side')), f); turn('shin.' + n, Q(X, d(l, 'bend')), f); level = max(-.9, min(.9, d(l, 'front') - d(l, 'bend'))); turn('foot.' + n, Q(X, level - d(l, 'foot')), f)
+    # the lowest point of the body stands on the ground, whatever the legs do; "up" lifts it, for a jump
+    h = R.pose.bones['hips']; m = h.bone.matrix_local.to_quaternion(); way = Vector((hips.get('left', 0), -hips.get('forward', 0), 0)) * H
+    h.location = m.inverted() @ way; bpy.context.view_layer.update(); e = body.evaluated_get(bpy.context.evaluated_depsgraph_get()); low = min(v.co.z for v in e.data.vertices)
+    h.location = m.inverted() @ (way + Vector((0, 0, hips.get('up', 0) * H - low))); h.keyframe_insert('location', frame=f)
+def move(name, seconds, keys, loop=True):
+    if not keys: raise SystemExit('RIG: %s has no keys' % name)
+    keys = sorted(keys, key=lambda k: float(k.get('t', 0))); last, line = {j: {} for j in JOINTS}, []
+    for k in keys: last = read(name, k, last); line.append((min(1, max(0, float(k.get('t', 0)))), last))
+    if line[0][0] > 0: line.insert(0, (0, line[0][1]))
+    if line[-1][0] < 1: line.append((1, line[0][1] if loop else line[-1][1]))
+    elif loop and line[-1][1] != line[0][1]: print('RIG %s: the last pose is not the first one, it jumps when it repeats' % name)
+    frames = max(2, round(seconds * S.render.fps)); R.animation_data_create(); act = bpy.data.actions.new(name); R.animation_data.action = act; S.frame_set(0); step = max(1, round(frames / 60)); before = None
+    for f in sorted({*range(0, frames, step), frames}):
+        i = next(i for i in range(len(line) - 1, -1, -1) if line[i][0] <= f / frames); i = min(i, len(line) - 2); (ta, a), (tb, b) = line[i], line[i + 1]; u = (f / frames - ta) / max(1e-6, tb - ta); u = max(0, min(1, u)); u = u * u * (3 - 2 * u)
+        pose({j: {k: a[j].get(k, 0) * (1 - u) + b[j].get(k, 0) * u for k in {*a[j], *b[j]}} for j in JOINTS}, f)
+        for b in R.pose.bones: # the short way round between two frames
+            if before and before[b.name].dot(b.rotation_quaternion) < 0: b.rotation_quaternion.negate(); b.keyframe_insert('rotation_quaternion', frame=f)
+        before = {b.name: b.rotation_quaternion.copy() for b in R.pose.bones}
     return act
+def stride(front, back, lift, arm, elbow, lean, up): # left leg forward, passing, right leg forward, passing
+    def step(t, a, b, x): return [{'t': t, 'leg.' + a: {'front': front, 'bend': 6}, 'leg.' + b: {'front': -back, 'bend': lift * .35}, 'arm.' + a: {'front': -arm * .8, 'bend': elbow}, 'arm.' + b: {'front': arm, 'bend': elbow}, 'spine': {'lean': lean, 'turn': x * 5}, 'head': {'nod': -lean * .8}, 'hips': {'turn': -x * 5}},
+        {'t': t + .25, 'leg.' + a: {'front': 2, 'bend': 5}, 'leg.' + b: {'front': front * .8, 'bend': lift}, 'arm.' + a: {'bend': elbow}, 'arm.' + b: {'bend': elbow}, 'hips': {'up': up}}]
+    return step(0, 'L', 'R', 1) + step(.5, 'R', 'L', -1)
 S.render.fps = 24; done = []
-for name, a in {'idle': (72, 0, 0, .04, .12, .003, 0), 'walk': (24, .48, .6, .42, .2, .016, .03), 'run': (16, .85, 1.35, .8, 1.3, .03, .2)}.items(): done.append((move(name, *a), a[0]))
-S.render.engine = 'BLENDER_WORKBENCH'; S.render.resolution_x, S.render.resolution_y = 1200, 420; S.display.shading.light = 'STUDIO'; S.render.image_settings.file_format = 'PNG'
-cam = bpy.data.objects.new('c', bpy.data.cameras.new('c')); S.collection.objects.link(cam); S.camera = cam; cam.data.type = 'ORTHO'; cam.data.ortho_scale = H * 3.6; side = Vector((.8, -.6, .15)).normalized(); cam.location = Vector((0, 0, H / 2)) + side * H * 6; cam.rotation_euler = (-side).to_track_quat('-Z', 'Y').to_euler()
-R.animation_data.action = done[1][0]; right = (cam.rotation_euler.to_matrix() @ X); ghosts = []
-for i in range(4): # four moments of the walk on one picture
-    S.frame_set(i * 6); m = bpy.data.meshes.new_from_object(body.evaluated_get(bpy.context.evaluated_depsgraph_get())); g = bpy.data.objects.new('g', m); g.location = right * (i - 1.5) * H * .88; S.collection.objects.link(g); ghosts.append(g)
-body.hide_render = True; S.render.filepath = os.path.splitext(out)[0] + '_walk.png'; bpy.ops.render.render(write_still=True); body.hide_render = False
-for g in ghosts + [cam]: bpy.data.objects.remove(g)
+READY = {'idle': {'seconds': 3, 'keys': [{'t': 0, 'arm': {'bend': 8}}, {'t': .5, 'arm': {'bend': 10, 'side': 2}, 'spine': {'lean': 1.5}, 'head': {'nod': -1.5}}]}, 'walk': {'seconds': 1, 'keys': stride(26, 22, 48, 24, 16, 2, 0)}, 'run': {'seconds': .67, 'keys': stride(48, 32, 95, 45, 85, 11, .025)}}
+for name, a in {**READY, **own}.items(): act = move(name, float(a.get('seconds', 1)), a.get('keys', []), a.get('loop', True)); done.append((act, act.frame_range[1]))
+S.render.engine = 'BLENDER_WORKBENCH'; S.render.resolution_x, S.render.resolution_y = 1200, 560; S.display.shading.light = 'STUDIO'; S.render.image_settings.file_format = 'PNG'
+cam = bpy.data.objects.new('c', bpy.data.cameras.new('c')); S.collection.objects.link(cam); S.camera = cam; cam.data.type = 'ORTHO'; cam.data.ortho_scale = H * 3.6; side = Vector((.8, -.6, .15)).normalized(); cam.location = Vector((0, 0, H * .7)) + side * H * 6; cam.rotation_euler = (-side).to_track_quat('-Z', 'Y').to_euler()
+right = (cam.rotation_euler.to_matrix() @ X)
+for act, n in [d for d in done if d[0].name in (own or {'walk': 1})]: # four key poses of the movement on one picture
+    R.animation_data.action = act; ghosts = []
+    for i in range(4):
+        at = sorted({min(1, float(k.get('t', 0))) for k in {**READY, **own}[act.name]['keys']} | {1}); S.frame_set(round(n * at[round(i * (len(at) - 1) / 3)]) if own else round(n * i / 4)); m = bpy.data.meshes.new_from_object(body.evaluated_get(bpy.context.evaluated_depsgraph_get())); g = bpy.data.objects.new('g', m); g.location = right * (i - 1.5) * H * .88; S.collection.objects.link(g); ghosts.append(g)
+    body.hide_render = True; S.render.filepath = os.path.splitext(out)[0] + '_' + act.name + '.png'; bpy.ops.render.render(write_still=True); body.hide_render = False
+    for g in ghosts: bpy.data.objects.remove(g)
+bpy.data.objects.remove(cam)
 R.animation_data.action = None
 for act, n in done:
     t = R.animation_data.nla_tracks.new(); t.name = act.name; t.strips.new(act.name, 0, act); t.mute = True

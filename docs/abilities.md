@@ -9,6 +9,10 @@ An ability is a recipe in `src/abilities/<name>.md`: what to take, the steps, th
 | watch a video, hear sound (YouTube, page, file) | watch-video | a 20 minute film: all words and 24 pictures in 12 s; an mp4 with three spoken sentences: all right | yes, Agnes: ten points with the right times |
 | work on the screen of the computer | tool `computer` | a real Windows program opened, read, clicked and filled, also with the real mouse: 9 of 9 tests | not yet |
 | talk with DROPs, also in Bangla | microphone button, read-aloud button | a recorded order through the microphone of a real window: right, 30 to 35 s, no key. Answers aloud in Bangla with a free voice on this computer, 4 to 8 s; its words, heard by DROPs again, were all right. A spoken order is answered aloud (window test); not tried by a person in a whole conversation | |
+| movement from words | recipe rig-and-animate, moves.json for rig.py | wave, jump, sit and the three ready ones measured and seen: joints in their limits, lowest point on the ground within 1 mm; running bent the elbow 47 instead of 83 degrees and floated 20 cm before | one test figure only; not by a small model yet |
+| face: feelings, blink, speaking mouth | recipe face-expressions, face.py | 13 expressions on the test figure, seen in a three.js page together with waving | a drawn face for plain heads only |
+| admin panel | recipe admin-panel, tested panel without packages | 401, 403, 400, 404, form token, log, search, script as a name | |
+| test an API against its description | recipe api-test (Schemathesis) | two planted faults found, 123 cases of the right server pass | |
 | use DROPs from the phone | Settings, General | a phone-sized browser against a real window with a made-up model: join by code, new chat, question, refused permission, stop, removal; 3 of 4 whole runs right, in one the first answer did not come in 20 s (cause not known); no real phone yet. Off until switched on | |
 | message during work is read at the next step | - | window test, failed before | |
 | 3D game in the browser: walk, drive, traffic, enemies, missions, saving, sound, gamepad | game-3d-browser | numbers of the kit, a simulated gamepad (sticks, triggers, buttons, shaking), a small game at 60 frames a second | partly: walking, driving and traffic work, 53 frames a second |
@@ -45,5 +49,5 @@ An ability is a recipe in `src/abilities/<name>.md`: what to take, the steps, th
 | Roblox | roblox-game | place file built, rules tested with Lune; not played in Roblox | |
 | Figma | figma-design | not tried (needs a token), written from its documents | |
 
-Not there yet: Unreal, face expressions, movement from words, songs with voices, work while the computer is off.
+Not there yet: Unreal, songs with voices, work while the computer is off.
 Needs something that only the owner has: a Mac (iPhone apps), store accounts, a merchant account, a certificate, a board for electronics.
