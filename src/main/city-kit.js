@@ -50,8 +50,14 @@ function notesFor(session, text) {
 
 /** A file that imports the kit gets it beside itself; one that builds its houses out of bare boxes is told of the kit, once. */
 function deliver(projectDir, file, session = null) {
-  if (!/\.(?:html?|[cm]?jsx?|tsx?)$/i.test(file) || path.basename(file) === FILE) return '';
+  if (!/\.(?:html?|[cm]?jsx?|tsx?)$/i.test(file)) return '';
   const from = path.resolve(projectDir, file); let code; try { code = fs.readFileSync(from, 'utf8'); } catch { return ''; }
+  if (path.basename(file) === FILE) {
+    // A model that had read the notes wrote a kit of its own under this name, 1,132 lines, and the ready one never came.
+    const kit = fs.readFileSync(KIT); if (!session || !told(session) || kit.equals(fs.readFileSync(from))) return '';
+    fs.writeFileSync(from, kit);
+    return `\n[DROPs] ${FILE} is the ready kit of DROPs and is not written or changed by you: DROPs has put the real one there in place of your text. Import it and use it as its notes say.`;
+  }
   const src = USES.exec(code)?.[1];
   if (!src) {
     if (!session || session.data.cityAdvised || !/new\s+(?:THREE\.)?BoxGeometry\s*\(/.test(code) || !/\b\w*(?:building|skyscraper|facade)\w*\b/i.test(code)) return '';
@@ -70,7 +76,7 @@ function deliver(projectDir, file, session = null) {
 }
 
 const NOTES = `${MARK}
-Buildings with windows and shops, streets, trees, lamps, cars, people, sky, sun and night come from City3D, a ready kit: write import { createCity } from './${FILE}' in the game's module and DROPs puts the file there. It needs your three.js (0.150 or newer) and no downloads. Do not build these out of boxes yourself, and take your own ones out when you bring it in.
+Buildings with windows and shops, streets, trees, lamps, cars, people, sky, sun and night come from City3D, a ready kit: write import { createCity } from './${FILE}' in the game's module and DROPs puts the file there by itself: never write or change city3d.js. It needs your three.js (0.150 or newer) and no downloads. Do not build these out of boxes yourself, and take your own ones out when you bring it in.
 Metres, y is up, streets lie at y 0, pavements at y 0.15. Cars and people look along +z (object.rotation.y turns them).
 const city = createCity(THREE, { scene, renderer, seed: 7 });
 city.light({ hour: 15, distance: 420 })  sun with shadows, sky, fog, reflections, lamps. Take out your own lights, sky, fog and background. city.setHour(21.5) changes the time; windows and lamps shine at night

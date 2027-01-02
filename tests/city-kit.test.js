@@ -35,6 +35,12 @@ test('a file that imports the kit gets it, a strange file stays, nothing goes ou
   assert.match(kit.deliver(boxes, 'world.js', b), /look like crates/); assert.equal(kit.deliver(boxes, 'world.js', b), '');
 });
 
+test('a kit the model writes itself gives way to the real one, and a file of a user who never heard of the kit stays', (t) => {
+  const dir = place(t), s = chat(dir, [{ role: 'user', content: [{ type: 'text', text: kit.NOTES }] }]), real = fs.readFileSync(kit.KIT);
+  assert.match(kit.deliver(dir, put(dir, 'js/city3d.js', 'export function createCity() {}'), s), /put the real one there/); assert.ok(fs.readFileSync(path.join(dir, 'js/city3d.js')).equals(real));
+  assert.equal(kit.deliver(dir, 'js/city3d.js', s), ''); put(dir, 'js/city3d.js', 'mine'); assert.equal(kit.deliver(dir, 'js/city3d.js', chat(dir)), ''); assert.equal(fs.readFileSync(path.join(dir, 'js/city3d.js'), 'utf8'), 'mine');
+});
+
 test('a game whose houses are bare boxes is told so and kept from ending; a town of the kit is not', { skip: browser.available() ? false : 'needs a browser', timeout: 120000 }, async (t) => {
   const three = fs.readFileSync(require('../src/main/web-3d').KIT), code = fs.readFileSync(kit.KIT); let body = '';
   const srv = http.createServer((q, r) => { const at = String(q.url).split('?')[0], js = at.endsWith('.js'); r.setHeader('content-type', js ? 'text/javascript' : 'text/html'); r.end(at === '/scene3d.js' ? three : at === '/city3d.js' ? code : js ? '' : body); }); await new Promise((d) => srv.listen(0, '127.0.0.1', () => d(null))); t.after(() => srv.close());
